@@ -347,6 +347,7 @@ uint32_t ModelCooker::_import_animations(const Job& p_job, const aiScene* p_scen
         const ImportSession::Staged staged = p_job.session->stage(*p_job.project, dst, clip.guid, true, p_notify);
         job.dst_lanim = staged.asset;
         job.content_bin = staged.content_bin;
+        AnimationCooker::read_source_curves(p_job.source, job.clip, clip.duration, clip.frame_count, job.source_curves);
         if (AnimationCooker::cook(job, clip) != Error::OK) {
             p_job.session->unstage(dst);
             continue;

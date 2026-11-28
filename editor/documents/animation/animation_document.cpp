@@ -35,6 +35,7 @@ Error AnimationDocument::create(EditorContext& ctx)
     if (const toml::table* t = section.as_table()) {
         LAnimation authored;
         AnimationCooker::read_authored(*t, authored);
+        AnimationCooker::read_source(*t, source_curves);
         events = std::move(authored.events);
         curves = std::move(authored.curves);
     }
@@ -88,6 +89,7 @@ Error AnimationDocument::save(EditorContext& ctx)
     if ((events != saved_events || curves != saved_curves) && ctx.project && clip.frame_count) {
         clip.events = events;
         clip.curves = curves;
+        AnimationCooker::merge_curves(clip.curves, source_curves);
         if (clip.save_cooked(ctx.project->content_path(guid)) != OK) log_write("Animation: failed to write the clip of '%s'.", path.string().c_str());
     }
 

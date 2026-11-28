@@ -78,6 +78,7 @@ struct InitialVelocityComponent
     vec3 angular = vec3(0.0f);
 };
 
+
 enum class MoveGait : uint8_t { WALK, RUN, SPRINT, COUNT };
 
 struct MovementComponent
@@ -127,6 +128,7 @@ struct MovementComponent
     float air_time = 0.0f;
     float fall_speed = 0.0f;
     float land_speed = 0.0f;
+    float ground_distance = -1.0f;
     bool jumped = false;
     bool mantle_request = false;
     bool mantling = false;
@@ -134,6 +136,8 @@ struct MovementComponent
     vec3 mantle_start = vec3(0.0f);
     vec3 mantle_target = vec3(0.0f);
     float mantle_facing = 0.0f;
+    float mantle_turn = 0.0f;
+    float speed_scale = 1.0f;
     float mantle_height = 0.0f;
     bool wander_ready = false;
     uint32_t wander_seed = 0;

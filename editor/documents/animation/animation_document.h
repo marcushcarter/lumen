@@ -39,6 +39,7 @@ struct AnimationDocument : AssetDocument
     std::vector<ClipEvent> saved_events;
     std::vector<ClipCurve> curves;
     std::vector<ClipCurve> saved_curves;
+    std::vector<ClipCurve> source_curves;
     ClipGraph graph = ClipGraph::PHASE;
     int32_t graph_curve = -1;
     int32_t open_event = -1;

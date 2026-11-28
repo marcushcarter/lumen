@@ -12,7 +12,10 @@
 #include <assimp/Importer.hpp>
 #include <assimp/scene.h>
 #include <glm/gtc/matrix_transform.hpp>
+#include <ufbx.h>
 #include <algorithm>
+#include <cctype>
+#include <string_view>
 #include <cmath>
 #include <sstream>
 #include <string>
@@ -163,6 +166,105 @@ Guid AnimationCooker::find_skeleton(const Project& p_project, const aiAnimation*
     return best ? r_skeleton.guid : Guid{};
 }
 
+static void _read_curves(const toml::array* p_curves, std::vector<ClipCurve>& r_curves)
+{
+    r_curves.clear();
+    if (!p_curves) return;
+    for (const toml::node& n : *p_curves) {
+        const toml::table* t = n.as_table();
+        if (!t) continue;
+        ClipCurve c;
+        c.name = (*t)["name"].value_or(std::string());
+        if (const toml::array* keys = (*t)["keys"].as_array()) {
+            for (const toml::node& k : *keys) {
+                const toml::array* pair = k.as_array();
+                if (!pair || pair->size() != 2) continue;
+                c.keys.push_back(vec2((float)(*pair)[0].value_or(0.0), (float)(*pair)[1].value_or(0.0)));
+            }
+        }
+        std::sort(c.keys.begin(), c.keys.end(), [](const vec2& a, const vec2& b) { return a.x < b.x; });
+        r_curves.push_back(std::move(c));
+    }
+}
+
+static toml::array _write_curves(const std::vector<ClipCurve>& p_curves)
+{
+    toml::array curves;
+    for (const ClipCurve& c : p_curves) {
+        toml::array keys;
+        for (const vec2& k : c.keys) keys.push_back(toml::array{ static_cast<double>(k.x), static_cast<double>(k.y) });
+        curves.push_back(toml::table{ { "name", c.name }, { "keys", std::move(keys) } });
+    }
+    return curves;
+}
+
+void AnimationCooker::read_source(const toml::table& p_section, std::vector<ClipCurve>& r_curves)
+{
+    _read_curves(p_section["source_curves"].as_array(), r_curves);
+}
+
+void AnimationCooker::merge_curves(std::vector<ClipCurve>& r_curves, const std::vector<ClipCurve>& p_source)
+{
+    const size_t authored = r_curves.size();
+    for (const ClipCurve& s : p_source) {
+        bool taken = false;
+        for (size_t i = 0; i < authored && !taken; ++i) taken = r_curves[i].name == s.name;
+        if (!taken) r_curves.push_back(s);
+    }
+}
+
+void AnimationCooker::read_source_curves(const std::filesystem::path& p_source, const std::string& p_clip, float p_duration, uint32_t p_frames, std::vector<ClipCurve>& r_curves)
+{
+    r_curves.clear();
+    std::string ext = p_source.extension().string();
+    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+    if (ext != ".fbx" || p_frames == 0) return;
+
+    ufbx_load_opts opts = {};
+    opts.ignore_geometry = true;
+    opts.ignore_embedded = true;
+    ufbx_error error = {};
+    const std::u8string file = p_source.u8string();
+    ufbx_scene* scene = ufbx_load_file_len((const char*)file.data(), file.size(), &opts, &error);
+    if (!scene) {
+        log_write("AnimationCooker: couldn't read the curves of '%s'.", p_source.string().c_str());
+        return;
+    }
+    const ufbx_anim_stack* stack = nullptr;
+    for (size_t i = 0; i < scene->anim_stacks.count && !stack; ++i) {
+        const ufbx_anim_stack* s = scene->anim_stacks.data[i];
+        if (std::string_view(s->name.data, s->name.length) == p_clip) stack = s;
+    }
+    if (!stack && scene->anim_stacks.count == 1) stack = scene->anim_stacks.data[0];
+    if (stack) {
+        for (size_t l = 0; l < stack->layers.count; ++l) {
+            const ufbx_anim_layer* layer = stack->layers.data[l];
+            for (size_t p = 0; p < layer->anim_props.count; ++p) {
+                const ufbx_anim_prop& ap = layer->anim_props.data[p];
+                if (!ap.element || !ap.anim_value || !ap.anim_value->curves[0]) continue;
+                const ufbx_prop* prop = ufbx_find_prop_len(&ap.element->props, ap.prop_name.data, ap.prop_name.length);
+                if (!prop || !(prop->flags & UFBX_PROP_FLAG_USER_DEFINED)) continue;
+                std::string name(ap.prop_name.data, ap.prop_name.length);
+                bool seen = false;
+                for (const ClipCurve& c : r_curves) seen = seen || c.name == name;
+                if (seen) continue;
+                ClipCurve curve;
+                curve.name = std::move(name);
+                bool varies = false;
+                for (uint32_t f = 0; f < p_frames; ++f) {
+                    const float t = std::min((float)f / SAMPLE_RATE, p_duration);
+                    const float v = (float)ufbx_evaluate_curve(ap.anim_value->curves[0], stack->time_begin + (double)t, prop->value_real);
+                    varies = varies || (!curve.keys.empty() && std::abs(v - curve.keys.front().y) > 1e-5f);
+                    curve.keys.push_back(vec2(t, v));
+                }
+                if (!varies) curve.keys.resize(1);
+                r_curves.push_back(std::move(curve));
+            }
+        }
+    }
+    ufbx_free_scene(scene);
+}
+
 void AnimationCooker::read_authored(const toml::table& p_section, LAnimation& r_clip)
 {
     r_clip.events.clear();
@@ -177,23 +279,7 @@ void AnimationCooker::read_authored(const toml::table& p_section, LAnimation& r_
             r_clip.events.push_back(std::move(e));
         }
     }
-    if (const toml::array* curves = p_section["curves"].as_array()) {
-        for (const toml::node& n : *curves) {
-            const toml::table* t = n.as_table();
-            if (!t) continue;
-            ClipCurve c;
-            c.name = (*t)["name"].value_or(std::string());
-            if (const toml::array* keys = (*t)["keys"].as_array()) {
-                for (const toml::node& k : *keys) {
-                    const toml::array* pair = k.as_array();
-                    if (!pair || pair->size() != 2) continue;
-                    c.keys.push_back(vec2((float)(*pair)[0].value_or(0.0), (float)(*pair)[1].value_or(0.0)));
-                }
-            }
-            std::sort(c.keys.begin(), c.keys.end(), [](const vec2& a, const vec2& b) { return a.x < b.x; });
-            r_clip.curves.push_back(std::move(c));
-        }
-    }
+    _read_curves(p_section["curves"].as_array(), r_clip.curves);
 }
 
 void AnimationCooker::read_authored(const std::filesystem::path& p_lanim, LAnimation& r_clip)
@@ -213,15 +299,7 @@ void AnimationCooker::write_authored(toml::table& r_section, const LAnimation& p
         for (const ClipEvent& e : p_clip.events) events.push_back(toml::table{ { "name", e.name }, { "time", static_cast<double>(e.time) } });
         r_section.insert_or_assign("events", std::move(events));
     }
-    if (!p_clip.curves.empty()) {
-        toml::array curves;
-        for (const ClipCurve& c : p_clip.curves) {
-            toml::array keys;
-            for (const vec2& k : c.keys) keys.push_back(toml::array{ static_cast<double>(k.x), static_cast<double>(k.y) });
-            curves.push_back(toml::table{ { "name", c.name }, { "keys", std::move(keys) } });
-        }
-        r_section.insert_or_assign("curves", std::move(curves));
-    }
+    if (!p_clip.curves.empty()) r_section.insert_or_assign("curves", _write_curves(p_clip.curves));
 }
 
 std::string AnimationCooker::asset_name(const std::filesystem::path& p_lanim)
@@ -233,7 +311,9 @@ std::string AnimationCooker::asset_name(const std::filesystem::path& p_lanim)
 Error AnimationCooker::cook(const Job& p_job, const LAnimation& p_clip)
 {
     using enum Error;
-    if (p_clip.save_cooked(p_job.content_bin) != OK) {
+    LAnimation cooked = p_clip;
+    merge_curves(cooked.curves, p_job.source_curves);
+    if (cooked.save_cooked(p_job.content_bin) != OK) {
         log_write("AnimationCooker: failed to write '%s'.", p_job.content_bin.string().c_str());
         return FAILED;
     }
@@ -256,7 +336,10 @@ Error AnimationCooker::cook(const Job& p_job, const LAnimation& p_clip)
             { "frames", static_cast<int64_t>(p_clip.frame_count) },
             { "tracks", static_cast<int64_t>(p_clip.track_count()) } }},
     };
-    if (toml::table* section = tbl[asset_type_section(AssetType::ANIMATION)].as_table()) write_authored(*section, p_clip);
+    if (toml::table* section = tbl[asset_type_section(AssetType::ANIMATION)].as_table()) {
+        write_authored(*section, p_clip);
+        if (!p_job.source_curves.empty()) section->insert_or_assign("source_curves", _write_curves(p_job.source_curves));
+    }
     std::ostringstream ss;
     ss << tbl;
     return write_file_atomic(p_job.dst_lanim, ss.str()) ? OK : FAILED;
@@ -339,7 +422,9 @@ static Error _reimport_clip(const Project& p_project, const AnimationCooker::Rec
     clip_analyze(clip, skeleton_guid.valid() ? &skeleton : nullptr, p_record.name);
     clip.events = p_record.events;
     clip.curves = p_record.curves;
-    const Error err = AnimationCooker::cook(p_job, clip);
+    AnimationCooker::Job job = p_job;
+    AnimationCooker::read_source_curves(p_record.source, p_record.clip, clip.duration, clip.frame_count, job.source_curves);
+    const Error err = AnimationCooker::cook(job, clip);
     p_step.report(1.0f);
     return err;
 }

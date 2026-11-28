@@ -22,4 +22,5 @@ PUBLIC
     bc7enc
     assimp
     meshoptimizer
+    ufbx
 )

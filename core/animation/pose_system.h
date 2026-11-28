@@ -39,6 +39,7 @@ struct PoseSystem
 
     const Binding* _binding(const Renderer& p_renderer, uint32_t p_mesh_index);
     static void _skin(const Work& p_work, bool p_rebuilt);
+
 };
 
 }

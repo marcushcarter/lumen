@@ -87,6 +87,12 @@ static int _match(const std::vector<std::string>& p_tokens, const ClipMeta& p_ta
         if (_has(p_tokens, "1m")) return _has(p_tokens, "rh") ? (int)LocoSlot::MANTLE_1M_RH : (int)LocoSlot::MANTLE_1M_LH;
         return -1;
     }
+    if (_has(p_tokens, "flail")) return (int)LocoSlot::FALL_FLAIL;
+    if (_has(p_tokens, "land") && _has(p_tokens, "additive") && !_has(p_tokens, "clf") && !_has(p_tokens, "crf")) {
+        if (_has(p_tokens, "heavy")) return (int)LocoSlot::LAND_HEAVY;
+        if (_has(p_tokens, "light")) return (int)LocoSlot::LAND_LIGHT;
+        return -1;
+    }
     if (_has(p_tokens, "roll") && !_has(p_tokens, "clf") && !_has(p_tokens, "crf") && !_has(p_tokens, "montage")) return (int)LocoSlot::ROLL;
     if (!_has(p_tokens, "additive") && !_has(p_tokens, "falling") && !_has(p_tokens, "clf") && !_has(p_tokens, "crf")) {
         if (_has(p_tokens, "jump")) {
@@ -98,12 +104,8 @@ static int _match(const std::vector<std::string>& p_tokens, const ClipMeta& p_ta
             if (p_tags.gait == ClipGait::RUN || p_tags.gait == ClipGait::JOG) return left ? (int)LocoSlot::JUMP_RUN_LF : (int)LocoSlot::JUMP_RUN_RF;
             return -1;
         }
-        if (_has(p_tokens, "fall")) return _has(p_tokens, "fast") ? (int)LocoSlot::FALL_FAST : (int)LocoSlot::FALL_LOOP;
-        if (_has(p_tokens, "land")) {
-            if (_has(p_tokens, "heavy")) return (int)LocoSlot::LAND_HEAVY;
-            if (_has(p_tokens, "light")) return (int)LocoSlot::LAND_LIGHT;
-            return -1;
-        }
+        if (_has(p_tokens, "fall") && _has(p_tokens, "loop") && !_has(p_tokens, "fast")) return (int)LocoSlot::FALL_LOOP;
+        if (_has(p_tokens, "fall") || _has(p_tokens, "land")) return -1;
     }
     if (_has(p_tokens, "impulse") && p_tags.gait == ClipGait::SPRINT && !_has(p_tokens, "clf") && !_has(p_tokens, "crf")) return (int)LocoSlot::SPRINT_IMPULSE;
     if (_has(p_tokens, "clf")) {

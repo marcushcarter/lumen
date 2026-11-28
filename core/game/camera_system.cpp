@@ -46,7 +46,7 @@ void CameraSystem::start(GameSession&)
 {
     target = ENTITY_NULL;
     ready = false;
-    blocked = -1.0f;
+    boom = -1.0f;
     eye_ready = false;
 }
 
@@ -55,7 +55,7 @@ void CameraSystem::stop(GameSession& r_session)
     (void)r_session;
     target = ENTITY_NULL;
     ready = false;
-    blocked = -1.0f;
+    boom = -1.0f;
     eye_ready = false;
 }
 
@@ -101,7 +101,7 @@ void CameraSystem::update(GameSession& r_session, float p_dt)
     if (!keep && target != best) {
         target = best;
         ready = false;
-        blocked = -1.0f;
+        boom = -1.0f;
         eye_ready = false;
     }
     if (target == ENTITY_NULL) return;
@@ -151,7 +151,7 @@ void CameraSystem::place(GameSession& r_session, float p_dt)
         if (acting && anchor_weight <= 0.0f) anchor = r_session.camera.position - body;
         anchor_weight = acting ? 1.0f : std::max(anchor_weight - p_dt / ACTION_BLEND_OUT, 0.0f);
         if (third_person <= 0.0f) {
-            blocked = -1.0f;
+            boom = -1.0f;
             distance = cam->distance;
             shoulder = cam->shoulder;
             return;
@@ -196,22 +196,24 @@ void CameraSystem::_place_orbit(GameSession& r_session, float p_dt)
         PhysicsHit hit;
         if (len > 1.0e-3f && pw->sphere_cast(pivot, cam->radius, offset / len, len, hit, query)) reach = std::max(hit.distance - WALL_GAP, MIN_DISTANCE);
     }
-    if (reach < len - 1.0e-4f) easing = true;
-    if (blocked < 0.0f || reach <= blocked || !easing) {
-        blocked = reach;
-        release_from = reach;
-        release = 0.0f;
-    } else {
-        release = std::min(release + p_dt / RELEASE_TIME, 1.0f);
-        const float k = release * release * (3.0f - 2.0f * release);
-        blocked = std::min(release_from + (reach - release_from) * k, reach);
-        if (release >= 1.0f) {
-            release_from = blocked;
-            release = 0.0f;
+    const float wanted = std::min(reach, len);
+    if (boom < 0.0f || wanted <= boom) {
+        boom = wanted;
+        boom_speed = 0.0f;
+    } else if (p_dt > 0.0f) {
+        const float omega = 2.0f / ZOOM_OUT_TIME;
+        const float x = omega * p_dt;
+        const float decay = 1.0f / (1.0f + x + 0.48f * x * x + 0.235f * x * x * x);
+        const float change = boom - wanted;
+        const float temp = (boom_speed + omega * change) * p_dt;
+        boom_speed = (boom_speed - omega * temp) * decay;
+        boom = wanted + (change + temp) * decay;
+        if (boom > wanted) {
+            boom = wanted;
+            boom_speed = 0.0f;
         }
-        if (blocked >= len - 1.0e-3f) easing = false;
     }
-    if (len > 1.0e-3f) at = pivot + offset / len * std::min(blocked, len);
+    if (len > 1.0e-3f) at = pivot + offset / len * boom;
     r_session.camera.position = at;
     r_session.camera.rotation = quatLookAt(look, CAMERA_UP);
 }

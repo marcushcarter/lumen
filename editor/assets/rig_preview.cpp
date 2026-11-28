@@ -81,8 +81,9 @@ void RigPreview::pose(const JointTransform* p_local)
 void RigPreview::apply(Scene& r_world, Entity p_entity) const
 {
     PoseComponent* pose = r_world.try_get<PoseComponent>(p_entity);
-    if (!pose) return;
+    if (!pose || pose->skin == _skin) return;
     pose->skin = _skin;
+    pose->skin_revision++;
 }
 
 bool RigPreview::bounds(const GeometryPool& p_geometry, Guid p_mesh, vec3& r_center, float& r_radius) const

@@ -27,6 +27,7 @@ struct AnimationCooker
         vec3 translation = vec3(0.0f);
         vec3 rotation = vec3(0.0f);
         float scale = 1.0f;
+        std::vector<ClipCurve> source_curves;
     };
 
     struct Record {
@@ -46,6 +47,9 @@ struct AnimationCooker
     static void read_authored(const toml::table& p_section, LAnimation& r_clip);
     static void read_authored(const std::filesystem::path& p_lanim, LAnimation& r_clip);
     static void write_authored(toml::table& r_section, const LAnimation& p_clip);
+    static void read_source(const toml::table& p_section, std::vector<ClipCurve>& r_curves);
+    static void read_source_curves(const std::filesystem::path& p_source, const std::string& p_clip, float p_duration, uint32_t p_frames, std::vector<ClipCurve>& r_curves);
+    static void merge_curves(std::vector<ClipCurve>& r_curves, const std::vector<ClipCurve>& p_source);
     static std::string asset_name(const std::filesystem::path& p_lanim);
     static bool load_record(const std::filesystem::path& p_lanim, Record& r_record);
     static Error reimport(EditorContext& ctx, const std::filesystem::path& p_lanim, const MeshCooker::CookSettings* p_override = nullptr);

@@ -333,7 +333,7 @@ void LocomotionSystem::_stride_warp(Character& r_char, const LSkeleton& p_skelet
 }
 
 
-void LocomotionSystem::_stance_sample(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid, LocoSlot p_slot, float p_time, bool p_normalized, std::vector<JointTransform>& r_pose)
+void LocomotionSystem::_crouch_sample(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid, LocoSlot p_slot, float p_time, bool p_normalized, std::vector<JointTransform>& r_pose)
 {
     const Clip* clip = _slot_clip(p_set, p_slot);
     if (!clip || !_sample(p_set, p_slot, p_skeleton, p_skeleton_guid, p_normalized ? p_time * clip->anim.duration : p_time, r_pose)) {
@@ -344,11 +344,11 @@ void LocomotionSystem::_stance_sample(Character& r_char, const Set& p_set, const
     const LocoSlot crouch = loco_crouch_slot(stand);
     if (stand == crouch) return;
     const LocoSlot other = p_slot == crouch ? stand : crouch;
-    const float weight = p_slot == crouch ? 1.0f - r_char.stance : r_char.stance;
+    const float weight = p_slot == crouch ? 1.0f - r_char.crouch_amount : r_char.crouch_amount;
     const Clip* pair = _slot_clip(p_set, other);
     if (weight <= 1e-3f || !pair || pair->anim.duration <= 0.0f) return;
     const float t = p_normalized ? p_time * pair->anim.duration : std::fmod(p_time, pair->anim.duration);
-    if (_sample(p_set, other, p_skeleton, p_skeleton_guid, t, r_char.stance_pose)) _mix_pose(r_pose, r_char.stance_pose, weight);
+    if (_sample(p_set, other, p_skeleton, p_skeleton_guid, t, r_char.pair_pose)) _mix_pose(r_pose, r_char.pair_pose, weight);
 }
 
 void LocomotionSystem::_effort(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid)
@@ -430,10 +430,86 @@ void LocomotionSystem::_dip(Character& r_char, const Set& p_set, const LSkeleton
     if (leg <= 0.0f) return;
     const int32_t parent = p_skeleton.parents[r_char.pelvis];
     const mat3 to_parent = parent >= 0 ? inverse(mat3(r_char.globals[parent])) : mat3(1.0f);
-    r_char.out[r_char.pelvis].translation += to_parent * vec3(0.0f, -leg * DIP_DEPTH * p_amount, 0.0f);
+    r_char.out[r_char.pelvis].translation += to_parent * vec3(0.0f, -leg * p_amount, 0.0f);
     for (uint32_t side = 0; side < 2; ++side) {
         if (r_char.legs[side].valid()) two_bone_ik(p_skeleton, r_char.out, r_char.globals, r_char.legs[side], feet[side], vec3(0.0f, 0.0f, 1.0f), true);
     }
+}
+
+float LocomotionSystem::_match_cycle(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid, const MovementComponent* p_move, float p_speed)
+{
+    _legs(r_char, p_set, p_skeleton);
+    const size_t count = p_skeleton.joint_count();
+    if (r_char.pelvis == SKELETON_NO_JOINT || !r_char.legs[0].valid() || !r_char.legs[1].valid() || r_char.last.size() != count) return 0.0f;
+    struct Option { LocoSlot slot; float speed; };
+    const Option options[3] = {
+        { LocoSlot::WALK_F, p_move ? p_move->walk_speed : 1.75f },
+        { LocoSlot::RUN_F, p_move ? p_move->run_speed : 3.75f },
+        { LocoSlot::SPRINT_F, p_move ? p_move->sprint_speed : 6.0f },
+    };
+    const Clip* clip = nullptr;
+    LocoSlot slot = LocoSlot::COUNT;
+    float best_gap = 1.0e9f;
+    for (const Option& o : options) {
+        const Clip* c = _slot_clip(p_set, o.slot);
+        if (!c || c->anim.duration <= 0.0f) continue;
+        const float native = c->anim.meta.speed > 0.1f ? c->anim.meta.speed : o.speed;
+        const float gap = std::abs(native - p_speed);
+        if (gap >= best_gap) continue;
+        best_gap = gap;
+        clip = c;
+        slot = o.slot;
+    }
+    if (!clip) return 0.0f;
+    std::vector<mat4> globals(count);
+    auto feet = [&](const std::vector<JointTransform>& p_pose, vec3 r_feet[2]) {
+        p_skeleton.globals(p_pose.data(), globals.data());
+        const vec3 hips = vec3(globals[r_char.pelvis][3]);
+        for (uint32_t side = 0; side < 2; ++side) r_feet[side] = vec3(globals[r_char.legs[side].end][3]) - hips;
+    };
+    vec3 want[2];
+    feet(r_char.last, want);
+    std::vector<JointTransform> pose;
+    float best = 0.0f;
+    float best_error = 1.0e30f;
+    for (uint32_t i = 0; i < LAND_MATCH_SAMPLES; ++i) {
+        const float cycle = (float)i / (float)LAND_MATCH_SAMPLES;
+        _sample(p_set, slot, p_skeleton, p_skeleton_guid, _fract(cycle + clip->cycle_offset) * clip->anim.duration, pose);
+        vec3 have[2];
+        feet(pose, have);
+        const float error = dot(have[0] - want[0], have[0] - want[0]) + dot(have[1] - want[1], have[1] - want[1]);
+        if (error >= best_error) continue;
+        best_error = error;
+        best = cycle;
+    }
+    return best;
+}
+
+float LocomotionSystem::_foot_speed(Character& r_char, const Set& p_set, LocoSlot p_slot, const LSkeleton& p_skeleton, Guid p_skeleton_guid, float p_from, float p_to)
+{
+    _legs(r_char, p_set, p_skeleton);
+    const Clip* clip = _slot_clip(p_set, p_slot);
+    if (!clip || r_char.pelvis == SKELETON_NO_JOINT) return 0.0f;
+    const float to = std::min(p_to, clip->anim.duration);
+    const float from = std::clamp(p_from, 0.0f, to);
+    if (to - from < 1e-3f) return 0.0f;
+    std::vector<JointTransform> pose;
+    std::vector<mat4> globals(p_skeleton.joint_count());
+    vec3 prev[2];
+    float travel = 0.0f;
+    for (uint32_t i = 0; i <= FOOT_SPEED_SAMPLES; ++i) {
+        const float t = from + (to - from) * (float)i / (float)FOOT_SPEED_SAMPLES;
+        _sample(p_set, p_slot, p_skeleton, p_skeleton_guid, t, pose);
+        p_skeleton.globals(pose.data(), globals.data());
+        const vec3 hips = vec3(globals[r_char.pelvis][3]);
+        for (uint32_t side = 0; side < 2; ++side) {
+            if (!r_char.legs[side].valid()) continue;
+            const vec3 p = vec3(globals[r_char.legs[side].end][3]) - hips;
+            if (i > 0) travel += length(p - prev[side]);
+            prev[side] = p;
+        }
+    }
+    return travel / (to - from);
 }
 
 bool LocomotionSystem::_one_shot(LocoSlot p_slot)
@@ -732,24 +808,24 @@ void LocomotionSystem::_evaluate(Character& r_char, MovementComponent* p_move, T
         r_char.crouched = crouch;
         const LocoSlot change = crouch ? LocoSlot::CROUCH_ENTER : LocoSlot::CROUCH_EXIT;
         const Clip* clip = _slot_clip(p_set, change);
-        r_char.stance_from = r_char.stance;
-        r_char.stance_to = crouch ? 1.0f : 0.0f;
-        r_char.stance_time = 0.0f;
-        r_char.stance_x = 0.0f;
-        r_char.stance_slot = clip ? change : LocoSlot::COUNT;
-        r_char.stance_duration = clip && clip->anim.duration > 0.0f ? clip->anim.duration : std::max(p_set.data.blend_time, 0.01f);
+        r_char.crouch_from = r_char.crouch_amount;
+        r_char.crouch_to = crouch ? 1.0f : 0.0f;
+        r_char.crouch_time = 0.0f;
+        r_char.crouch_x = 0.0f;
+        r_char.crouch_change = clip ? change : LocoSlot::COUNT;
+        r_char.crouch_duration = clip && clip->anim.duration > 0.0f ? clip->anim.duration : std::max(p_set.data.blend_time, 0.01f);
         if ((r_char.state == State::IDLE || r_char.state == State::TRANSITION) && !wants && clip) _switch(r_char, State::TRANSITION, change, p_set);
     }
-    if (r_char.stance_x < 1.0f) {
+    if (r_char.crouch_x < 1.0f) {
         float factor = 1.0f;
         if (move && wants && r_char.state != State::TRANSITION) {
             const float goal = move->crouching ? move->crouch_speed : move->gait_speed(move->want_gait);
-            factor = 1.0f - (1.0f - STANCE_FASTEST) * std::clamp(goal / std::max(move->sprint_speed, 0.1f), 0.0f, 1.0f);
+            factor = 1.0f - (1.0f - CROUCH_FASTEST) * std::clamp(goal / std::max(move->sprint_speed, 0.1f), 0.0f, 1.0f);
         }
-        r_char.stance_x = std::min(r_char.stance_x + p_dt / std::max(r_char.stance_duration * factor, 1e-3f), 1.0f);
-        r_char.stance_time = r_char.stance_x * r_char.stance_duration;
-        const float x = r_char.stance_x;
-        r_char.stance = r_char.stance_from + (r_char.stance_to - r_char.stance_from) * x * x * (3.0f - 2.0f * x);
+        r_char.crouch_x = std::min(r_char.crouch_x + p_dt / std::max(r_char.crouch_duration * factor, 1e-3f), 1.0f);
+        r_char.crouch_time = r_char.crouch_x * r_char.crouch_duration;
+        const float x = r_char.crouch_x;
+        r_char.crouch_amount = r_char.crouch_from + (r_char.crouch_to - r_char.crouch_from) * x * x * (3.0f - 2.0f * x);
     }
 
     if (move && move->want_roll) {
@@ -787,6 +863,13 @@ void LocomotionSystem::_evaluate(Character& r_char, MovementComponent* p_move, T
         }
         _switch(r_char, State::MANTLE, slot, p_set);
         r_char.slot = slot;
+        r_char.mantle_ready = false;
+        if (std::abs(move->mantle_turn) > 1e-3f) {
+            r_char.yaw_blend = move->mantle_turn;
+            r_char.yaw_elapsed = 0.0f;
+            r_char.yaw_time = MANTLE_TURN_TIME;
+        }
+        move->mantle_turn = 0.0f;
     }
 
     if (move && r_char.state != State::ROLL && r_char.state != State::MANTLE && r_char.state != State::AIR && (move->jumped || (!move->grounded && move->air_time > AIR_DELAY))) {
@@ -807,6 +890,17 @@ void LocomotionSystem::_evaluate(Character& r_char, MovementComponent* p_move, T
         }
         r_char.takeoff = takeoff;
         r_char.air_clock = 0.0f;
+        r_char.flail_clock = 0.0f;
+        const Clip* flail = _slot_clip(p_set, LocoSlot::FALL_FLAIL);
+        r_char.flail_rate = -1.0f;
+        if (flail && takeoff != LocoSlot::COUNT) {
+            if (r_char.flail_feet < 0.0f) r_char.flail_feet = _foot_speed(r_char, p_set, LocoSlot::FALL_FLAIL, p_skeleton, p_skeleton_guid, 0.0f, flail->anim.duration);
+            const float jump_feet = _foot_speed(r_char, p_set, takeoff, p_skeleton, p_skeleton_guid, TAKEOFF_KEEP, TAKEOFF_KEEP + TAKEOFF_FADE);
+            if (r_char.flail_feet > 1e-3f && jump_feet > 1e-3f) r_char.flail_rate = std::clamp(jump_feet / r_char.flail_feet, FLAIL_MATCH_MIN, FLAIL_MATCH_MAX);
+        }
+        r_char.air_holding = !move->jumped && (r_char.state == State::MOVE || r_char.state == State::IDLE) && r_char.last.size() == r_char.out.size();
+        if (r_char.air_holding) r_char.air_hold = r_char.last;
+        r_char.air_standing = move->jumped && takeoff == LocoSlot::COUNT;
         _switch(r_char, State::AIR, takeoff == LocoSlot::COUNT ? LocoSlot::JUMP_LOOP : takeoff, p_set);
     }
     if (move) move->jumped = false;
@@ -822,31 +916,22 @@ void LocomotionSystem::_evaluate(Character& r_char, MovementComponent* p_move, T
                 move->want_roll = true;
                 break;
             }
-            if (impact > LAND_HEAVY_SPEED && _slot_clip(p_set, LocoSlot::LAND_HEAVY)) {
+            const bool heavy = impact > LAND_HEAVY_SPEED;
+            const LocoSlot land = heavy && _slot_clip(p_set, LocoSlot::LAND_HEAVY) ? LocoSlot::LAND_HEAVY : LocoSlot::LAND_LIGHT;
+            if (impact > LAND_MIN_SPEED && _slot_clip(p_set, land)) {
+                r_char.land = land;
+                r_char.land_time = 0.0f;
+                r_char.land_weight = std::clamp(impact / LAND_HEAVY_SPEED, LAND_MIN_WEIGHT, 1.0f) * LAND_ADDITIVE_MAX;
+            }
+            if (impact > CUSHION_MIN) r_char.cushion_speed += impact * CUSHION_GAIN;
+            if (heavy) {
                 move->velocity.x *= LAND_HEAVY_KEEP;
                 move->velocity.z *= LAND_HEAVY_KEEP;
-                _switch(r_char, State::LAND, LocoSlot::LAND_HEAVY, p_set);
-                break;
             }
-            if (!wants && speed < LAND_STILL && _slot_clip(p_set, LocoSlot::LAND_LIGHT)) {
-                _switch(r_char, State::LAND, LocoSlot::LAND_LIGHT, p_set);
-                break;
-            }
-            r_char.dip = std::clamp(impact / LAND_HEAVY_SPEED, 0.0f, 1.0f);
-            r_char.dip_time = 0.0f;
-            r_char.cycle = 0.0f;
+            r_char.cycle = _match_cycle(r_char, p_set, p_skeleton, p_skeleton_guid, move, speed);
             if (wants || speed >= LAND_STILL) _switch(r_char, State::MOVE, LocoSlot::WALK_F, p_set);
             else _switch(r_char, State::IDLE, LocoSlot::IDLE, p_set);
-            break;
-        }
-        case State::LAND: {
-            const Clip* clip = _slot_clip(p_set, r_char.slot);
-            const float x = clip && clip->anim.duration > 0.0f ? r_char.time / clip->anim.duration : 1.0f;
-            const float exit = r_char.slot == LocoSlot::LAND_HEAVY ? LAND_HEAVY_EXIT : 0.0f;
-            if (wants && x >= exit) {
-                r_char.cycle = 0.0f;
-                _switch(r_char, State::MOVE, LocoSlot::WALK_F, p_set);
-            }
+            r_char.blend_time = std::max(p_set.data.blend_time, LAND_BLEND);
             break;
         }
         case State::TRANSITION:
@@ -962,7 +1047,7 @@ void LocomotionSystem::_evaluate(Character& r_char, MovementComponent* p_move, T
             const LocoSlot slot = pick(LocoSlot::IDLE);
             const Clip* idle = _slot_clip(p_set, slot);
             if (idle && idle->anim.duration > 0.0f) r_char.time = std::fmod(r_char.time + p_dt, idle->anim.duration);
-            if (p_pose) _stance_sample(r_char, p_set, p_skeleton, p_skeleton_guid, slot, r_char.time, false, r_char.out);
+            if (p_pose) _crouch_sample(r_char, p_set, p_skeleton, p_skeleton_guid, slot, r_char.time, false, r_char.out);
             break;
         }
         case State::ROLL: {
@@ -1027,33 +1112,59 @@ void LocomotionSystem::_evaluate(Character& r_char, MovementComponent* p_move, T
                 break;
             }
             const Clip* clip = r_char.slot != LocoSlot::COUNT ? _slot_clip(p_set, r_char.slot) : nullptr;
+            const std::vector<vec3>* path = clip ? _mantle_path(r_char, p_set, r_char.slot, p_skeleton, p_skeleton_guid) : nullptr;
+            const bool pathed = path && path->size() >= 2 && clip->anim.duration > 0.0f;
             const float duration = clip && clip->anim.duration > 0.0f ? clip->anim.duration : MANTLE_FALLBACK_TIME;
-            r_char.time = std::min(r_char.time + p_dt, duration);
-            const float x = r_char.time / duration;
             const vec3 forward(std::sin(move->mantle_facing), 0.0f, std::cos(move->mantle_facing));
             const vec3 delta = move->mantle_target - move->mantle_start;
             const float along = dot(delta, forward);
-            vec3 offset(0.0f, delta.y, along);
-            const std::vector<vec3>* path = clip ? _mantle_path(r_char, p_set, r_char.slot, p_skeleton, p_skeleton_guid) : nullptr;
-            vec3 now(0.0f);
-            if (path && path->size() >= 2) {
-                const float frame = x * (float)(path->size() - 1);
+            auto path_at = [&](float p_time) {
+                const float frame = std::clamp(p_time / duration, 0.0f, 1.0f) * (float)(path->size() - 1);
                 const uint32_t f0 = std::min((uint32_t)frame, (uint32_t)path->size() - 2);
-                now = mix((*path)[f0], (*path)[f0 + 1], frame - (float)f0);
-                const vec3 end = path->back();
-                const float sy = std::abs(end.y) > 1e-3f ? std::clamp(delta.y / end.y, MANTLE_SCALE_MIN, MANTLE_SCALE_MAX) : 1.0f;
-                const float sf = std::abs(end.z) > 1e-3f ? std::clamp(along / end.z, MANTLE_SCALE_MIN, MANTLE_SCALE_MAX) : 1.0f;
-                offset = vec3(0.0f, now.y * sy, now.z * sf);
+                return mix((*path)[f0], (*path)[f0 + 1], frame - (float)f0);
+            };
+            const quat facing = angleAxis(move->mantle_facing, LOCO_UP);
+            auto from_end = [&](float p_time) {
+                const vec3 d = path_at(p_time) - path->back();
+                return move->mantle_target + facing * vec3(0.0f, d.y, d.z);
+            };
+            if (!r_char.mantle_ready) {
+                r_char.mantle_ready = true;
+                r_char.mantle_t0 = 0.0f;
+                r_char.mantle_shift = vec3(0.0f);
+                if (pathed) {
+                    const vec3 end = path->back();
+                    const uint32_t last = (uint32_t)path->size() - 1;
+                    const uint32_t limit = (uint32_t)((float)last * MANTLE_SKIP_MAX);
+                    const float skip = end.y - delta.y;
+                    uint32_t f = 0;
+                    while (skip > 0.0f && f < limit && (*path)[f + 1].y <= skip) ++f;
+                    r_char.mantle_t0 = duration * (float)f / (float)last;
+                    r_char.mantle_shift = move->mantle_start - from_end(r_char.mantle_t0);
+                }
+                r_char.time = r_char.mantle_t0;
+                r_char.mantle_last = move->mantle_start;
+            }
+            const float t0 = r_char.mantle_t0;
+            r_char.time = std::min(r_char.time + p_dt, duration);
+            const float x = duration > t0 + 1e-4f ? std::clamp((r_char.time - t0) / (duration - t0), 0.0f, 1.0f) : 1.0f;
+            vec3 world;
+            vec3 now(0.0f);
+            if (pathed) {
+                now = path_at(r_char.time);
+                const float align = std::clamp((r_char.time - t0) / MANTLE_ALIGN_TIME, 0.0f, 1.0f);
+                world = from_end(r_char.time) + r_char.mantle_shift * (1.0f - align * align * (3.0f - 2.0f * align));
+                const float settle = std::clamp((x - (1.0f - MANTLE_BACK_SETTLE)) / MANTLE_BACK_SETTLE, 0.0f, 1.0f);
+                world -= forward * (MANTLE_BACK * (1.0f - settle * settle * (3.0f - 2.0f * settle)));
             } else {
                 const float rise = std::clamp(x / 0.6f, 0.0f, 1.0f);
                 const float reach = std::clamp((x - 0.3f) / 0.7f, 0.0f, 1.0f);
-                offset = vec3(0.0f, delta.y * rise * rise * (3.0f - 2.0f * rise), along * reach * reach * (3.0f - 2.0f * reach));
+                world = move->mantle_start + facing * vec3(0.0f, delta.y * rise * rise * (3.0f - 2.0f * rise), along * reach * reach * (3.0f - 2.0f * reach));
             }
-            const vec3 world = move->mantle_start + angleAxis(move->mantle_facing, LOCO_UP) * offset;
-            const bool on_top = offset.y >= delta.y - MANTLE_TOP_TOLERANCE;
+            const bool on_top = world.y >= move->mantle_target.y - MANTLE_TOP_TOLERANCE;
             const bool early = wants && x >= MANTLE_EXIT && on_top;
             const vec3 placed = x >= 1.0f ? move->mantle_target : (early ? vec3(world.x, std::max(world.y, move->mantle_target.y), world.z) : world);
-            const vec3 step = r_char.time > p_dt ? placed - r_char.mantle_last : vec3(0.0f);
+            const vec3 step = placed - r_char.mantle_last;
             r_char.mantle_last = placed;
             move->facing = move->mantle_facing;
             if (TransformComponent* t = r_transform) {
@@ -1064,7 +1175,7 @@ void LocomotionSystem::_evaluate(Character& r_char, MovementComponent* p_move, T
                 const Binding* b = _slot_binding(p_set, r_char.slot, p_skeleton, p_skeleton_guid);
                 r_char.out = p_skeleton.rest;
                 clip_sample(BoundClip{ &clip->anim, &b->map, &b->retarget }, r_char.time, r_char.out.data());
-                if (r_char.top != SKELETON_NO_JOINT && path) r_char.out[r_char.top].translation -= now;
+                if (r_char.top != SKELETON_NO_JOINT && pathed) r_char.out[r_char.top].translation -= now;
             } else if (p_pose && r_char.last.size() == r_char.out.size()) {
                 r_char.out = r_char.last;
             }
@@ -1089,54 +1200,68 @@ void LocomotionSystem::_evaluate(Character& r_char, MovementComponent* p_move, T
                 const Clip* clip = _slot_clip(p_set, p_slot);
                 return clip && clip->anim.duration > 0.0f && (!p_pose || _sample(p_set, p_slot, p_skeleton, p_skeleton_guid, std::fmod(r_char.air_clock, clip->anim.duration), r_pose));
             };
+            const float scare = FLAIL_RATE_MIN + (FLAIL_RATE_MAX - FLAIL_RATE_MIN) * std::clamp(-vy / FLAIL_TO, 0.0f, 1.0f);
+            if (r_char.flail_rate <= 0.0f) r_char.flail_rate = scare;
+            const float follow = scare > r_char.flail_rate ? FLAIL_RATE_RISE : FLAIL_RATE_FALL;
+            r_char.flail_rate += (scare - r_char.flail_rate) * std::clamp(p_dt * follow, 0.0f, 1.0f);
+            r_char.flail_clock += p_dt * r_char.flail_rate;
+            auto flail_loop = [&](std::vector<JointTransform>& r_pose) {
+                const Clip* clip = _slot_clip(p_set, LocoSlot::FALL_FLAIL);
+                return clip && clip->anim.duration > 0.0f && (!p_pose || _sample(p_set, LocoSlot::FALL_FLAIL, p_skeleton, p_skeleton_guid, std::fmod(r_char.flail_clock, clip->anim.duration), r_pose));
+            };
             auto layer = [&](const std::vector<JointTransform>& p_layer, float p_weight, bool p_have) {
                 if (!p_pose) return;
                 if (p_have) _mix_pose(r_char.out, p_layer, p_weight);
                 else r_char.out = p_layer;
             };
-            const bool rise = loop(LocoSlot::JUMP_LOOP, r_char.out);
-            bool have = rise;
-            const float fall = std::clamp((AIR_APEX - vy) / (2.0f * AIR_APEX), 0.0f, 1.0f);
-            if (loop(LocoSlot::FALL_LOOP, r_char.stance_pose)) {
-                layer(r_char.stance_pose, fall * fall * (3.0f - 2.0f * fall), have);
+            const bool holding = r_char.air_holding && r_char.air_hold.size() == r_char.out.size();
+            bool have = false;
+            if (holding) {
+                if (p_pose) r_char.out = r_char.air_hold;
                 have = true;
-            }
-            const float fast = std::clamp((-vy - FALL_FAST_FROM) / FALL_FAST_RANGE, 0.0f, 1.0f);
-            if (fast > 1e-3f && loop(LocoSlot::FALL_FAST, r_char.stance_pose)) {
-                layer(r_char.stance_pose, fast, have);
-                have = true;
+            } else {
+                if (r_char.air_standing) {
+                    have = loop(LocoSlot::JUMP_LOOP, r_char.out);
+                    const float apex = std::clamp((JUMP_APEX - vy) / (2.0f * JUMP_APEX), 0.0f, 1.0f);
+                    if (loop(LocoSlot::FALL_LOOP, r_char.pair_pose)) {
+                        layer(r_char.pair_pose, apex * apex * (3.0f - 2.0f * apex), have);
+                        have = true;
+                    }
+                }
+                if (!have) have = flail_loop(r_char.out) || loop(LocoSlot::JUMP_LOOP, r_char.out);
             }
             const Clip* takeoff = r_char.takeoff != LocoSlot::COUNT ? _slot_clip(p_set, r_char.takeoff) : nullptr;
-            if (takeoff && r_char.time < takeoff->anim.duration && (!p_pose || _sample(p_set, r_char.takeoff, p_skeleton, p_skeleton_guid, r_char.time, r_char.stance_pose))) {
-                const float left = takeoff->anim.duration - r_char.time;
-                layer(r_char.stance_pose, have ? std::clamp(left / TAKEOFF_FADE, 0.0f, 1.0f) : 1.0f, have);
+            if (takeoff && r_char.time < takeoff->anim.duration && (!p_pose || _sample(p_set, r_char.takeoff, p_skeleton, p_skeleton_guid, r_char.time, r_char.pair_pose))) {
+                const float gone = std::clamp((r_char.time - TAKEOFF_KEEP) / TAKEOFF_FADE, 0.0f, 1.0f);
+                layer(r_char.pair_pose, have ? 1.0f - gone * gone * (3.0f - 2.0f * gone) : 1.0f, have);
                 have = true;
             }
-            if (!have) _cycle(r_char, p_set, p_skeleton, p_skeleton_guid, move, p_dt, r_char.stance >= 0.5f, true, p_pose, r_char.out);
-            break;
-        }
-        case State::LAND: {
-            const Clip* clip = _slot_clip(p_set, r_char.slot);
-            if (!clip) {
-                _switch(r_char, State::IDLE, LocoSlot::IDLE, p_set);
-                r_char.out = p_skeleton.rest;
-                break;
-            }
-            r_char.time = std::min(r_char.time + p_dt, clip->anim.duration);
-            if (p_pose) _sample(p_set, r_char.slot, p_skeleton, p_skeleton_guid, r_char.time, r_char.out);
-            if (r_char.time >= clip->anim.duration) {
-                r_char.cycle = 0.0f;
-                if (wants) _switch(r_char, State::MOVE, LocoSlot::WALK_F, p_set);
-                else _switch(r_char, State::IDLE, LocoSlot::IDLE, p_set);
+            if (!have) _cycle(r_char, p_set, p_skeleton, p_skeleton_guid, move, p_dt, r_char.crouch_amount >= 0.5f, true, p_pose, r_char.out);
+            const float t = std::clamp((-vy - FLAIL_FROM) / (FLAIL_TO - FLAIL_FROM), 0.0f, 1.0f);
+            const float flail = t * t * (3.0f - 2.0f * t);
+            if ((holding || r_char.air_standing) && flail > 1e-3f && flail_loop(r_char.pair_pose)) layer(r_char.pair_pose, flail, true);
+            if (move && move->ground_distance >= 0.0f && vy < 0.0f) {
+                const float until = move->ground_distance / std::max(-vy, 0.1f);
+                const float closing = 1.0f - std::clamp(until / LAND_PREDICT_TIME, 0.0f, 1.0f);
+                const LocoSlot brace = -vy > LAND_HEAVY_SPEED && _slot_clip(p_set, LocoSlot::LAND_HEAVY) ? LocoSlot::LAND_HEAVY : LocoSlot::LAND_LIGHT;
+                const float w = closing * closing * (3.0f - 2.0f * closing) * LAND_PREDICT_WEIGHT;
+                if (p_pose && w > 1e-3f && _slot_clip(p_set, brace) && _sample(p_set, brace, p_skeleton, p_skeleton_guid, 0.0f, r_char.land_pose)) {
+                    const bool masked = r_char.upper.size() == r_char.out.size();
+                    for (size_t j = 0; j < r_char.out.size(); ++j) {
+                        if (masked && !r_char.upper[j]) continue;
+                        r_char.out[j].rotation = normalize(slerp(r_char.out[j].rotation, r_char.land_pose[j].rotation, w));
+                        r_char.out[j].translation = mix(r_char.out[j].translation, r_char.land_pose[j].translation, w);
+                    }
+                }
             }
             break;
         }
         case State::MOVE: {
-            const bool dominant = r_char.stance >= 0.5f;
+            const bool dominant = r_char.crouch_amount >= 0.5f;
             _cycle(r_char, p_set, p_skeleton, p_skeleton_guid, move, p_dt, dominant, true, p_pose, r_char.out);
             if (!p_pose) break;
-            const float other = dominant ? 1.0f - r_char.stance : r_char.stance;
-            if (other > 1e-3f && _cycle(r_char, p_set, p_skeleton, p_skeleton_guid, move, p_dt, !dominant, false, true, r_char.stance_pose)) _mix_pose(r_char.out, r_char.stance_pose, other);
+            const float other = dominant ? 1.0f - r_char.crouch_amount : r_char.crouch_amount;
+            if (other > 1e-3f && _cycle(r_char, p_set, p_skeleton, p_skeleton_guid, move, p_dt, !dominant, false, true, r_char.pair_pose)) _mix_pose(r_char.out, r_char.pair_pose, other);
             _effort(r_char, p_set, p_skeleton, p_skeleton_guid);
             break;
         }
@@ -1172,7 +1297,7 @@ void LocomotionSystem::_evaluate(Character& r_char, MovementComponent* p_move, T
                 : _travel(p_set, r_char.slot, p_skeleton, p_skeleton_guid, next) - _travel(p_set, r_char.slot, p_skeleton, p_skeleton_guid, prev);
             r_char.time = wrapped;
             _push_root(move, *clip, moved, r_char.time);
-            if (p_pose) _stance_sample(r_char, p_set, p_skeleton, p_skeleton_guid, r_char.slot, r_char.time / duration, true, r_char.out);
+            if (p_pose) _crouch_sample(r_char, p_set, p_skeleton, p_skeleton_guid, r_char.slot, r_char.time / duration, true, r_char.out);
             break;
         }
         case State::TURN: {
@@ -1190,18 +1315,18 @@ void LocomotionSystem::_evaluate(Character& r_char, MovementComponent* p_move, T
             move->facing = _wrap_angle(r_char.turn_start + r_char.turn_total * progress);
             if (TransformComponent* t = r_transform) t->rotation = angleAxis(move->facing, LOCO_UP);
             _push_root(move, *clip, _travel(p_set, r_char.slot, p_skeleton, p_skeleton_guid, r_char.time) - _travel(p_set, r_char.slot, p_skeleton, p_skeleton_guid, t0), r_char.time);
-            if (p_pose) _stance_sample(r_char, p_set, p_skeleton, p_skeleton_guid, r_char.slot, clip->anim.duration > 0.0f ? r_char.time / clip->anim.duration : 1.0f, true, r_char.out);
+            if (p_pose) _crouch_sample(r_char, p_set, p_skeleton, p_skeleton_guid, r_char.slot, clip->anim.duration > 0.0f ? r_char.time / clip->anim.duration : 1.0f, true, r_char.out);
             if (r_char.time >= clip->anim.duration) _switch(r_char, State::IDLE, LocoSlot::IDLE, p_set);
             break;
         }
     }
 
-    if (p_pose && r_char.state != State::TRANSITION && r_char.stance_slot != LocoSlot::COUNT && r_char.stance_x < 1.0f && r_char.upper.size() == r_char.out.size()) {
-        const float x = r_char.stance_x;
-        const float w = std::sin(x * glm::pi<float>()) * STANCE_UPPER;
-        if (w > 1e-3f && _sample(p_set, r_char.stance_slot, p_skeleton, p_skeleton_guid, r_char.stance_time, r_char.stance_pose)) {
+    if (p_pose && r_char.state != State::TRANSITION && r_char.crouch_change != LocoSlot::COUNT && r_char.crouch_x < 1.0f && r_char.upper.size() == r_char.out.size()) {
+        const float x = r_char.crouch_x;
+        const float w = std::sin(x * glm::pi<float>()) * CROUCH_UPPER;
+        if (w > 1e-3f && _sample(p_set, r_char.crouch_change, p_skeleton, p_skeleton_guid, r_char.crouch_time, r_char.pair_pose)) {
             for (size_t j = 0; j < r_char.out.size(); ++j) {
-                if (r_char.upper[j]) r_char.out[j].rotation = normalize(slerp(r_char.out[j].rotation, r_char.stance_pose[j].rotation, w));
+                if (r_char.upper[j]) r_char.out[j].rotation = normalize(slerp(r_char.out[j].rotation, r_char.pair_pose[j].rotation, w));
             }
         }
     }
@@ -1216,11 +1341,42 @@ void LocomotionSystem::_evaluate(Character& r_char, MovementComponent* p_move, T
         }
         if (x >= 1.0f) r_char.yaw_blend = 0.0f;
     }
-    if (r_char.dip > 0.0f) {
-        r_char.dip_time += p_dt;
-        const float x = r_char.dip_time / DIP_TIME;
-        if (x >= 1.0f) r_char.dip = 0.0f;
-        else if (p_pose) _dip(r_char, p_set, p_skeleton, std::sin(x * glm::pi<float>()) * r_char.dip);
+    if (r_char.cushion > 1e-4f || r_char.cushion_speed > 1e-4f) {
+        const float pull = -CUSHION_FREQ * CUSHION_FREQ * r_char.cushion - 2.0f * CUSHION_DAMP * CUSHION_FREQ * r_char.cushion_speed;
+        r_char.cushion_speed += pull * p_dt;
+        r_char.cushion = std::min(r_char.cushion + r_char.cushion_speed * p_dt, CUSHION_MAX);
+        if (r_char.cushion <= 0.0f) {
+            r_char.cushion = 0.0f;
+            r_char.cushion_speed = 0.0f;
+        }
+        if (r_char.state == State::AIR || r_char.state == State::ROLL || r_char.state == State::MANTLE) {
+            r_char.cushion = 0.0f;
+            r_char.cushion_speed = 0.0f;
+        } else if (p_pose) {
+            _dip(r_char, p_set, p_skeleton, r_char.cushion);
+        }
+    }
+    if (r_char.land != LocoSlot::COUNT) {
+        const Clip* land = _slot_clip(p_set, r_char.land);
+        r_char.land_time += p_dt;
+        if (!land || land->anim.duration <= 0.0f || r_char.land_time >= land->anim.duration || r_char.state == State::AIR || r_char.state == State::ROLL || r_char.state == State::MANTLE) {
+            r_char.land = LocoSlot::COUNT;
+        } else {
+            const float x = r_char.land_time / land->anim.duration;
+            if (move && r_char.land == LocoSlot::LAND_HEAVY) move->speed_scale = 1.0f - LAND_HEAVY_SLOW * (1.0f - x) * (1.0f - x);
+            const float w = r_char.land_weight * std::clamp(r_char.land_time / LAND_FADE_IN, 0.0f, 1.0f);
+            if (p_pose && w > 1e-3f && _sample(p_set, r_char.land, p_skeleton, p_skeleton_guid, r_char.land_time, r_char.land_pose) && _sample(p_set, r_char.land, p_skeleton, p_skeleton_guid, land->anim.duration, r_char.land_ref)) {
+                const quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+                const bool masked = r_char.upper.size() == r_char.out.size();
+                for (size_t j = 0; j < r_char.out.size(); ++j) {
+                    if ((int32_t)j == r_char.top || (masked && !r_char.upper[j])) continue;
+                    quat delta = r_char.land_pose[j].rotation * inverse(r_char.land_ref[j].rotation);
+                    if (delta.w < 0.0f) delta = -delta;
+                    r_char.out[j].rotation = normalize(slerp(identity, delta, w) * r_char.out[j].rotation);
+                    r_char.out[j].translation += (r_char.land_pose[j].translation - r_char.land_ref[j].translation) * w;
+                }
+            }
+        }
     }
     if (move && r_char.state != State::ROLL) move->rolling = false;
     if (move && r_char.state != State::MANTLE) move->mantling = false;

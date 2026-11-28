@@ -28,6 +28,15 @@ struct MovementSystem : GameSystem
     static constexpr float MANTLE_MAX = 2.3f;
     static constexpr float MANTLE_REACH = 0.5f;
     static constexpr float MANTLE_INSET = 0.1f;
+    static constexpr float MANTLE_HAND_SPREAD = 0.25f;
+    static constexpr float MANTLE_EDGE_TOLERANCE = 0.15f;
+    static constexpr float MANTLE_SLIDE_MAX = 0.4f;
+    static constexpr float MANTLE_AUTO_MAX = 1.2f;
+    static constexpr float MANTLE_AUTO_SPEED = 1.0f;
+    static constexpr float MANTLE_AUTO_ALIGN = 0.8f;
+    static constexpr float MANTLE_SLIDE_STEP = 0.05f;
+    static constexpr float MANTLE_ROOM_CLEARANCE = 0.05f;
+    static constexpr uint32_t MANTLE_SURFACES = physics_layer_bit(PhysicsLayer::STATIC) | physics_layer_bit(PhysicsLayer::KINEMATIC);
     static constexpr float MANTLE_PROBE_LOW = 0.45f;
     static constexpr float MANTLE_AIR_RISE = 2.0f;
     static constexpr float MANTLE_AIR_DELAY = 0.1f;
@@ -37,6 +46,9 @@ struct MovementSystem : GameSystem
     static constexpr float WANDER_WAIT_MAX = 6.0f;
     static constexpr float WANDER_STUCK_SPEED = 0.3f;
     static constexpr float WANDER_STUCK_TIME = 1.5f;
+    static constexpr float WANDER_WALL_LOOK = 0.35f;
+    static constexpr float LAND_PROBE = 4.0f;
+    static constexpr float LAND_PROBE_UP = 0.2f;
 
     struct Ledge {
         vec3 target = vec3(0.0f);
@@ -62,9 +74,9 @@ struct MovementSystem : GameSystem
     void stop(GameSession& r_session) override;
 
     void _player_input(const GameSession& p_session, const Scene& p_world, Entity p_entity, MovementComponent& r_move) const;
-    void _wander(Entity p_entity, const vec3& p_position, MovementComponent& r_move, float p_dt) const;
+    void _wander(const PhysicsWorld& p_world, Entity p_entity, const vec3& p_position, MovementComponent& r_move, float p_dt) const;
     void _clear();
-    bool _ledge(const PhysicsWorld& p_world, const vec3& p_feet, const vec3& p_dir, const MovementComponent& p_move, float p_min, Ledge& r_ledge) const;
+    bool _ledge(const PhysicsWorld& p_world, const vec3& p_feet, const vec3& p_dir, const MovementComponent& p_move, float p_min, float p_max, Ledge& r_ledge) const;
 };
 
 }

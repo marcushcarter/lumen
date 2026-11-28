@@ -21,7 +21,7 @@ struct CameraSystem : GameSystem
     static constexpr float MIN_DISTANCE = 0.1f;
     static constexpr float EYE_FOLLOW = 30.0f;
     static constexpr float EYE_SNAP = 1.0f;
-    static constexpr float RELEASE_TIME = 3.0f;
+    static constexpr float ZOOM_OUT_TIME = 0.9f;
     static constexpr float ROLL_CAMERA = 0.6f;
     static constexpr float ACTION_BLEND_IN = 0.45f;
     static constexpr float ACTION_BLEND_OUT = 0.7f;
@@ -44,10 +44,8 @@ struct CameraSystem : GameSystem
     vec3 eye = vec3(0.0f);
     float distance = 0.0f;
     float shoulder = 0.0f;
-    float blocked = -1.0f;
-    float release = 0.0f;
-    float release_from = 0.0f;
-    bool easing = false;
+    float boom = -1.0f;
+    float boom_speed = 0.0f;
     bool roll_ready = false;
     float third_person = 0.0f;
     float anchor_weight = 0.0f;

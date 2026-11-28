@@ -44,15 +44,17 @@ void MovementSystem::_clear()
     bodies.clear();
 }
 
-bool MovementSystem::_ledge(const PhysicsWorld& p_world, const vec3& p_feet, const vec3& p_dir, const MovementComponent& p_move, float p_min, Ledge& r_ledge) const
+bool MovementSystem::_ledge(const PhysicsWorld& p_world, const vec3& p_feet, const vec3& p_dir, const MovementComponent& p_move, float p_min, float p_max, Ledge& r_ledge) const
 {
     const float reach = p_move.radius + MANTLE_REACH;
     const float probes[3] = { MANTLE_PROBE_LOW, p_move.height * 0.5f, p_move.height * 0.85f };
+    PhysicsQuery surfaces;
+    surfaces.layers = MANTLE_SURFACES;
     PhysicsHit wall;
     bool found = false;
     for (float h : probes) {
         PhysicsHit hit;
-        if (!p_world.raycast(p_feet + MOVE_UP * h, p_dir, reach, hit) || std::abs(hit.normal.y) > 0.5f) continue;
+        if (!p_world.raycast(p_feet + MOVE_UP * h, p_dir, reach, hit, surfaces) || std::abs(hit.normal.y) > 0.5f) continue;
         if (found && hit.distance >= wall.distance) continue;
         wall = hit;
         found = true;
@@ -62,13 +64,35 @@ bool MovementSystem::_ledge(const PhysicsWorld& p_world, const vec3& p_feet, con
     if (normal == vec3(0.0f)) return false;
     const vec3 over = wall.position - normal * (p_move.radius + MANTLE_INSET);
     const float top = p_feet.y + MANTLE_MAX + MANTLE_INSET;
+    const float drop = top - (p_feet.y + p_min);
+    const float walkable = std::cos(glm::radians(p_move.max_slope));
+    const vec3 side = normalize(cross(MOVE_UP, normal));
+    static thread_local std::vector<PhysicsBodyId> t_blocking;
+    const float room = p_move.radius * 0.9f;
+    auto fits = [&](const vec3& p_center, PhysicsHit& r_ledge) {
+        if (!p_world.raycast(vec3(p_center.x, top, p_center.z), -MOVE_UP, drop, r_ledge, surfaces) || r_ledge.distance < 0.02f) return false;
+        if (r_ledge.normal.y < walkable) return false;
+        const float h = r_ledge.position.y - p_feet.y;
+        if (h < p_min || h > p_max) return false;
+        for (float s : { -MANTLE_HAND_SPREAD, MANTLE_HAND_SPREAD }) {
+            const vec3 grip = p_center + side * s;
+            PhysicsHit hand;
+            if (!p_world.raycast(vec3(grip.x, top, grip.z), -MOVE_UP, drop, hand, surfaces) || hand.distance < 0.02f) return false;
+            if (hand.normal.y < walkable || std::abs(hand.position.y - r_ledge.position.y) > MANTLE_EDGE_TOLERANCE) return false;
+        }
+        for (float y = room + MANTLE_ROOM_CLEARANCE; y <= p_move.height - room + 1e-3f; y += room) {
+            if (p_world.overlap_sphere(r_ledge.position + MOVE_UP * y, room, t_blocking) > 0) return false;
+        }
+        return true;
+    };
     PhysicsHit ledge;
-    if (!p_world.raycast(vec3(over.x, top, over.z), -MOVE_UP, top - (p_feet.y + p_min), ledge) || ledge.distance < 0.02f) return false;
-    if (ledge.normal.y < std::cos(glm::radians(p_move.max_slope))) return false;
+    bool placed = fits(over, ledge);
+    for (float shift = MANTLE_SLIDE_STEP; !placed && shift <= MANTLE_SLIDE_MAX + 1e-4f; shift += MANTLE_SLIDE_STEP) {
+        placed = fits(over + side * shift, ledge) || fits(over - side * shift, ledge);
+    }
+    if (!placed) return false;
     const float height = ledge.position.y - p_feet.y;
-    if (height < p_min || height > MANTLE_MAX) return false;
     PhysicsHit roof;
-    if (p_world.raycast(ledge.position + MOVE_UP * 0.05f, MOVE_UP, p_move.height, roof)) return false;
     if (p_world.raycast(p_feet + MOVE_UP * p_move.height, MOVE_UP, std::max(height, 0.05f), roof)) return false;
     r_ledge.target = ledge.position;
     r_ledge.facing = std::atan2(-normal.x, -normal.z);
@@ -106,7 +130,7 @@ static float _random(uint32_t& r_seed)
     return (float)(r_seed & 0xFFFFFF) / (float)0x1000000;
 }
 
-void MovementSystem::_wander(Entity p_entity, const vec3& p_position, MovementComponent& r_move, float p_dt) const
+void MovementSystem::_wander(const PhysicsWorld& p_world, Entity p_entity, const vec3& p_position, MovementComponent& r_move, float p_dt) const
 {
     auto pick = [&] {
         const float angle = _random(r_move.wander_seed) * glm::two_pi<float>();
@@ -144,7 +168,26 @@ void MovementSystem::_wander(Entity p_entity, const vec3& p_position, MovementCo
         rest();
         return;
     }
-    r_move.want_move = to / dist;
+    const vec3 dir = to / dist;
+    if (r_move.grounded && !r_move.mantling) {
+        PhysicsQuery surfaces;
+        surfaces.layers = MANTLE_SURFACES;
+        bool wall = false;
+        for (float h : { MANTLE_PROBE_LOW, r_move.height * 0.5f }) {
+            PhysicsHit hit;
+            if (p_world.raycast(p_position + MOVE_UP * h, dir, r_move.radius + WANDER_WALL_LOOK, hit, surfaces) && std::abs(hit.normal.y) < 0.5f) wall = true;
+        }
+        if (wall) {
+            Ledge ledge;
+            if (_ledge(p_world, p_position, dir, r_move, MANTLE_MIN, MANTLE_MAX, ledge)) {
+                r_move.jump_buffer = JUMP_BUFFER;
+            } else {
+                rest();
+                return;
+            }
+        }
+    }
+    r_move.want_move = dir;
     r_move.want_look = r_move.want_move;
 }
 
@@ -168,7 +211,7 @@ void MovementSystem::update(GameSession& r_session, float p_dt)
         r_move.jump_buffer = std::max(r_move.jump_buffer - p_dt, 0.0f);
         r_move.jump_lock = std::max(r_move.jump_lock - p_dt, 0.0f);
         if (r_move.player) _player_input(r_session, world, p_entity, r_move);
-        else if (r_move.wander) _wander(p_entity, position, r_move, p_dt);
+        else if (r_move.wander) _wander(pw, p_entity, position, r_move, p_dt);
 
         const uint64_t k = PhysicsSystem::key(p_entity);
         auto it = bodies.find(k);
@@ -232,16 +275,21 @@ void MovementSystem::update(GameSession& r_session, float p_dt)
             const vec3 want_dir = _flat(r_move.want_move);
             const bool pressed = r_move.jump_buffer > 0.0f && (r_move.grounded || r_move.air_time < COYOTE_TIME);
             const bool catching = !r_move.grounded && want_dir != vec3(0.0f) && r_move.velocity.y < MANTLE_AIR_RISE && r_move.air_time > MANTLE_AIR_DELAY;
-            if (pressed || catching) {
+            const bool vaulting = !pressed && r_move.grounded && !r_move.crouching && want_dir != vec3(0.0f) && length(vec2(r_move.velocity.x, r_move.velocity.z)) > MANTLE_AUTO_SPEED;
+            if (pressed || catching || vaulting) {
                 const vec3 dir = want_dir != vec3(0.0f) ? want_dir : vec3(std::sin(r_move.facing), 0.0f, std::cos(r_move.facing));
                 Ledge ledge;
-                if (_ledge(pw, position, dir, r_move, pressed ? MANTLE_MIN : MANTLE_AIR_MIN, ledge)) {
+                const bool chosen = pressed || catching;
+                bool found = _ledge(pw, position, dir, r_move, pressed || !catching ? MANTLE_MIN : MANTLE_AIR_MIN, chosen ? MANTLE_MAX : MANTLE_AUTO_MAX, ledge);
+                if (found && !chosen) found = dot(want_dir, vec3(std::sin(ledge.facing), 0.0f, std::cos(ledge.facing))) >= MANTLE_AUTO_ALIGN;
+                if (found) {
                     r_move.mantle_request = true;
                     r_move.mantling = true;
                     r_move.mantle_start = position;
                     r_move.mantle_target = ledge.target;
                     r_move.mantle_facing = ledge.facing;
                     r_move.mantle_height = ledge.height;
+                    r_move.mantle_turn = std::atan2(std::sin(r_move.facing - ledge.facing), std::cos(r_move.facing - ledge.facing));
                     r_move.facing = ledge.facing;
                     r_move.target_facing = ledge.facing;
                     r_move.velocity = vec3(0.0f);
@@ -269,9 +317,10 @@ void MovementSystem::update(GameSession& r_session, float p_dt)
         const vec3 look = _flat(r_move.want_look);
         vec3 horizontal(r_move.velocity.x, 0.0f, r_move.velocity.z);
         float speed = length(horizontal);
-        if (r_move.strafing && look != vec3(0.0f)) r_move.target_facing = std::atan2(look.x, look.z);
-        else if (moving && speed > PIVOT_SPEED && !r_move.pivoting) r_move.target_facing = std::atan2(horizontal.x, horizontal.z);
-        else if (moving && !r_move.pivoting) r_move.target_facing = std::atan2(want.x, want.z);
+        const bool steering = r_move.speed_scale > 0.5f;
+        if (steering && r_move.strafing && look != vec3(0.0f)) r_move.target_facing = std::atan2(look.x, look.z);
+        else if (steering && moving && speed > PIVOT_SPEED && !r_move.pivoting) r_move.target_facing = std::atan2(horizontal.x, horizontal.z);
+        else if (steering && moving && !r_move.pivoting) r_move.target_facing = std::atan2(want.x, want.z);
 
         float gait_speed = r_move.crouching ? r_move.crouch_speed : r_move.gait_speed(r_move.want_gait);
         if (!r_move.crouching && r_move.want_gait == MoveGait::SPRINT && moving && r_move.strafing) {
@@ -279,7 +328,8 @@ void MovementSystem::update(GameSession& r_session, float p_dt)
             const float forward = std::max(dot(normalize(want), ahead), 0.0f);
             gait_speed = r_move.run_speed + (r_move.sprint_speed - r_move.run_speed) * forward;
         }
-        const float target_speed = moving ? mag * gait_speed : 0.0f;
+        const float target_speed = moving ? mag * gait_speed * std::clamp(r_move.speed_scale, 0.0f, 1.0f) : 0.0f;
+        r_move.speed_scale = 1.0f;
         const float grip = r_move.foot_planted ? 1.0f : AIR_GRIP;
         const vec3 desired = moving ? normalize(want) * target_speed : vec3(0.0f);
         vec3 drift = desired - horizontal;
@@ -362,6 +412,11 @@ void MovementSystem::update(GameSession& r_session, float p_dt)
             pw.set_character_position(body.id, position);
         } else {
             r_transform.position = result.position;
+        }
+        r_move.ground_distance = -1.0f;
+        if (!r_move.grounded && r_move.velocity.y < 0.0f) {
+            PhysicsHit ground;
+            if (pw.raycast(r_transform.position + MOVE_UP * LAND_PROBE_UP, -MOVE_UP, LAND_PROBE + LAND_PROBE_UP, ground)) r_move.ground_distance = std::max(ground.distance - LAND_PROBE_UP, 0.0f);
         }
 
         const bool turn_in_place = world.has<CharacterComponent>(p_entity);

@@ -357,6 +357,7 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
             changed |= ImGui::DragFloat3("##scale", &xf->scale.x, 0.01f, 0.0f, 0.0f, "%.3f");
             _live_vec3(lxf != nullptr, lxf ? lxf->scale : vec3(0.0f));
 
+
             if (changed) {
                 for (int i = 0; i < 3; i++) {
                     if (!std::isfinite(xf->position[i]) || std::abs(xf->position[i]) > 1e6f) xf->position[i] = 0.0f;

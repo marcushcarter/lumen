@@ -372,6 +372,9 @@ bool _load_clustered_dag(const aiScene* p_scene, const MeshCooker::CookSettings&
 
     meshopt_optimizeVertexCache(indices.data(), indices.data(), indices.size(), verts.size());
 
+    std::vector<uint32_t> remap(verts.size());
+    meshopt_generatePositionRemap(remap.data(), &verts[0].p.x, verts.size(), sizeof(SrcVert));
+
     std::vector<uint32_t> flat;
     flat.reserve(indices.size() * 2);
 
@@ -404,11 +407,12 @@ bool _load_clustered_dag(const aiScene* p_scene, const MeshCooker::CookSettings&
             const Cluster& cl = r_src.clusters[cur[i]];
             const int g = (int)part[i];
             for (uint32_t k = 0; k < cl.index_count; k++) {
-                const uint32_t v = flat[cl.index_base + k];
+                const uint32_t v = remap[flat[cl.index_base + k]];
                 if (owner[v] == -1) owner[v] = g;
                 else if (owner[v] != g) lock[v] = 1;
             }
         }
+        for (size_t v = 0; v < verts.size(); v++) lock[v] = lock[remap[v]];
 
         std::vector<uint32_t> next;
         bool any_progress = false;
@@ -441,7 +445,7 @@ bool _load_clustered_dag(const aiScene* p_scene, const MeshCooker::CookSettings&
             float simp_err = 0.0f;
             size_t n = 0;
             if (target >= 3)
-                n = meshopt_simplifyWithAttributes(simp.data(), gidx.data(), gidx.size(), &verts[0].p.x, verts.size(), sizeof(SrcVert), &verts[0].n.x, sizeof(SrcVert), SIMPLIFY_ATTRIBUTE_WEIGHTS, SIMPLIFY_ATTRIBUTE_COUNT, lock.data(), target, FLT_MAX, meshopt_SimplifySparse | meshopt_SimplifyPrune | meshopt_SimplifyErrorAbsolute, &simp_err);
+                n = meshopt_simplifyWithAttributes(simp.data(), gidx.data(), gidx.size(), &verts[0].p.x, verts.size(), sizeof(SrcVert), &verts[0].n.x, sizeof(SrcVert), SIMPLIFY_ATTRIBUTE_WEIGHTS, SIMPLIFY_ATTRIBUTE_COUNT, lock.data(), target, FLT_MAX, meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute, &simp_err);
 
             if (n < 3 || n >= gidx.size()) {
                 for (uint32_t ci : members) next.push_back(ci);

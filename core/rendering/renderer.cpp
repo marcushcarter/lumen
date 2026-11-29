@@ -45,11 +45,15 @@ Error Renderer::_view_create_buffers(RenderView& r_view)
         r_view.joint_buffers[i] = dd->buffer_create({.size = (VkDeviceSize)MAX_SKIN_JOINTS * sizeof(JointMatrices),.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,.device_local = false,.host_visible = true,.pool = dd->bar_pool(),.name = "joints"});
     }
 
+    Error err = r_view.ray_tracing.initialize(*dd, geometry, frame_count);
+    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+
     return OK;
 }
 
 void Renderer::_view_destroy_buffers(RenderView& r_view)
 {
+    r_view.ray_tracing.shutdown();
     for (size_t i = 0; i < r_view.instance_buffers.size(); i++) {
         dd->buffer_free(r_view.instance_buffers[i]);
         dd->buffer_free(r_view.candidate_buffers[i]);
@@ -847,7 +851,6 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
         frame.direct_light.illuminance = EnvironmentSettings::SUN_COLOR * glm::pi<float>();
         frame.camera.pre_exposure = EnvironmentSettings::EXPOSURE;
         frame.plain_materials = p_world.environment.plain_materials;
-        frame.screen_gi = p_world.environment.screen_gi;
     }
     _player_lod_fit(frame);
     _player_shadow_fit(frame, width, height, p_world.shadows.player_shadow);
@@ -1038,6 +1041,7 @@ void Renderer::_view_reset(RenderView& r_view)
     r_view.frame.entity_cache.clear();
     r_view.frame.joint_clear();
     r_view.frame.static_insts.clear();
+    r_view.ray_tracing.reset();
     r_view.hiz_reset_pending = true;
     r_view.camera_cut_pending = true;
 }
@@ -1205,6 +1209,7 @@ RenderContext Renderer::make_context(RenderView& r_view)
     ctx.geometry = &geometry;
     ctx.terrain = &terrain;
     ctx.frame = &r_view.frame;
+    ctx.ray_tracing = &r_view.ray_tracing;
     ctx.profiling = profiling;
     return ctx;
 }

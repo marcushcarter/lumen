@@ -167,7 +167,6 @@ void serialize(Archive& a, TemplateInstanceComponent& r_c)
 void serialize(Archive& a, EnvironmentSettings& r_c)
 {
     a.field("plain_materials", r_c.plain_materials);
-    a.field("screen_gi", r_c.screen_gi);
 }
 
 void serialize(Archive& a, ShadowSettings& r_c)

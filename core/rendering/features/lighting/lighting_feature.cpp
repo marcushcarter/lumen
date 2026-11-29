@@ -30,9 +30,6 @@ void LightingFeature::_create_lighting_pass()
             if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
         if (b.graph->buffer_resource("SunHeightfieldInfo")) b.read_buffer("SunHeightfieldInfo", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        if (b.graph->image_resource("GI_ColorHistory")) {
-            for (const char* name : { "GI_Accum", "GI_AccumB", "GI_AccumC", "GI_Depth", "GI_Normal" }) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        }
         b.write_image("SceneColor", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     lighting_pass.execute = [this](RenderGraph::CommandList& cl) {
@@ -61,23 +58,7 @@ void LightingFeature::_create_lighting_pass()
             uint32_t point_sampler_index;
             uint32_t albedo_index;
             VkDeviceAddress heightfield_info_addr;
-            uint32_t gi_index;
-            uint32_t gi_depth_index;
-            uint32_t gi_normal_index;
-            uint32_t gi_b_index;
-            uint32_t gi_c_index;
         } pc{};
-        auto* gi = cl.graph->image("GI_Accum");
-        auto* gi_depth = cl.graph->image("GI_Depth");
-        auto* gi_normal = cl.graph->image("GI_Normal");
-        auto* gi_b = cl.graph->image("GI_AccumB");
-        auto* gi_c = cl.graph->image("GI_AccumC");
-        const bool gi_ok = gi && gi_depth && gi_normal && gi_b && gi_c;
-        pc.gi_index = gi_ok ? gi->bindless_sampled : UINT32_MAX;
-        pc.gi_depth_index = gi_ok ? gi_depth->bindless_sampled : UINT32_MAX;
-        pc.gi_normal_index = gi_ok ? gi_normal->bindless_sampled : UINT32_MAX;
-        pc.gi_b_index = gi_ok ? gi_b->bindless_sampled : UINT32_MAX;
-        pc.gi_c_index = gi_ok ? gi_c->bindless_sampled : UINT32_MAX;
         auto* heightfield_info = cl.graph->buffer("SunHeightfieldInfo");
         pc.heightfield_info_addr = heightfield_info ? heightfield_info->device_address : 0;
         for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {

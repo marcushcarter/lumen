@@ -55,7 +55,10 @@ void RenderPath::destroy_resources()
 
 void RenderPath::build(RenderGraph& g, bool p_scene)
 {
-    if (ctx.frame) ctx.frame->lit = lit();
+    if (ctx.frame) {
+        ctx.frame->lit = lit();
+        ctx.frame->ray_view = ray_view();
+    }
     for (Feature* f : features) {
         if (f->enabled && (p_scene || !f->scene)) f->build(g);
     }

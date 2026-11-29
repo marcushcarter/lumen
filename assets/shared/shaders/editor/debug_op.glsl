@@ -14,12 +14,6 @@ const uint OP_BASE_COLOR = 9u;
 const uint OP_DEPTH = 10u;
 const uint OP_WATER_CONTEXT = 11u;
 const uint OP_DEPTH_NORMAL = 12u;
-const uint OP_GI_DEPTH = 13u;
-const uint OP_GI_COLOR_HISTORY = 14u;
-const uint OP_VELOCITY = 15u;
-const uint OP_GI_RADIANCE = 16u;
-const uint OP_GI_HISTORY = 17u;
-const uint OP_GI_AO = 18u;
-const uint OP_GI_BENT = 19u;
+const uint OP_VELOCITY = 13u;
 
 #endif

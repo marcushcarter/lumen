@@ -18,13 +18,7 @@ enum class DebugViewOp : uint32_t {
     DEPTH,
     WATER_CONTEXT,
     DEPTH_NORMAL,
-    GI_DEPTH,
-    GI_COLOR_HISTORY,
     VELOCITY,
-    GI_RADIANCE,
-    GI_HISTORY,
-    GI_AO,
-    GI_BENT,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -35,6 +29,7 @@ enum class DebugViewInputs : uint32_t {
     GEOMETRY = 1u << 3,
     TERRAIN = 1u << 4,
     LIT = 1u << 5,
+    RAY_TRACE = 1u << 6,
 };
 
 constexpr DebugViewInputs operator|(DebugViewInputs a, DebugViewInputs b) { return (DebugViewInputs)((uint32_t)a | (uint32_t)b); }
@@ -75,13 +70,7 @@ static constexpr DebugView DEBUG_VIEWS[] = {
 
     { nullptr, nullptr, &DV_CAT_DIRECT_LIGHTING, nullptr, DebugViewOp::COPY, DebugViewInputs::NONE },
 
-    { nullptr, "Depth Mips", &DV_CAT_GI, "GI_Depth", DebugViewOp::GI_DEPTH, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "Color History Mips", &DV_CAT_GI, "GI_ColorHistory", DebugViewOp::GI_COLOR_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "Raw Trace", &DV_CAT_GI, "GI_Trace", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "Denoised", &DV_CAT_GI, "GI_Accum", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "Ambient Occlusion", &DV_CAT_GI, "GI_Accum", DebugViewOp::GI_AO, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "Bent Normal", &DV_CAT_GI, "GI_AccumB", DebugViewOp::GI_BENT, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "History Length", &DV_CAT_GI, "GI_Meta", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Ray Traced (2 Bounces)", &DV_CAT_GI, "RT_Reference", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::RAY_TRACE },
 
     { nullptr, "UV Checker", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::UV_CHECKER, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY | DebugViewInputs::TERRAIN },
     { nullptr, "Triangles", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TRIANGLES, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },

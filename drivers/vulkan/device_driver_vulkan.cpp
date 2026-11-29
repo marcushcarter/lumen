@@ -44,6 +44,9 @@ Error DeviceDriverVulkan::_initialize_device_extensions()
     _register_requested_device_extension(VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME, false);
     _register_requested_device_extension(VK_EXT_MESH_SHADER_EXTENSION_NAME, false);
     _register_requested_device_extension(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, false);
+    _register_requested_device_extension(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, false);
+    _register_requested_device_extension(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME, false);
+    _register_requested_device_extension(VK_KHR_RAY_QUERY_EXTENSION_NAME, false);
 
 #ifdef LUMEN_EDITOR
     _register_requested_device_extension(VK_EXT_DEBUG_MARKER_EXTENSION_NAME, false);
@@ -237,12 +240,43 @@ void DeviceDriverVulkan::_check_mesh_shading_capabilities()
     mesh.prefers_local_invocation_primitive_output = mesh_properties.prefersLocalInvocationPrimitiveOutput == VK_TRUE;
 }
 
+void DeviceDriverVulkan::_check_ray_tracing_capabilities()
+{
+    capabilities.ray_tracing = {};
+    const char* names[3] = { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME };
+    bool present = true;
+    for (const char* n : names) present = present && enabled_device_extension_names.contains(n);
+
+    bool usable = false;
+    if (present) {
+        VkPhysicalDeviceRayQueryFeaturesKHR rq{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+        VkPhysicalDeviceAccelerationStructureFeaturesKHR as{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+        as.pNext = &rq;
+        VkPhysicalDeviceFeatures2 features2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+        features2.pNext = &as;
+        vkGetPhysicalDeviceFeatures2(physical_device, &features2);
+        usable = as.accelerationStructure && rq.rayQuery;
+    }
+    if (!usable) {
+        for (const char* n : names) enabled_device_extension_names.erase(n);
+        return;
+    }
+
+    VkPhysicalDeviceAccelerationStructurePropertiesKHR as_props{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR };
+    VkPhysicalDeviceProperties2 properties2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+    properties2.pNext = &as_props;
+    vkGetPhysicalDeviceProperties2(physical_device, &properties2);
+    capabilities.ray_tracing.supported = true;
+    capabilities.ray_tracing.scratch_alignment = std::max(as_props.minAccelerationStructureScratchOffsetAlignment, 1u);
+}
+
 Error DeviceDriverVulkan::_check_device_capabilities()
 {
     using enum Error;
 
     _check_subgroup_capabilities();
     _check_mesh_shading_capabilities();
+    _check_ray_tracing_capabilities();
 
     // log_write("Subgroup size %u (%u-%u), mesh shading: %s",
     //     capabilities.subgroup.size,
@@ -356,6 +390,17 @@ Error DeviceDriverVulkan::_initialize_device(const std::vector<VkDeviceQueueCrea
         mesh_features.taskShader = capabilities.mesh.task_shader;
         mesh_features.pNext = create_info_next;
         create_info_next = &mesh_features;
+    }
+
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR as_features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+    VkPhysicalDeviceRayQueryFeaturesKHR ray_query_features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+    if (capabilities.ray_tracing.supported) {
+        as_features.accelerationStructure = VK_TRUE;
+        as_features.pNext = create_info_next;
+        create_info_next = &as_features;
+        ray_query_features.rayQuery = VK_TRUE;
+        ray_query_features.pNext = create_info_next;
+        create_info_next = &ray_query_features;
     }
 
     VkPhysicalDeviceVulkan13Features features_1_3{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
@@ -568,6 +613,19 @@ Error DeviceDriverVulkan::_initialize_device(const std::vector<VkDeviceQueueCrea
             functions = {};
         }
     }
+
+    if (capabilities.ray_tracing.supported) {
+        functions.CreateAccelerationStructureKHR = reinterpret_cast<PFN_vkCreateAccelerationStructureKHR>(vkGetDeviceProcAddr(device, "vkCreateAccelerationStructureKHR"));
+        functions.DestroyAccelerationStructureKHR = reinterpret_cast<PFN_vkDestroyAccelerationStructureKHR>(vkGetDeviceProcAddr(device, "vkDestroyAccelerationStructureKHR"));
+        functions.GetAccelerationStructureBuildSizesKHR = reinterpret_cast<PFN_vkGetAccelerationStructureBuildSizesKHR>(vkGetDeviceProcAddr(device, "vkGetAccelerationStructureBuildSizesKHR"));
+        functions.GetAccelerationStructureDeviceAddressKHR = reinterpret_cast<PFN_vkGetAccelerationStructureDeviceAddressKHR>(vkGetDeviceProcAddr(device, "vkGetAccelerationStructureDeviceAddressKHR"));
+        functions.CmdBuildAccelerationStructuresKHR = reinterpret_cast<PFN_vkCmdBuildAccelerationStructuresKHR>(vkGetDeviceProcAddr(device, "vkCmdBuildAccelerationStructuresKHR"));
+        if (!functions.CreateAccelerationStructureKHR || !functions.DestroyAccelerationStructureKHR || !functions.GetAccelerationStructureBuildSizesKHR || !functions.GetAccelerationStructureDeviceAddressKHR || !functions.CmdBuildAccelerationStructuresKHR) {
+            log_write("VK_KHR_acceleration_structure entry points failed to load, using software ray tracing.");
+            capabilities.ray_tracing = {};
+        }
+    }
+    log_write("Ray tracing: %s", capabilities.ray_tracing.supported ? "hardware (ray query)" : "software BVH");
 
     timestamp_calibration = false;
     if (enabled_device_extension_names.contains(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)) {

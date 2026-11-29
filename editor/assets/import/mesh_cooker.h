@@ -45,6 +45,7 @@ struct MeshCooker
         uint32_t max_tris = 64;
         uint32_t group_size = 8;
         uint32_t max_levels = 10;
+        uint32_t rt_lod = LMESH_RT_DEFAULT_LOD;
     };
 
     struct Job {

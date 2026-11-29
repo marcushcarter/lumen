@@ -529,6 +529,7 @@ bool MeshCooker::load_settings(const std::filesystem::path& p_lmesh, CookSetting
     r_settings.max_tris = (uint32_t)rec["max_tris"].value_or((int64_t)r_settings.max_tris);
     r_settings.group_size = (uint32_t)rec["group_size"].value_or((int64_t)r_settings.group_size);
     r_settings.max_levels = (uint32_t)rec["max_levels"].value_or((int64_t)r_settings.max_levels);
+    r_settings.rt_lod = (uint32_t)rec["rt_lod"].value_or((int64_t)r_settings.rt_lod);
     return true;
 }
 
@@ -575,6 +576,7 @@ Error MeshCooker::cook_scene(const Job& p_job, const aiScene* p_scene)
     out.uv_min = src.uv_min;
     out.uv_extent = src.uv_extent;
     out.bounds_sphere = src.bounds_sphere;
+    out.rt_lod = p_job.settings.rt_lod;
     if (skinned) {
         out.rig.skeleton = p_job.guid;
         out.rig.joints = src.joints;
@@ -616,7 +618,8 @@ Error MeshCooker::cook_scene(const Job& p_job, const aiScene* p_scene)
             { "max_verts", static_cast<int64_t>(p_job.settings.max_verts) },
             { "max_tris", static_cast<int64_t>(p_job.settings.max_tris) },
             { "group_size", static_cast<int64_t>(p_job.settings.group_size) },
-            { "max_levels", static_cast<int64_t>(p_job.settings.max_levels) } }},
+            { "max_levels", static_cast<int64_t>(p_job.settings.max_levels) },
+            { "rt_lod", static_cast<int64_t>(p_job.settings.rt_lod) } }},
         { std::string(asset_type_section(AssetType::MESH)), toml::table{
             { "skinned", skinned } }},
     };

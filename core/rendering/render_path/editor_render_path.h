@@ -24,6 +24,12 @@ struct EditorRenderPath : SceneRenderPath
         return d.op == DebugViewOp::COPY || (d.inputs & DebugViewInputs::LIT);
     }
 
+    bool ray_view() const override {
+        if (!debug.enabled) return false;
+        const DebugView& d = DEBUG_VIEWS[debug.view < (uint32_t)DEBUG_VIEW_COUNT ? debug.view : 0];
+        return d.inputs & DebugViewInputs::RAY_TRACE;
+    }
+
     void _register_features() override {
         SceneRenderPath::_register_features();
         ui.viewport = "Viewport";

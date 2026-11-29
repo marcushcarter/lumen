@@ -45,8 +45,14 @@ struct DeviceDriverVulkan
             bool prefers_local_invocation_primitive_output = false;
         };
 
+        struct RayTracing {
+            bool supported = false;
+            uint32_t scratch_alignment = 0;
+        };
+
         Subgroup subgroup;
         MeshShading mesh;
+        RayTracing ray_tracing;
     };
 
     struct Functions {
@@ -54,6 +60,11 @@ struct DeviceDriverVulkan
         PFN_vkCmdDrawMeshTasksIndirectEXT CmdDrawMeshTasksIndirectEXT = nullptr;
         PFN_vkCmdDrawMeshTasksIndirectCountEXT CmdDrawMeshTasksIndirectCountEXT = nullptr;
         PFN_vkGetCalibratedTimestampsEXT GetCalibratedTimestampsEXT = nullptr;
+        PFN_vkCreateAccelerationStructureKHR CreateAccelerationStructureKHR = nullptr;
+        PFN_vkDestroyAccelerationStructureKHR DestroyAccelerationStructureKHR = nullptr;
+        PFN_vkGetAccelerationStructureBuildSizesKHR GetAccelerationStructureBuildSizesKHR = nullptr;
+        PFN_vkGetAccelerationStructureDeviceAddressKHR GetAccelerationStructureDeviceAddressKHR = nullptr;
+        PFN_vkCmdBuildAccelerationStructuresKHR CmdBuildAccelerationStructuresKHR = nullptr;
     };
 
     VkDevice device = VK_NULL_HANDLE;
@@ -83,6 +94,7 @@ struct DeviceDriverVulkan
 
     void _check_subgroup_capabilities();
     void _check_mesh_shading_capabilities();
+    void _check_ray_tracing_capabilities();
     Error initialize(ContextDriverVulkan& r_cd, uint32_t p_device_index, uint32_t p_frame_count);
     void shutdown();
     Error device_wait_idle();

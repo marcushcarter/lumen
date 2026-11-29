@@ -140,6 +140,46 @@ static_assert(sizeof(GPUMaterial) == 24, "GPUMaterial layout changed");
 
 struct IndirectDispatch { uint32_t x, y, z; };
 
+static constexpr uint32_t RT_INSTANCE_SKINNED = 1u << 0;
+static constexpr uint32_t RT_ROOT_NONE = 0xFFFFFFFFu;
+
+struct RtInstanceGpu
+{
+    vec4 world_to_object[3];
+    vec4 object_to_world[3];
+    uint64_t positions;
+    uint64_t nodes;
+    uint32_t mesh;
+    uint32_t slot_base;
+    uint32_t flags;
+    uint32_t entity;
+};
+static_assert(sizeof(RtInstanceGpu) == 128, "RtInstanceGpu layout changed");
+
+struct RtSceneGpu
+{
+    uint64_t instances;
+    uint64_t nodes;
+    uint64_t order;
+    uint64_t meshes;
+    uint64_t tlas;
+    uint32_t static_root;
+    uint32_t dynamic_root;
+    uint32_t instance_count;
+    uint32_t backend;
+    uint32_t _pad[2];
+};
+static_assert(sizeof(RtSceneGpu) == 64, "RtSceneGpu layout changed");
+
+struct RtSkinJob
+{
+    uint32_t mesh;
+    uint32_t joint_base;
+    uint32_t vertex_offset;
+    uint32_t node_offset;
+};
+static_assert(sizeof(RtSkinJob) == 16, "RtSkinJob layout changed");
+
 static constexpr uint32_t TERRAIN_PATCH_QUADS = 16;
 static constexpr uint32_t TERRAIN_QUARTER_QUADS = 8;
 static constexpr uint32_t TERRAIN_QUARTER_VERTS = (TERRAIN_QUARTER_QUADS + 1) * (TERRAIN_QUARTER_QUADS + 1);

@@ -21,7 +21,11 @@ enum class MeshFlags : uint32_t { NONE = 0, SKINNED = 1u << 0, WIDE_SLOTS = 1u <
 LUMEN_ENUM_FLAGS(MeshFlags)
 
 static constexpr uint32_t CLUSTER_GROUP_NONE = 0xffffffffu;
-static constexpr uint32_t LMESH_VERSION = 7;
+static constexpr uint32_t LMESH_VERSION = 8;
+static constexpr uint32_t LMESH_RT_DEFAULT_LOD = 3;
+static constexpr uint32_t LMESH_RT_LEAF_TRIS = 4;
+static constexpr uint32_t LMESH_RT_NONE = 0xFFFFFFFFu;
+static constexpr uint32_t LMESH_RT_MAX_LEVELS = 64;
 
 static constexpr uint32_t LMESH_CLUSTER_MAX_TRIS = 256;
 static constexpr uint32_t LMESH_CLUSTER_MAX_VERTS = 256;
@@ -154,7 +158,50 @@ struct LMeshNode
 
 static_assert(sizeof(LMeshNode) == 48, "LMeshNode layout changed");
 
-enum class LMeshSectionType : uint32_t { RASTER_RESIDENT = 1, RASTER_PAGES = 2, RT_PROXY = 3, SDF = 4, COLLISION = 5, JOINT_BOXES = 6, SKELETON = 8, MATERIALS = 9 };
+enum class LMeshSectionType : uint32_t { RASTER_RESIDENT = 1, RASTER_PAGES = 2, RAY_TRACING = 3, COLLISION = 5, JOINT_BOXES = 6, SKELETON = 8, MATERIALS = 9 };
+
+struct LMeshRtHeader
+{
+    uint32_t lod;
+    uint32_t vertex_count;
+    uint32_t tri_count;
+    uint32_t node_count;
+    uint32_t level_count;
+    uint32_t _pad[3];
+};
+
+static_assert(sizeof(LMeshRtHeader) == 32, "LMeshRtHeader layout changed");
+
+struct LMeshRtNode
+{
+    vec3 lo[2];
+    vec3 hi[2];
+    uint32_t child[2];
+    uint32_t count[2];
+};
+
+static_assert(sizeof(LMeshRtNode) == 64, "LMeshRtNode layout changed");
+
+struct LMeshRtData
+{
+    LMeshRtHeader header{};
+    std::vector<vec3> positions;
+    std::vector<VertexAttributes> attributes;
+    std::vector<uint32_t> indices;
+    std::vector<uint32_t> slots;
+    std::vector<SkinVertex> skin;
+    std::vector<LMeshRtNode> nodes;
+    std::vector<uint32_t> levels;
+
+    bool empty() const { return header.tri_count == 0; }
+};
+
+struct LMeshSource;
+
+size_t lmesh_rt_bytes(const LMeshRtHeader& p_header, bool p_skinned);
+const char* lmesh_rt_build(const LMeshSource& p_src, uint32_t p_lod, LMeshRtData& r_rt);
+void lmesh_rt_append(std::vector<uint8_t>& r_out, const LMeshRtData& p_rt, bool p_skinned);
+const char* lmesh_rt_parse(const uint8_t* p_data, size_t p_size, bool p_skinned, LMeshRtData& r_rt);
 
 struct LMeshJointBox
 {
@@ -206,6 +253,7 @@ struct LMeshSource
     vec2 uv_min = vec2(0.0f), uv_extent = vec2(0.0f);
     vec4 bounds_sphere = vec4(0.0f);
     LMeshRig rig;
+    uint32_t rt_lod = LMESH_RT_DEFAULT_LOD;
 };
 
 struct LMeshData
@@ -226,6 +274,7 @@ struct LMeshData
     std::vector<uint8_t> skeleton;
     std::vector<uint8_t> collision;
     std::vector<LMeshJointBox> joint_boxes;
+    LMeshRtData rt;
 
     bool skinned() const { return (header.flags & (uint32_t)MeshFlags::SKINNED) != 0; }
     bool wide_slots() const { return (header.flags & (uint32_t)MeshFlags::WIDE_SLOTS) != 0; }

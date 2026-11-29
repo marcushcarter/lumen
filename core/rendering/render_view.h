@@ -2,6 +2,7 @@
 #include <drivers/vulkan/device_driver_vulkan.h>
 #include <core/rendering/render_graph.h>
 #include <core/rendering/frame_data.h>
+#include <core/rendering/ray_tracing_scene.h>
 #include <core/scene/camera.h>
 #include <cstdint>
 #include <utility>
@@ -42,6 +43,7 @@ struct RenderView
     std::vector<std::pair<uint64_t, drivers::DeviceDriverVulkan::Image>> hiz_retired;
 
     FrameData frame;
+    RayTracingScene ray_tracing;
     const Scene* _last_scene = nullptr;
     Camera camera;
     float lod_bias = 1.0f;

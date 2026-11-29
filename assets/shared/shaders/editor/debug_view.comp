@@ -260,31 +260,11 @@ void main() {
             if (dot(n, pc.camera.position.xyz - p) < 0.0) n = -n;
             color = srgb_to_linear(n * 0.5 + 0.5);
         }
-    } else if (pc.op == OP_GI_DEPTH) {
-        color = vec3(0);
-        ivec2 texel;
-        int mip;
-        if (mip_quadrant(coord, size, texel, mip)) {
-            const float d = texelFetch(u_textures[nonuniformEXT(pc.src_index)], texel, mip).r;
-            color = d < pc.camera.far_z * 0.999 ? vec3(exp(-d / 70.0)) : vec3(0.0);
-        }
-    } else if (pc.op == OP_GI_COLOR_HISTORY) {
-        color = vec3(0);
-        ivec2 texel;
-        int mip;
-        if (mip_quadrant(coord, size, texel, mip)) color = display_output(texelFetch(u_textures[nonuniformEXT(pc.src_index)], texel, mip).rgb, coord).rgb;
     } else if (pc.op == OP_VELOCITY) {
         const vec2 motion_px = texelFetch(u_textures[nonuniformEXT(pc.src_index)], coord, 0).rg * vec2(size);
         const float len = length(motion_px);
         const float hue = len > 0.0 ? atan(motion_px.y, motion_px.x) / (2.0 * 3.14159265) + 0.5 : 0.0;
         color = srgb_to_linear(hsv_to_rgb(vec3(hue, 1.0, clamp(len / 16.0, 0.0, 1.0))));
-    } else if (pc.op == OP_GI_RADIANCE || pc.op == OP_GI_HISTORY || pc.op == OP_GI_AO || pc.op == OP_GI_BENT) {
-        const ivec2 src_size = textureSize(u_textures[nonuniformEXT(pc.src_index)], 0);
-        const vec4 v = texelFetch(u_textures[nonuniformEXT(pc.src_index)], min(coord * src_size / size, src_size - 1), 0);
-        if (pc.op == OP_GI_RADIANCE) color = display_output(v.rgb * pc.camera.pre_exposure, coord).rgb;
-        else if (pc.op == OP_GI_AO) color = vec3(v.a);
-        else if (pc.op == OP_GI_BENT) color = length(v.xyz) > 1e-4 ? srgb_to_linear(normalize(v.xyz) * 0.5 + 0.5) : vec3(0.0);
-        else color = color_map_heat(clamp(v.g / 8.0, 0.0, 1.0));
     } else if (pc.op == OP_WATER_CONTEXT) {
         color = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], coord, 0).r != 0.0 ? OTHER_GEOMETRY : vec3(0);
     } else if (pc.op == OP_WORLD_NORMAL) {

@@ -84,6 +84,8 @@ Error GeometryPool::initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_fra
         LUMEN_ERR_FAIL_COND_V_MSG(!upload_pipe.pipeline, FAILED, "GeometryPool: upload pipeline creation failed.");
     }
 
+    if (rt.initialize(*dd, frame_count) != OK) return FAILED;
+
     reader.start();
     _register_commands();
     return OK;
@@ -135,6 +137,7 @@ void GeometryPool::shutdown()
     console_unregister("geo.stream_stats");
     console_unregister("geo.stream_flush");
     free();
+    rt.shutdown();
     reader.stop();
     for (Buffer& b : address_buffers) dd->buffer_free(b);
     address_buffers.clear();
@@ -155,6 +158,7 @@ void GeometryPool::begin_frame(uint64_t p_frame_number, uint32_t p_slot, VkDevic
     frame_number = p_frame_number;
     current_slot = p_slot;
     _collect(p_frame_number);
+    rt.begin_frame(p_frame_number);
     _stream_tick();
 
     GeometryAddresses a{};
@@ -255,6 +259,8 @@ void GeometryPool::record_begin(VkCommandBuffer p_cmd)
     mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     mb.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
     vkCmdPipelineBarrier2(p_cmd, &dep);
+
+    rt.record(p_cmd);
 }
 
 void GeometryPool::record_end(VkCommandBuffer p_cmd)
@@ -461,6 +467,7 @@ void GeometryPool::clear()
     reader.start();
 
     version++;
+    rt.clear();
     meshes.clear();
     mesh_ranges.clear();
     mesh_guids.clear();
@@ -590,12 +597,22 @@ uint32_t GeometryPool::load(Guid p_guid, const std::filesystem::path& p_path)
     }
 
     const bool streamed = file_version == LMESH_VERSION && (!data.skinned() || !data.joint_boxes.empty());
-    if (streamed) return _load_streamed(p_guid, p_path, data, id);
-    if (!data.has_page_data() && !lmesh_load(p_path, data, error)) {
+    LMeshRtData rt_data = std::move(data.rt);
+    const bool skinned = data.skinned();
+    const vec2 uv_min = data.header.uv_min;
+    const vec2 uv_extent = data.header.uv_extent;
+    uint32_t result = INVALID_MESH;
+    if (streamed) {
+        result = _load_streamed(p_guid, p_path, data, id);
+    } else if (!data.has_page_data() && !lmesh_load(p_path, data, error)) {
         log_write("GeometryPool: %s: %s", name.c_str(), error.c_str());
         return INVALID_MESH;
+    } else {
+        data.rt = {};
+        result = _load_resident(p_guid, name, data, id);
     }
-    return _load_resident(p_guid, name, data, id);
+    if (result != INVALID_MESH) rt.load(result, rt_data, skinned, uv_min, uv_extent);
+    return result;
 }
 
 uint32_t GeometryPool::_load_resident(Guid p_guid, const std::string& p_name, LMeshData& r_data, uint32_t p_id)
@@ -980,6 +997,7 @@ void GeometryPool::unload(Guid p_guid)
     const MeshRanges& r = mesh_ranges[id];
     for (uint32_t i = 0; i < r.page_count && r.page + i < page_owner.size(); i++) page_owner[r.page + i] = INVALID_MESH;
     _retired_meshes.push_back({ frame_number, id, r });
+    rt.unload(id);
     meshes[id] = LMesh{};
     mesh_ranges[id] = MeshRanges{};
     mesh_guids[id] = Guid{};

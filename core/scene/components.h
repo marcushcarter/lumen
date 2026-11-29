@@ -80,6 +80,7 @@ struct InitialVelocityComponent
 
 
 enum class MoveGait : uint8_t { WALK, RUN, SPRINT, COUNT };
+enum class MoveReact : uint8_t { NONE, BUMP, SHOVE };
 
 struct MovementComponent
 {
@@ -103,6 +104,7 @@ struct MovementComponent
     float responsiveness = 0.5f;
     float jump_height = 1.1f;
     float air_control = 0.25f;
+    float mass = 75.0f;
 
     vec3 want_move = vec3(0.0f);
     MoveGait want_gait = MoveGait::RUN;
@@ -145,6 +147,14 @@ struct MovementComponent
     vec3 wander_target = vec3(0.0f);
     float wander_wait = 0.0f;
     float wander_stuck = 0.0f;
+    MoveReact react = MoveReact::NONE;
+    float react_time = 0.0f;
+    float react_length = 0.0f;
+    float react_speed = 0.0f;
+    vec3 react_dir = vec3(0.0f);
+    vec3 react_from = vec3(0.0f);
+    bool staggering = false;
+    vec3 contact_lean = vec3(0.0f);
 
     float gait_speed(MoveGait p_gait) const { return p_gait == MoveGait::WALK ? walk_speed : p_gait == MoveGait::SPRINT ? sprint_speed : run_speed; }
 };

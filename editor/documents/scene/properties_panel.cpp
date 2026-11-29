@@ -528,6 +528,10 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
             changed |= ImGui::SliderFloat("##move_air", &move->air_control, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("How much of the ground acceleration is available for steering in the air");
             _live_float(lm != nullptr, lm ? lm->air_control : 0.0f);
+            _name("Mass");
+            changed |= ImGui::DragFloat("##move_mass", &move->mass, 0.5f, 1.0f, 2000.0f, "%.0f kg", ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("How hard it is to push around when characters bump into each other");
+            _live_float(lm != nullptr, lm ? lm->mass : 0.0f, " kg");
             _name("Turn Rate");
             changed |= ImGui::DragFloat("##move_turn", &move->turn_rate, 1.0f, 1.0f, 3600.0f, "%.0f deg/s", ImGuiSliderFlags_AlwaysClamp);
             _live_float(lm != nullptr, lm ? lm->turn_rate : 0.0f, " deg/s");

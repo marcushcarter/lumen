@@ -44,7 +44,9 @@ void serialize(Archive& a, MovementComponent& r_c)
     a.field("responsiveness", r_c.responsiveness);
     a.field("jump_height", r_c.jump_height);
     a.field("air_control", r_c.air_control);
+    a.field("mass", r_c.mass);
     if (!a.loading) return;
+    r_c.mass = std::max(r_c.mass, 1.0f);
     r_c.radius = std::max(r_c.radius, 0.05f);
     r_c.height = std::max(r_c.height, r_c.radius * 2.0f + 0.01f);
     r_c.step_up = std::max(r_c.step_up, 0.0f);

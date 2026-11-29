@@ -777,9 +777,12 @@ void LocomotionSystem::_lean(Character& r_char, const Set& p_set, const LSkeleto
     r_char.prev_ready = true;
     r_char.lean += (target - r_char.lean) * std::clamp(p_dt * LEAN_SMOOTH, 0.0f, 1.0f);
 
-    if (!p_pose || r_char.lean_chain.empty() || length(r_char.lean) < 1e-4f) return;
+    const vec3 forward(std::sin(p_move->facing), 0.0f, std::cos(p_move->facing));
+    const vec3 right(-forward.z, 0.0f, forward.x);
+    const vec2 lean = r_char.lean + vec2(dot(p_move->contact_lean, right), dot(p_move->contact_lean, forward));
+    if (!p_pose || r_char.lean_chain.empty() || length(lean) < 1e-4f) return;
     const float share = glm::radians(p_set.data.lean_angle) / (float)r_char.lean_chain.size();
-    const quat tilt = angleAxis(r_char.lean.y * share, vec3(1.0f, 0.0f, 0.0f)) * angleAxis(r_char.lean.x * share, vec3(0.0f, 0.0f, 1.0f));
+    const quat tilt = angleAxis(lean.y * share, vec3(1.0f, 0.0f, 0.0f)) * angleAxis(lean.x * share, vec3(0.0f, 0.0f, 1.0f));
     for (int32_t j : r_char.lean_chain) {
         const mat4 parent = _parent_global(p_skeleton, r_char.out, j);
         const quat parent_rot = _rotation_of(parent);

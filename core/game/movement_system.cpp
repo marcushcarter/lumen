@@ -191,6 +191,150 @@ void MovementSystem::_wander(const PhysicsWorld& p_world, Entity p_entity, const
     r_move.want_look = r_move.want_move;
 }
 
+void MovementSystem::_hit(Agent& r_agent, const vec3& p_push, const vec3& p_pusher_velocity, const vec3& p_from, float p_severity) const
+{
+    MovementComponent& m = *r_agent.move;
+    r_agent.lean += p_push * (p_severity * CONTACT_HIT_LEAN);
+    if (p_severity < REACT_BUMP) return;
+    const MoveReact level = p_severity >= REACT_SHOVE ? MoveReact::SHOVE : MoveReact::BUMP;
+    if ((m.player && level < MoveReact::SHOVE) || m.mantling || m.rolling || !m.grounded) return;
+    vec3 dir = p_push;
+    const vec3 along = _flat(p_pusher_velocity);
+    if (along != vec3(0.0f)) {
+        vec3 side = p_push - along * dot(p_push, along);
+        if (length(side) < 0.05f) side = vec3(along.z, 0.0f, -along.x) * ((r_agent.body->entity.index & 1u) ? 0.3f : -0.3f);
+        dir = _flat(p_push + side * CONTACT_YIELD);
+        if (dir == vec3(0.0f)) dir = p_push;
+    }
+    const float duration = level == MoveReact::SHOVE ? (m.player ? REACT_PLAYER_TIME : REACT_SHOVE_TIME) : REACT_BUMP_TIME;
+    const float speed = std::min(p_severity * REACT_STEP_GAIN, REACT_STEP_MAX);
+    if (level > m.react || m.react_time < REACT_REFRESH) {
+        m.react = level;
+        m.react_time = duration;
+        m.react_length = duration;
+        m.react_speed = speed;
+        m.react_dir = dir;
+    } else {
+        const vec3 merged = _flat(m.react_dir + dir);
+        if (merged != vec3(0.0f)) m.react_dir = merged;
+        m.react_speed = std::max(m.react_speed, speed);
+    }
+    m.react_from = p_from;
+}
+
+void MovementSystem::_contacts(Scene& r_world, float p_dt)
+{
+    _agents.clear();
+    _cells.clear();
+    float cell = CONTACT_CELL;
+    for (auto& [k, body] : bodies) {
+        body.separate = vec3(0.0f);
+        if (!body.landed || !r_world.valid(body.entity) || r_world.has<DisabledTag>(body.entity)) continue;
+        MovementComponent* move = r_world.try_get<MovementComponent>(body.entity);
+        const TransformComponent* transform = r_world.try_get<TransformComponent>(body.entity);
+        if (!move || !transform || !move->simulated) continue;
+        Agent agent;
+        agent.body = &body;
+        agent.move = move;
+        agent.position = transform->position;
+        agent.inv_mass = move->mantling ? 0.0f : 1.0f / std::max(move->mass, 1.0f);
+        _agents.push_back(agent);
+        cell = std::max(cell, move->radius * 2.0f);
+    }
+
+    auto key = [](int32_t p_x, int32_t p_z) { return ((uint64_t)(uint32_t)p_x << 32) | (uint64_t)(uint32_t)p_z; };
+    auto grid = [&](float p_v) { return (int32_t)std::floor(p_v / cell); };
+    for (uint32_t i = 0; i < (uint32_t)_agents.size(); i++) _cells.emplace_back(key(grid(_agents[i].position.x), grid(_agents[i].position.z)), i);
+    std::sort(_cells.begin(), _cells.end());
+
+    for (uint32_t i = 0; _agents.size() > 1 && i < (uint32_t)_agents.size(); i++) {
+        Agent& a = _agents[i];
+        const int32_t cx = grid(a.position.x);
+        const int32_t cz = grid(a.position.z);
+        for (int32_t dx = -1; dx <= 1; dx++) {
+            for (int32_t dz = -1; dz <= 1; dz++) {
+                const uint64_t k = key(cx + dx, cz + dz);
+                for (auto it = std::lower_bound(_cells.begin(), _cells.end(), std::make_pair(k, 0u)); it != _cells.end() && it->first == k; ++it) {
+                    if (it->second <= i) continue;
+                    Agent& b = _agents[it->second];
+                    const float reach = a.move->radius + b.move->radius;
+                    const vec3 d(b.position.x - a.position.x, 0.0f, b.position.z - a.position.z);
+                    const float dist2 = dot(d, d);
+                    if (dist2 >= reach * reach) continue;
+                    if (b.position.y > a.position.y + a.move->height || a.position.y > b.position.y + b.move->height) continue;
+                    const float w = a.inv_mass + b.inv_mass;
+                    if (w <= 0.0f) continue;
+                    const float dist = std::sqrt(dist2);
+                    const vec3 n = dist > 1e-4f ? d / dist : vec3(std::sin(a.move->facing), 0.0f, std::cos(a.move->facing));
+                    const float pen = reach - dist;
+                    const vec3 sep = n * (pen * CONTACT_SEPARATE);
+                    a.body->separate -= sep * (a.inv_mass / w);
+                    b.body->separate += sep * (b.inv_mass / w);
+
+                    const vec3 va(a.move->velocity.x, 0.0f, a.move->velocity.z);
+                    const vec3 vb(b.move->velocity.x, 0.0f, b.move->velocity.z);
+                    const float closing = dot(va - vb, n);
+                    float dv_a = 0.0f;
+                    float dv_b = 0.0f;
+                    if (closing > 0.0f) {
+                        const float j = closing * CONTACT_FIRMNESS / w;
+                        dv_a = j * a.inv_mass;
+                        dv_b = j * b.inv_mass;
+                        a.move->velocity -= n * dv_a;
+                        b.move->velocity += n * dv_b;
+                    }
+                    const float drive_a = std::max(dot(va, n), 0.0f);
+                    const float drive_b = std::max(-dot(vb, n), 0.0f);
+                    const float drive = drive_a + drive_b;
+                    const float to_b = drive > 1e-3f ? drive_a / drive : 0.5f;
+                    const float brush = pen / std::max(reach, 1e-3f) * CONTACT_BRUSH_LEAN;
+                    a.lean -= n * brush;
+                    b.lean += n * brush;
+                    a.lean += n * (dv_a * to_b * CONTACT_BARGE_LEAN);
+                    b.lean -= n * (dv_b * (1.0f - to_b) * CONTACT_BARGE_LEAN);
+                    _hit(b, n, va, a.position, dv_b * to_b);
+                    _hit(a, -n, vb, b.position, dv_a * (1.0f - to_b));
+                }
+            }
+        }
+    }
+
+    const float attack = std::clamp(p_dt * CONTACT_LEAN_ATTACK, 0.0f, 1.0f);
+    const float decay = std::exp(-CONTACT_LEAN_DECAY * p_dt);
+    for (Agent& agent : _agents) {
+        vec3& current = agent.move->contact_lean;
+        vec3 target(agent.lean.x, 0.0f, agent.lean.z);
+        const float len = length(target);
+        if (len > CONTACT_LEAN_MAX) target *= CONTACT_LEAN_MAX / len;
+        if (std::min(len, CONTACT_LEAN_MAX) > length(current)) current += (target - current) * attack;
+        else current *= decay;
+    }
+}
+
+void MovementSystem::_stagger(const vec3& p_position, MovementComponent& r_move, float p_dt) const
+{
+    r_move.staggering = false;
+    if (r_move.react_time <= 0.0f || r_move.mantling || r_move.rolling) {
+        r_move.react = MoveReact::NONE;
+        r_move.react_time = 0.0f;
+        return;
+    }
+    r_move.react_time = std::max(r_move.react_time - p_dt, 0.0f);
+    const float t = r_move.react_length > 0.0f ? r_move.react_time / r_move.react_length : 0.0f;
+    const float speed = r_move.react_speed * t;
+    if (speed > 0.05f) {
+        const bool run = speed > r_move.walk_speed;
+        r_move.want_gait = run ? MoveGait::RUN : MoveGait::WALK;
+        r_move.want_move = r_move.react_dir * std::min(speed / std::max(run ? r_move.run_speed : r_move.walk_speed, 0.1f), 1.0f);
+    } else {
+        r_move.want_move = vec3(0.0f);
+    }
+    const vec3 forward(std::sin(r_move.facing), 0.0f, std::cos(r_move.facing));
+    const vec3 toward = _flat(r_move.react_from - p_position);
+    r_move.want_look = t < 0.5f && toward != vec3(0.0f) ? toward : forward;
+    r_move.staggering = true;
+}
+
 void MovementSystem::update(GameSession& r_session, float p_dt)
 {
     if (!r_session.world || !physics || !physics->physics.initialized() || p_dt <= 0.0f) return;
@@ -198,6 +342,7 @@ void MovementSystem::update(GameSession& r_session, float p_dt)
     Scene& world = *r_session.world;
     const vec3 focus = physics->focus;
     const float gravity = world.physics.gravity;
+    _contacts(world, p_dt);
     for (auto& [k, body] : bodies) body.seen = false;
 
     world.view<TransformComponent, MovementComponent>(Exclude<DisabledTag>{}, [&](Entity p_entity, TransformComponent& r_transform, MovementComponent& r_move) {
@@ -212,6 +357,7 @@ void MovementSystem::update(GameSession& r_session, float p_dt)
         r_move.jump_lock = std::max(r_move.jump_lock - p_dt, 0.0f);
         if (r_move.player) _player_input(r_session, world, p_entity, r_move);
         else if (r_move.wander) _wander(pw, p_entity, position, r_move, p_dt);
+        _stagger(position, r_move, p_dt);
 
         const uint64_t k = PhysicsSystem::key(p_entity);
         auto it = bodies.find(k);
@@ -255,7 +401,7 @@ void MovementSystem::update(GameSession& r_session, float p_dt)
         }
 
         const CameraComponent* cam = world.try_get<CameraComponent>(p_entity);
-        r_move.strafing = r_move.strafe || (r_move.player && cam && cam->type == CameraType::FIRST_PERSON);
+        r_move.strafing = r_move.strafe || r_move.staggering || (r_move.player && cam && cam->type == CameraType::FIRST_PERSON);
 
         if (r_move.mantle_sync) {
             pw.set_character_position(body.id, r_transform.position);
@@ -393,14 +539,16 @@ void MovementSystem::update(GameSession& r_session, float p_dt)
         const vec3 root = vec3(r_move.root_motion.x, 0.0f, r_move.root_motion.z) / p_dt;
         r_move.root_motion = vec3(0.0f);
         PhysicsCharacterMove move;
-        move.velocity = vec3(horizontal.x + root.x, vertical, horizontal.z + root.z);
+        const vec3 separate = body.separate;
+        body.separate = vec3(0.0f);
+        move.velocity = vec3(horizontal.x + root.x + separate.x, vertical, horizontal.z + root.z + separate.z);
         move.step_up = r_move.step_up;
         move.stick_down = r_move.grounded ? move.stick_down : 0.0f;
         PhysicsCharacterResult result;
         if (!pw.move_character(body.id, move, p_dt, result)) return;
         r_move.grounded = result.on_ground && !(r_move.jump_lock > 0.0f && result.velocity.y > 0.01f);
         body.landed = body.landed || result.on_ground || result.on_steep_ground;
-        r_move.velocity = result.velocity - root;
+        r_move.velocity = result.velocity - root - separate;
         if (!r_move.grounded) r_move.fall_speed = std::max(r_move.fall_speed, -r_move.velocity.y);
         if (r_move.grounded && !was_grounded) {
             r_move.land_speed = r_move.fall_speed;

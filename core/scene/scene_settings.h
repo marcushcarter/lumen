@@ -15,6 +15,7 @@ struct EnvironmentSettings
     static constexpr float EXPOSURE = 0.5f;
 
     bool plain_materials = false;
+    bool screen_gi = true;
 
     bool operator==(const EnvironmentSettings&) const = default;
 };

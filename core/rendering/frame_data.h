@@ -80,6 +80,8 @@ struct FrameData
     bool sun_cascade_history[SUN_CASCADE_COUNT] = {};
     bool sun_heightfield = false;
     bool plain_materials = false;
+    bool screen_gi = true;
+    bool lit = true;
     bool hiz_history_valid = false;
 
     uint32_t output_width = 0;

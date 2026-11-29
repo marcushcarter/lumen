@@ -18,6 +18,13 @@ enum class DebugViewOp : uint32_t {
     DEPTH,
     WATER_CONTEXT,
     DEPTH_NORMAL,
+    GI_DEPTH,
+    GI_COLOR_HISTORY,
+    VELOCITY,
+    GI_RADIANCE,
+    GI_HISTORY,
+    GI_AO,
+    GI_BENT,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -27,6 +34,7 @@ enum class DebugViewInputs : uint32_t {
     DEPTH = 1u << 2,
     GEOMETRY = 1u << 3,
     TERRAIN = 1u << 4,
+    LIT = 1u << 5,
 };
 
 constexpr DebugViewInputs operator|(DebugViewInputs a, DebugViewInputs b) { return (DebugViewInputs)((uint32_t)a | (uint32_t)b); }
@@ -53,6 +61,8 @@ static constexpr DebugViewCategory DV_CAT_CLUSTERS = { ICON_FA_CUBES, "Cluster V
 static constexpr DebugViewCategory DV_CAT_GEOMETRY = { ICON_FA_SHAPES, "Geometry Inspection" };
 static constexpr DebugViewCategory DV_CAT_TERRAIN = { ICON_FA_MOUNTAIN, "Terrain" };
 static constexpr DebugViewCategory DV_CAT_BUFFERS = { ICON_FA_LAYER_GROUP, "Buffer Visualization" };
+static constexpr DebugViewCategory DV_CAT_DIRECT_LIGHTING = { ICON_FA_SUN, "Direct Lighting" };
+static constexpr DebugViewCategory DV_CAT_GI = { ICON_FA_LIGHTBULB, "Global Illumination" };
 static constexpr DebugViewCategory DV_CAT_WATER = { ICON_FA_WATER, "Water" };
 
 static constexpr DebugView DEBUG_VIEWS[] = {
@@ -61,6 +71,17 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Base Color", &DV_CAT_BUFFERS, "G_Albedo", DebugViewOp::BASE_COLOR, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH },
     { nullptr, "Scene Normal", &DV_CAT_BUFFERS, "G_Normal", DebugViewOp::WORLD_NORMAL, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH },
     { nullptr, "Depth", &DV_CAT_BUFFERS, nullptr, DebugViewOp::DEPTH, DebugViewInputs::DEPTH },
+    { nullptr, "Velocity", &DV_CAT_BUFFERS, "G_Motion", DebugViewOp::VELOCITY, DebugViewInputs::SOURCE },
+
+    { nullptr, nullptr, &DV_CAT_DIRECT_LIGHTING, nullptr, DebugViewOp::COPY, DebugViewInputs::NONE },
+
+    { nullptr, "Depth Mips", &DV_CAT_GI, "GI_Depth", DebugViewOp::GI_DEPTH, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Color History Mips", &DV_CAT_GI, "GI_ColorHistory", DebugViewOp::GI_COLOR_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Raw Trace", &DV_CAT_GI, "GI_Trace", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Denoised", &DV_CAT_GI, "GI_Accum", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Ambient Occlusion", &DV_CAT_GI, "GI_Accum", DebugViewOp::GI_AO, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Bent Normal", &DV_CAT_GI, "GI_AccumB", DebugViewOp::GI_BENT, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "History Length", &DV_CAT_GI, "GI_Meta", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
 
     { nullptr, "UV Checker", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::UV_CHECKER, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY | DebugViewInputs::TERRAIN },
     { nullptr, "Triangles", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TRIANGLES, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
@@ -73,13 +94,13 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Terrain Streaming", &DV_CAT_TERRAIN, nullptr, DebugViewOp::TERRAIN_STREAMING, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
     { nullptr, "Terrain LOD", &DV_CAT_TERRAIN, nullptr, DebugViewOp::TERRAIN_LOD, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
 
-    { nullptr, "Caustics", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH, 1 },
-    { nullptr, "Depth", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH, 2 },
-    { nullptr, "Speed", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH, 3 },
-    { nullptr, "Foam", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH, 4 },
-    { nullptr, "Vorticity", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH, 5 },
-    { nullptr, "Fresnel", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH, 6 },
-    { nullptr, "View Thickness", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH, 7 },
+    { nullptr, "Caustics", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 1 },
+    { nullptr, "Depth", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 2 },
+    { nullptr, "Speed", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 3 },
+    { nullptr, "Foam", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 4 },
+    { nullptr, "Vorticity", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 5 },
+    { nullptr, "Fresnel", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 6 },
+    { nullptr, "View Thickness", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 7 },
 };
 static constexpr int DEBUG_VIEW_COUNT = (int)(sizeof(DEBUG_VIEWS) / sizeof(DEBUG_VIEWS[0]));
 

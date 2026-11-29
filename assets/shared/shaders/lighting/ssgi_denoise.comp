@@ -1,0 +1,208 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "lighting/ssgi_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 1, rg16f) uniform writeonly image2D u_storage_rg16f[];
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    uint trace_a_index;
+    uint trace_b_index;
+    uint trace_c_index;
+    uint depth_index;
+    uint normal_index;
+    uint motion_index;
+    uint prev_a_index;
+    uint prev_b_index;
+    uint prev_c_index;
+    uint prev_meta_index;
+    uint out_a_slot;
+    uint out_b_slot;
+    uint out_c_slot;
+    uint out_meta_slot;
+    uint flags;
+    ivec2 half_size;
+    ivec2 full_size;
+} pc;
+
+const uint TEMPORAL_HISTORY_VALID = 1u << 0;
+const float PLANE_TOLERANCE = 0.02;
+const float NORMAL_POWER = 8.0;
+const float DEPTH_TOLERANCE = 0.03;
+const float CLAMP_SIGMA = 1.0;
+const float AO_MAX_HISTORY = 4.0;
+const int BEFORE = 2;
+const int AFTER = 1;
+const int HALO = 1;
+const int OUT_TILE = 8 + 2 * HALO;
+const int IN_TILE = OUT_TILE + BEFORE + AFTER;
+
+shared vec4 s_position[IN_TILE][IN_TILE];
+shared vec3 s_normal[IN_TILE][IN_TILE];
+shared vec4 s_a[IN_TILE][IN_TILE];
+shared vec4 s_b[IN_TILE][IN_TILE];
+shared vec2 s_c[IN_TILE][IN_TILE];
+shared vec4 f_a[OUT_TILE][OUT_TILE];
+shared vec4 f_b[OUT_TILE][OUT_TILE];
+shared vec2 f_c[OUT_TILE][OUT_TILE];
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 lid = ivec2(gl_LocalInvocationID.xy);
+    const ivec2 group = ivec2(gl_WorkGroupID.xy) * 8;
+    const ivec2 in_origin = group - HALO - BEFORE;
+    const SsgiRays rays = ssgi_rays(pc.camera, vec2(0.0));
+    const float depth_scale = 1.0 / pc.camera.near_z;
+    const float sky = pc.camera.far_z * SSGI_SKY_FRACTION;
+
+    for (uint i = gl_LocalInvocationIndex; i < uint(IN_TILE * IN_TILE); i += 64u) {
+        const ivec2 t = ivec2(int(i) % IN_TILE, int(i) / IN_TILE);
+        const ivec2 c = in_origin + t;
+        const bool inside = all(greaterThanEqual(c, ivec2(0))) && all(lessThan(c, pc.half_size));
+        const ivec2 cc = clamp(c, ivec2(0), pc.half_size - 1);
+        const float d = texelFetch(u_textures[pc.depth_index], cc, 0).r;
+        const bool valid = inside && d < sky;
+        const vec2 ndc = (vec2(min(2 * cc, pc.full_size - 1)) + 0.5) / vec2(pc.full_size) * 2.0 - 1.0;
+        s_position[t.y][t.x] = vec4(ssgi_ray(rays, vec2(0.0), ndc) * (d * depth_scale), valid ? d : -1.0);
+        s_normal[t.y][t.x] = valid ? gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], cc, 0).rg) : vec3(0.0);
+        s_a[t.y][t.x] = texelFetch(u_textures[pc.trace_a_index], cc, 0);
+        s_b[t.y][t.x] = texelFetch(u_textures[pc.trace_b_index], cc, 0);
+        s_c[t.y][t.x] = texelFetch(u_textures[pc.trace_c_index], cc, 0).rg;
+    }
+    barrier();
+
+    for (uint i = gl_LocalInvocationIndex; i < uint(OUT_TILE * OUT_TILE); i += 64u) {
+        const ivec2 o = ivec2(int(i) % OUT_TILE, int(i) / OUT_TILE);
+        const ivec2 s = o + BEFORE;
+        const vec4 pd = s_position[s.y][s.x];
+        vec4 sum_a = s_a[s.y][s.x];
+        vec4 sum_b = s_b[s.y][s.x];
+        vec2 sum_c = s_c[s.y][s.x];
+        if (pd.w >= 0.0) {
+            const vec3 n = s_normal[s.y][s.x];
+            const float plane_scale = 1.0 / (pd.w * PLANE_TOLERANCE);
+            vec4 acc_a = vec4(0.0);
+            vec4 acc_b = vec4(0.0);
+            vec2 acc_c = vec2(0.0);
+            float weight_sum = 0.0;
+            for (int y = -BEFORE; y <= AFTER; y++) {
+                for (int x = -BEFORE; x <= AFTER; x++) {
+                    const ivec2 t = s + ivec2(x, y);
+                    const vec4 tp = s_position[t.y][t.x];
+                    if (tp.w < 0.0) continue;
+                    const float wp = max(1.0 - abs(dot(tp.xyz - pd.xyz, n)) * plane_scale, 0.0);
+                    const float w = wp * pow(max(dot(n, s_normal[t.y][t.x]), 0.0), NORMAL_POWER);
+                    acc_a += s_a[t.y][t.x] * w;
+                    acc_b += s_b[t.y][t.x] * w;
+                    acc_c += s_c[t.y][t.x] * w;
+                    weight_sum += w;
+                }
+            }
+            if (weight_sum > 1e-4) {
+                const float inv = 1.0 / weight_sum;
+                sum_a = acc_a * inv;
+                sum_b = acc_b * inv;
+                sum_c = acc_c * inv;
+            }
+        }
+        f_a[o.y][o.x] = sum_a;
+        f_b[o.y][o.x] = sum_b;
+        f_c[o.y][o.x] = sum_c;
+    }
+    barrier();
+    if (any(greaterThanEqual(q, pc.half_size))) return;
+
+    const ivec2 center = lid + HALO;
+    const vec4 cur_a = f_a[center.y][center.x];
+    const vec4 cur_b = f_b[center.y][center.x];
+    const vec2 cur_c = f_c[center.y][center.x];
+    const float d = texelFetch(u_textures[pc.depth_index], q, 0).r;
+    if (d >= sky) {
+        imageStore(u_storage_rgba16f[pc.out_a_slot], q, cur_a);
+        imageStore(u_storage_rgba16f[pc.out_b_slot], q, cur_b);
+        imageStore(u_storage_rg16f[pc.out_c_slot], q, vec4(cur_c, 0.0, 0.0));
+        imageStore(u_storage_rg16f[pc.out_meta_slot], q, vec4(d, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    const ivec2 pixel = min(2 * q, pc.full_size - 1);
+    const vec2 uv = (vec2(pixel) + 0.5) / vec2(pc.full_size);
+    const vec2 prev_uv = uv - texelFetch(u_textures[pc.motion_index], pixel, 0).rg;
+    const vec3 world = ssgi_near_point(pc.camera, uv * 2.0 - 1.0) * (d * depth_scale) + pc.camera.position.xyz;
+    const float expected = (pc.camera.prev_view_proj * vec4(world, 1.0)).w;
+
+    vec4 hist_a = vec4(0.0);
+    vec4 hist_b = vec4(0.0);
+    vec2 hist_c = vec2(0.0);
+    float length_sum = 0.0;
+    float weight_sum = 0.0;
+    if ((pc.flags & TEMPORAL_HISTORY_VALID) != 0u && expected > 0.0) {
+        const vec2 pp = (prev_uv * vec2(pc.full_size) - 0.5) * 0.5;
+        const ivec2 base = ivec2(floor(pp));
+        const vec2 f = pp - vec2(base);
+        for (int i = 0; i < 4; i++) {
+            const ivec2 o = ivec2(i & 1, i >> 1);
+            const ivec2 c = base + o;
+            if (any(lessThan(c, ivec2(0))) || any(greaterThanEqual(c, pc.half_size))) continue;
+            const vec2 meta = texelFetch(u_textures[pc.prev_meta_index], c, 0).rg;
+            if (abs(meta.r - expected) > expected * DEPTH_TOLERANCE) continue;
+            const vec2 b = mix(1.0 - f, f, vec2(o));
+            const float w = b.x * b.y;
+            hist_a += texelFetch(u_textures[pc.prev_a_index], c, 0) * w;
+            hist_b += texelFetch(u_textures[pc.prev_b_index], c, 0) * w;
+            hist_c += texelFetch(u_textures[pc.prev_c_index], c, 0).rg * w;
+            length_sum += meta.g * w;
+            weight_sum += w;
+        }
+    }
+
+    float len = 1.0;
+    vec4 out_a = cur_a;
+    vec4 out_b = cur_b;
+    vec2 out_c = cur_c;
+    if (weight_sum > 1e-3) {
+        vec4 m1a = vec4(0.0), m2a = vec4(0.0), m1b = vec4(0.0), m2b = vec4(0.0);
+        vec2 m1c = vec2(0.0), m2c = vec2(0.0);
+        for (int y = 0; y < 3; y++) {
+            for (int x = 0; x < 3; x++) {
+                const vec4 a = f_a[lid.y + y][lid.x + x];
+                const vec4 b = f_b[lid.y + y][lid.x + x];
+                const vec2 c = f_c[lid.y + y][lid.x + x];
+                m1a += a; m2a += a * a;
+                m1b += b; m2b += b * b;
+                m1c += c; m2c += c * c;
+            }
+        }
+        const float inv9 = 1.0 / 9.0;
+        m1a *= inv9; m1b *= inv9; m1c *= inv9;
+        const vec4 sa = sqrt(max(m2a * inv9 - m1a * m1a, vec4(0.0))) * CLAMP_SIGMA;
+        const vec4 sb = sqrt(max(m2b * inv9 - m1b * m1b, vec4(0.0))) * CLAMP_SIGMA;
+        const vec2 sc = sqrt(max(m2c * inv9 - m1c * m1c, vec2(0.0))) * CLAMP_SIGMA;
+        const float inv = 1.0 / weight_sum;
+        const vec4 prev_a = clamp(hist_a * inv, m1a - sa, m1a + sa);
+        const vec4 prev_b = clamp(hist_b * inv, m1b - sb, m1b + sb);
+        const vec2 prev_c = clamp(hist_c * inv, m1c - sc, m1c + sc);
+
+        len = min(length_sum * inv + 1.0, SSGI_MAX_HISTORY);
+        const float gi_alpha = 1.0 / len;
+        const float ao_alpha = 1.0 / min(len, AO_MAX_HISTORY);
+        out_a = mix(prev_a, cur_a, vec4(vec3(gi_alpha), ao_alpha));
+        out_b = mix(prev_b, cur_b, vec4(vec3(ao_alpha), gi_alpha));
+        out_c = mix(prev_c, cur_c, vec2(gi_alpha));
+    }
+    imageStore(u_storage_rgba16f[pc.out_a_slot], q, out_a);
+    imageStore(u_storage_rgba16f[pc.out_b_slot], q, out_b);
+    imageStore(u_storage_rg16f[pc.out_c_slot], q, vec4(out_c, 0.0, 0.0));
+    imageStore(u_storage_rg16f[pc.out_meta_slot], q, vec4(d, len, 0.0, 0.0));
+}

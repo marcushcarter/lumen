@@ -326,9 +326,13 @@ void Viewport::draw_bar(ImVec2 p_min, ImVec2 p_max, bool p_overlay)
             int j = i;
             while (j < DEBUG_VIEW_COUNT && DEBUG_VIEWS[j].category == d.category) j++;
             if (ImGui::BeginMenu(d.category->name)) {
+                bool any = false;
                 for (int k = i; k < j; k++) {
+                    if (!DEBUG_VIEWS[k].name) continue;
+                    any = true;
                     if (ImGui::MenuItem(DEBUG_VIEWS[k].name, nullptr, k == selected_view)) view.debug_view = k;
                 }
+                if (!any) ImGui::TextDisabled("Empty");
                 ImGui::EndMenu();
             }
             i = j;

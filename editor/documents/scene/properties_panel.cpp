@@ -170,6 +170,11 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
             ImGui::Checkbox("##plain_materials", &world.environment.plain_materials);
             _live("%s", live ? (live->environment.plain_materials ? "On" : "Off") : "-");
         }
+        if (_section("Global Illumination")) {
+            _name("Screen Space GI");
+            ImGui::Checkbox("##screen_gi", &world.environment.screen_gi);
+            _live("%s", live ? (live->environment.screen_gi ? "On" : "Off") : "-");
+        }
         if (_section("Shadows")) {
             _name("Player Shadow");
             ImGui::Checkbox("##player_shadow", &world.shadows.player_shadow);

@@ -1,4 +1,5 @@
 #include <core/rendering/render_path/render_path.h>
+#include <core/rendering/frame_data.h>
 
 namespace lumen {
 
@@ -54,6 +55,7 @@ void RenderPath::destroy_resources()
 
 void RenderPath::build(RenderGraph& g, bool p_scene)
 {
+    if (ctx.frame) ctx.frame->lit = lit();
     for (Feature* f : features) {
         if (f->enabled && (p_scene || !f->scene)) f->build(g);
     }

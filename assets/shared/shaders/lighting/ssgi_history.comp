@@ -1,0 +1,51 @@
+#version 460
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_scalar_block_layout : require
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+const uint MIPS = 5u;
+const float HDR_MAX = 60000.0;
+
+layout(push_constant, scalar) uniform Push {
+    ivec2 src_size;
+    ivec2 out_size;
+    uint src_index;
+    uint mips;
+    uint mip_slot[MIPS];
+} pc;
+
+shared vec3 s_color[16][16];
+
+vec3 load_color(ivec2 p_coord) {
+    const vec3 c = texelFetch(u_textures[pc.src_index], min(p_coord, pc.src_size - 1), 0).rgb;
+    return any(isnan(c)) ? vec3(0.0) : clamp(c, vec3(0.0), vec3(HDR_MAX));
+}
+
+void main() {
+    const ivec2 lid = ivec2(gl_LocalInvocationID.xy);
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 s = p * 2;
+    const vec3 v = (load_color(s) + load_color(s + ivec2(1, 0)) + load_color(s + ivec2(0, 1)) + load_color(s + ivec2(1, 1))) * 0.25;
+    if (all(lessThan(p, pc.out_size))) imageStore(u_storage_rgba16f[pc.mip_slot[0]], p, vec4(v, 1.0));
+    s_color[lid.y][lid.x] = v;
+
+    for (uint m = 1u; m < MIPS; m++) {
+        barrier();
+        const int step = 1 << m;
+        const int h = step >> 1;
+        const ivec2 q = p >> m;
+        const bool writer = (lid.x & (step - 1)) == 0 && (lid.y & (step - 1)) == 0;
+        vec3 r = vec3(0.0);
+        if (writer) r = (s_color[lid.y][lid.x] + s_color[lid.y][lid.x + h] + s_color[lid.y + h][lid.x] + s_color[lid.y + h][lid.x + h]) * 0.25;
+        barrier();
+        if (writer) {
+            s_color[lid.y][lid.x] = r;
+            if (m < pc.mips && all(lessThan(q, max(pc.out_size >> m, ivec2(1))))) imageStore(u_storage_rgba16f[pc.mip_slot[m]], q, vec4(r, 1.0));
+        }
+    }
+}

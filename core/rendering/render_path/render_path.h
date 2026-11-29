@@ -17,6 +17,7 @@ struct RenderPath
     bool _registered = false;
 
     virtual void _register_features() {}
+    virtual bool lit() const { return true; }
     Error create_resources();
     void destroy_resources();
     void build(RenderGraph& g, bool p_scene = true);

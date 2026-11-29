@@ -43,7 +43,18 @@ layout(push_constant, scalar) uniform Push {
     uint point_sampler_index;
     uint albedo_index;
     HeightfieldInfo heightfield;
+    uint gi_index;
+    uint gi_depth_index;
+    uint gi_normal_index;
+    uint gi_b_index;
+    uint gi_c_index;
 } pc;
+
+const uint GI_NONE = 0xFFFFFFFFu;
+const float GI_DEPTH_TOLERANCE = 0.05;
+const float GI_NORMAL_POWER = 4.0;
+const float GI_DIRECTIONAL_MAX = 2.0;
+const vec3 GI_LUMA = vec3(0.2126, 0.7152, 0.0722);
 
 const uint CASCADE_COUNT = 2u;
 const uint CASCADE_LAST = 1u;
@@ -223,6 +234,49 @@ float heightfield_shadow(vec3 p_world, vec3 p_n) {
     return mix(far_lit, min(far_lit, heightfield_level(0u, p_world, p_n)), near_weight);
 }
 
+vec3 gi_tap(ivec2 p_coord, vec3 p_n, vec3 p_tap_n) {
+    const vec4 a = texelFetch(u_textures[nonuniformEXT(pc.gi_index)], p_coord, 0);
+    const vec4 b = texelFetch(u_textures[nonuniformEXT(pc.gi_b_index)], p_coord, 0);
+    const vec2 c = texelFetch(u_textures[nonuniformEXT(pc.gi_c_index)], p_coord, 0).rg;
+    const vec3 dn = p_n - p_tap_n;
+    const float luma = dot(a.rgb, GI_LUMA);
+    const float scale = luma > 1e-5 ? clamp(1.0 + dot(vec3(b.w, c), dn) / luma, 0.0, GI_DIRECTIONAL_MAX) : 1.0;
+    const float bent_len = length(b.xyz);
+    const vec3 bent = normalize((bent_len > 1e-4 ? b.xyz / bent_len : p_tap_n) + dn);
+    return a.rgb * scale + sky_ambient(bent) * a.a;
+}
+
+vec3 gi_upsample(ivec2 p_pixel, float p_depth, vec3 p_n) {
+    const ivec2 half_size = textureSize(u_textures[nonuniformEXT(pc.gi_index)], 0);
+    const vec2 h = vec2(p_pixel) * 0.5;
+    const ivec2 base = ivec2(floor(h));
+    const vec2 f = h - vec2(base);
+    const vec2 gather_uv = vec2(base + 1) / vec2(half_size);
+    const vec4 depths = textureGather(sampler2D(u_textures[nonuniformEXT(pc.gi_depth_index)], u_samplers[nonuniformEXT(pc.point_sampler_index)]), gather_uv, 0);
+    const vec4 nx = textureGather(sampler2D(u_textures[nonuniformEXT(pc.gi_normal_index)], u_samplers[nonuniformEXT(pc.point_sampler_index)]), gather_uv, 0);
+    const vec4 ny = textureGather(sampler2D(u_textures[nonuniformEXT(pc.gi_normal_index)], u_samplers[nonuniformEXT(pc.point_sampler_index)]), gather_uv, 1);
+    const ivec2 offsets[4] = ivec2[4](ivec2(0, 1), ivec2(1, 1), ivec2(1, 0), ivec2(0, 0));
+    const vec4 bilinear = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
+    const float tolerance = 1.0 / (p_depth * GI_DEPTH_TOLERANCE);
+
+    vec3 sum = vec3(0.0);
+    float weight_sum = 0.0;
+    int nearest = 0;
+    float nearest_err = 3.402823466e38;
+    for (int i = 0; i < 4; i++) {
+        const float err = abs(depths[i] - p_depth);
+        if (err < nearest_err) { nearest_err = err; nearest = i; }
+        const float wd = max(1.0 - err * tolerance, 0.0);
+        if (wd <= 0.0 || bilinear[i] <= 0.0) continue;
+        const vec3 tap_n = gbuffer_decode_normal(vec2(nx[i], ny[i]));
+        const float w = bilinear[i] * wd * pow(max(dot(p_n, tap_n), 0.0) * 0.5 + 0.5, GI_NORMAL_POWER);
+        sum += gi_tap(clamp(base + offsets[i], ivec2(0), half_size - 1), p_n, tap_n) * w;
+        weight_sum += w;
+    }
+    if (weight_sum > 1e-4) return sum / weight_sum;
+    return gi_tap(clamp(base + offsets[nearest], ivec2(0), half_size - 1), p_n, gbuffer_decode_normal(vec2(nx[nearest], ny[nearest])));
+}
+
 void main() {
     const uint group = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
     if (group >= pc.tiles.args[TILE_TYPE].w) return;
@@ -254,6 +308,10 @@ void main() {
     }
     vec3 direct = albedo / PI * pc.direct_light.illuminance * n_dot_l * shadow;
     vec3 ambient = albedo * sky_ambient(n);
+    if (pc.gi_index != GI_NONE) {
+        const float linear_depth = pc.camera.near_z * pc.camera.far_z / (depth * (pc.camera.far_z - pc.camera.near_z) + pc.camera.near_z);
+        ambient = albedo * gi_upsample(p, linear_depth, n);
+    }
 
     vec3 color = (direct + ambient) * pc.camera.pre_exposure;
     imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(min(color, vec3(HDR_MAX)), 1.0));

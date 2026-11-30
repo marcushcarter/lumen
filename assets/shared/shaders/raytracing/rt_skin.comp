@@ -1,5 +1,6 @@
 #version 460
 #extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_scalar_block_layout : require
 
 #include "raytracing/rt_common.glsl"
@@ -21,9 +22,9 @@ const uint JOINT_ROWS = 6u;
 void main() {
     const RtSkinJob job = pc.jobs.data[gl_WorkGroupID.x];
     RtMesh mesh = pc.meshes.data[job.mesh];
-    for (uint v = gl_LocalInvocationID.x; v < mesh.vertex_count; v += gl_WorkGroupSize.x) {
+    for (uint v = gl_LocalInvocationID.x; v < job.vertex_count; v += gl_WorkGroupSize.x) {
         const uvec2 sv = mesh.skin.data[v];
-        const vec3 p = mesh.positions.data[v];
+        const vec3 p = mesh.center + rt_quant(mesh.positions.data[v]) * mesh.half_extent;
         vec4 r0 = vec4(0.0);
         vec4 r1 = vec4(0.0);
         vec4 r2 = vec4(0.0);

@@ -98,46 +98,52 @@ bool trace(vec3 p_o, vec3 p_d, float p_tmax, bool p_any, out RtHit r_hit) {
 
 bool trace_blas(uint p_instance, vec3 p_o, vec3 p_d, bool p_any, inout RtHit r_hit) {
     RtInstance inst = pc.scene.instances.data[p_instance];
-    RtMesh mesh = pc.scene.meshes.data[inst.mesh];
     const vec3 o = rt_point(inst.world_to_object, p_o);
     const vec3 d = rt_vector(inst.world_to_object, p_d);
     const vec3 inv_d = rt_inverse_dir(d);
     uint stack[RT_BLAS_STACK];
     uint sp = 0u;
-    uint node = 0u;
+    stack[sp++] = 0u;
     bool found = false;
-    while (true) {
-        const RtNode n = inst.nodes.data[node];
-        float tn[2];
-        bool visit[2];
-        for (uint s = 0u; s < 2u; s++) {
-            visit[s] = n.child[s] != RT_NONE && rt_box(o, inv_d, n.lo[s], n.hi[s], r_hit.t, tn[s]);
-            if (!visit[s] || n.count[s] == 0u) continue;
-            for (uint t = n.child[s]; t < n.child[s] + n.count[s]; t++) {
-                const vec3 p0 = inst.positions.data[mesh.indices.data[t * 3u]];
-                const vec3 p1 = inst.positions.data[mesh.indices.data[t * 3u + 1u]];
-                const vec3 p2 = inst.positions.data[mesh.indices.data[t * 3u + 2u]];
-                float th;
-                vec2 b;
-                if (rt_triangle(o, d, p0, p1, p2, r_hit.t, th, b)) {
-                    r_hit = RtHit(th, p_instance, t, b);
-                    found = true;
-                    if (p_any) return true;
+    while (sp > 0u) {
+        const RtNode n = inst.nodes.data[stack[--sp]];
+        const vec3 scale = rt_scale(n);
+        uint near_child[RT_WIDTH];
+        float near_t[RT_WIDTH];
+        uint hits = 0u;
+        for (uint s = 0u; s < RT_WIDTH; s++) {
+            if (n.child[s] == RT_NONE) continue;
+            float tn;
+            vec3 blo, bhi;
+            rt_child_box(n, scale, s, blo, bhi);
+            if (!rt_box(o, inv_d, blo, bhi, r_hit.t, tn)) continue;
+            const uint count = rt_count(n, s);
+            if (count > 0u) {
+                for (uint t = n.child[s]; t < n.child[s] + count; t++) {
+                    const vec3 p0 = rt_vertex(inst, rt_index(inst, t * 3u));
+                    const vec3 p1 = rt_vertex(inst, rt_index(inst, t * 3u + 1u));
+                    const vec3 p2 = rt_vertex(inst, rt_index(inst, t * 3u + 2u));
+                    float th;
+                    vec2 b;
+                    if (rt_triangle(o, d, p0, p1, p2, r_hit.t, th, b)) {
+                        r_hit = RtHit(th, p_instance, t, b);
+                        found = true;
+                        if (p_any) return true;
+                    }
                 }
+            } else {
+                uint k = hits++;
+                while (k > 0u && near_t[k - 1u] < tn) {
+                    near_t[k] = near_t[k - 1u];
+                    near_child[k] = near_child[k - 1u];
+                    k--;
+                }
+                near_t[k] = tn;
+                near_child[k] = n.child[s];
             }
-            visit[s] = false;
         }
-        if (visit[0] && visit[1]) {
-            const uint near = tn[0] <= tn[1] ? 0u : 1u;
-            if (sp < RT_BLAS_STACK) stack[sp++] = n.child[1u - near];
-            node = n.child[near];
-        } else if (visit[0]) {
-            node = n.child[0];
-        } else if (visit[1]) {
-            node = n.child[1];
-        } else {
-            if (sp == 0u) break;
-            node = stack[--sp];
+        for (uint k = 0u; k < hits; k++) {
+            if (sp < RT_BLAS_STACK) stack[sp++] = near_child[k];
         }
     }
     return found;
@@ -147,34 +153,41 @@ bool trace_tree(uint p_root, vec3 p_o, vec3 p_d, vec3 p_inv_d, bool p_any, inout
     if (p_root == RT_NONE) return false;
     uint stack[RT_TLAS_STACK];
     uint sp = 0u;
-    uint node = p_root;
+    stack[sp++] = p_root;
     bool found = false;
-    while (true) {
-        const RtNode n = pc.scene.nodes.data[node];
-        float tn[2];
-        bool visit[2];
-        for (uint s = 0u; s < 2u; s++) {
-            visit[s] = n.child[s] != RT_NONE && rt_box(p_o, p_inv_d, n.lo[s], n.hi[s], r_hit.t, tn[s]);
-            if (!visit[s] || n.count[s] == 0u) continue;
-            for (uint i = n.child[s]; i < n.child[s] + n.count[s]; i++) {
-                if (trace_blas(pc.scene.order.data[i], p_o, p_d, p_any, r_hit)) {
-                    found = true;
-                    if (p_any) return true;
+    while (sp > 0u) {
+        const RtNode n = pc.scene.nodes.data[stack[--sp]];
+        const vec3 scale = rt_scale(n);
+        uint near_child[RT_WIDTH];
+        float near_t[RT_WIDTH];
+        uint hits = 0u;
+        for (uint s = 0u; s < RT_WIDTH; s++) {
+            if (n.child[s] == RT_NONE) continue;
+            float tn;
+            vec3 blo, bhi;
+            rt_child_box(n, scale, s, blo, bhi);
+            if (!rt_box(p_o, p_inv_d, blo, bhi, r_hit.t, tn)) continue;
+            const uint count = rt_count(n, s);
+            if (count > 0u) {
+                for (uint i = n.child[s]; i < n.child[s] + count; i++) {
+                    if (trace_blas(pc.scene.order.data[i], p_o, p_d, p_any, r_hit)) {
+                        found = true;
+                        if (p_any) return true;
+                    }
                 }
+            } else {
+                uint k = hits++;
+                while (k > 0u && near_t[k - 1u] < tn) {
+                    near_t[k] = near_t[k - 1u];
+                    near_child[k] = near_child[k - 1u];
+                    k--;
+                }
+                near_t[k] = tn;
+                near_child[k] = n.child[s];
             }
-            visit[s] = false;
         }
-        if (visit[0] && visit[1]) {
-            const uint near = tn[0] <= tn[1] ? 0u : 1u;
-            if (sp < RT_TLAS_STACK) stack[sp++] = n.child[1u - near];
-            node = n.child[near];
-        } else if (visit[0]) {
-            node = n.child[0];
-        } else if (visit[1]) {
-            node = n.child[1];
-        } else {
-            if (sp == 0u) break;
-            node = stack[--sp];
+        for (uint k = 0u; k < hits; k++) {
+            if (sp < RT_TLAS_STACK) stack[sp++] = near_child[k];
         }
     }
     return found;
@@ -212,26 +225,26 @@ vec2 decode_uv(uint p_packed, vec2 p_min, vec2 p_extent) {
 Surface surface(vec3 p_o, vec3 p_d, RtHit p_hit) {
     RtInstance inst = pc.scene.instances.data[p_hit.instance];
     RtMesh mesh = pc.scene.meshes.data[inst.mesh];
-    const uint i0 = mesh.indices.data[p_hit.tri * 3u];
-    const uint i1 = mesh.indices.data[p_hit.tri * 3u + 1u];
-    const uint i2 = mesh.indices.data[p_hit.tri * 3u + 2u];
+    const uint i0 = rt_index(inst, p_hit.tri * 3u);
+    const uint i1 = rt_index(inst, p_hit.tri * 3u + 1u);
+    const uint i2 = rt_index(inst, p_hit.tri * 3u + 2u);
     const vec3 w = vec3(1.0 - p_hit.bary.x - p_hit.bary.y, p_hit.bary.x, p_hit.bary.y);
 
     Surface s;
     s.position = p_o + p_d * p_hit.t;
     vec3 n;
     if ((inst.flags & RT_INSTANCE_SKINNED) != 0u) {
-        const vec3 p0 = inst.positions.data[i0];
-        const vec3 p1 = inst.positions.data[i1];
-        const vec3 p2 = inst.positions.data[i2];
+        const vec3 p0 = rt_vertex(inst, i0);
+        const vec3 p1 = rt_vertex(inst, i1);
+        const vec3 p2 = rt_vertex(inst, i2);
         n = cross(p1 - p0, p2 - p0);
     } else {
-        n = decode_normal(mesh.attributes.data[i0].x) * w.x + decode_normal(mesh.attributes.data[i1].x) * w.y + decode_normal(mesh.attributes.data[i2].x) * w.z;
+        n = (decode_normal(mesh.attributes.data[i0].x) * w.x + decode_normal(mesh.attributes.data[i1].x) * w.y + decode_normal(mesh.attributes.data[i2].x) * w.z) * mesh.half_extent;
     }
     n = normalize(rt_normal_to_world(inst.world_to_object, n));
     s.normal = dot(n, p_d) > 0.0 ? -n : n;
 
-    const uint slot = mesh.slots.data[p_hit.tri];
+    const uint slot = rt_slot(mesh, inst.tri_first + p_hit.tri);
     const uint entry = inst.slot_base == 0u ? 0u : pc.geometry.slot_table.data[inst.slot_base + slot];
     const Material m = pc.geometry.materials.data[slot_material(entry)];
     s.albedo = srgb_to_linear(unpackUnorm4x8(m.color).rgb);

@@ -1,6 +1,7 @@
 #pragma once
 #include <drivers/vulkan/device_driver_vulkan.h>
 #include <core/assets/lmesh.h>
+#include <core/assets/rt_bvh.h>
 #include <core/base/error.h>
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -21,16 +22,20 @@ struct RtMeshGpu
     VkDeviceAddress nodes;
     VkDeviceAddress skin;
     VkDeviceAddress levels;
-    VkDeviceAddress blas;
+    VkDeviceAddress lods;
     uint32_t vertex_count;
     uint32_t tri_count;
     uint32_t node_count;
-    uint32_t level_count;
+    uint32_t lod_count;
     vec2 uv_min;
     vec2 uv_extent;
+    vec3 center;
+    uint32_t slot_width;
+    vec3 half_extent;
+    uint32_t _pad;
 };
 
-static_assert(sizeof(RtMeshGpu) == 96, "RtMeshGpu must match the GPU RtMesh layout");
+static_assert(sizeof(RtMeshGpu) == 128, "RtMeshGpu must match the GPU RtMesh layout");
 
 struct RtAccel
 {
@@ -49,10 +54,24 @@ struct RtGeometry
     struct Mesh {
         drivers::DeviceDriverVulkan::Buffer buffer;
         RtMeshGpu gpu{};
-        std::vector<uint32_t> levels;
-        RtAccel blas;
+        std::vector<LMeshRtLod> lods;
+        std::vector<RtAccel> blas;
         bool skinned = false;
-        bool built = false;
+
+        uint32_t pick(float p_error_budget) const {
+            for (uint32_t l = (uint32_t)lods.size(); l-- > 1;) if (lods[l].error <= p_error_budget) return l;
+            return 0;
+        }
+        VkDeviceAddress nodes(uint32_t p_lod) const { return gpu.nodes + (VkDeviceAddress)lods[p_lod].node_first * sizeof(RtBvhNode); }
+        VkDeviceAddress indices(uint32_t p_lod) const { return gpu.indices + lods[p_lod].index_offset; }
+        VkIndexType index_type(uint32_t p_lod) const { return lods[p_lod].index16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32; }
+        mat4 dequantize() const;
+        VkDeviceAddress blas_address(uint32_t p_lod) const { return p_lod < blas.size() ? blas[p_lod].address : 0; }
+    };
+
+    struct PendingBuild {
+        uint32_t mesh;
+        uint32_t lod;
     };
 
     struct Retired {
@@ -71,7 +90,7 @@ struct RtGeometry
     drivers::DeviceDriverVulkan::Buffer scratch;
     std::vector<Mesh> meshes;
     std::vector<uint32_t> dirty;
-    std::vector<uint32_t> pending_builds;
+    std::vector<PendingBuild> pending_builds;
     std::vector<Retired> retired;
 
     Error initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_frame_count);
@@ -84,10 +103,11 @@ struct RtGeometry
     void clear();
 
     bool hardware() const { return backend == RtBackend::HARDWARE; }
-    const Mesh* get(uint32_t p_id) const { return p_id < meshes.size() && meshes[p_id].gpu.tri_count ? &meshes[p_id] : nullptr; }
+    const Mesh* get(uint32_t p_id) const { return p_id < meshes.size() && !meshes[p_id].lods.empty() ? &meshes[p_id] : nullptr; }
     VkDeviceAddress table_address() const { return table.device_address; }
 
     VkBufferUsageFlags input_usage() const;
+    static VkAccelerationStructureGeometryKHR triangles(VkDeviceAddress p_positions, bool p_quantized, uint32_t p_vertex_count, VkDeviceAddress p_indices, VkIndexType p_index_type);
     RtAccel accel_create(VkAccelerationStructureTypeKHR p_type, const VkAccelerationStructureBuildGeometryInfoKHR& p_info, const uint32_t* p_max_primitives, const char* p_name);
     void accel_retire(RtAccel& r_accel);
     void buffer_retire(drivers::DeviceDriverVulkan::Buffer& r_buffer);

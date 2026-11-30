@@ -6,6 +6,7 @@
 #include <core/assets/guid.h>
 #include <type_traits>
 #include <core/base/enum_flags.h>
+#include <core/assets/rt_bvh.h>
 #include <glm/glm.hpp>
 
 namespace lumen {
@@ -21,11 +22,12 @@ enum class MeshFlags : uint32_t { NONE = 0, SKINNED = 1u << 0, WIDE_SLOTS = 1u <
 LUMEN_ENUM_FLAGS(MeshFlags)
 
 static constexpr uint32_t CLUSTER_GROUP_NONE = 0xffffffffu;
-static constexpr uint32_t LMESH_VERSION = 8;
-static constexpr uint32_t LMESH_RT_DEFAULT_LOD = 3;
+static constexpr uint32_t LMESH_VERSION = 10;
 static constexpr uint32_t LMESH_RT_LEAF_TRIS = 4;
-static constexpr uint32_t LMESH_RT_NONE = 0xFFFFFFFFu;
-static constexpr uint32_t LMESH_RT_MAX_LEVELS = 64;
+static constexpr uint32_t LMESH_RT_MAX_LEAF_TRIS = 8;
+static constexpr uint32_t LMESH_RT_MAX_LODS = 16;
+static constexpr float LMESH_RT_BASE_ERROR = 0.001f;
+static constexpr float LMESH_RT_MIN_REDUCTION = 0.85f;
 
 static constexpr uint32_t LMESH_CLUSTER_MAX_TRIS = 256;
 static constexpr uint32_t LMESH_CLUSTER_MAX_VERTS = 256;
@@ -162,44 +164,57 @@ enum class LMeshSectionType : uint32_t { RASTER_RESIDENT = 1, RASTER_PAGES = 2, 
 
 struct LMeshRtHeader
 {
-    uint32_t lod;
+    uint32_t lod_count;
     uint32_t vertex_count;
     uint32_t tri_count;
     uint32_t node_count;
     uint32_t level_count;
-    uint32_t _pad[3];
+    uint32_t index_bytes;
+    uint32_t slot_width;
+    uint32_t _pad0;
+    vec3 center;
+    float _pad1;
+    vec3 half_extent;
+    float _pad2;
 };
 
-static_assert(sizeof(LMeshRtHeader) == 32, "LMeshRtHeader layout changed");
+static_assert(sizeof(LMeshRtHeader) == 64, "LMeshRtHeader layout changed");
 
-struct LMeshRtNode
+struct LMeshRtLod
 {
-    vec3 lo[2];
-    vec3 hi[2];
-    uint32_t child[2];
-    uint32_t count[2];
+    uint32_t vertex_count;
+    uint32_t tri_first;
+    uint32_t tri_count;
+    uint32_t index_offset;
+    uint32_t index16;
+    uint32_t node_first;
+    uint32_t node_count;
+    uint32_t level_first;
+    uint32_t level_count;
+    float error;
 };
 
-static_assert(sizeof(LMeshRtNode) == 64, "LMeshRtNode layout changed");
+static_assert(sizeof(LMeshRtLod) == 40, "LMeshRtLod layout changed");
 
 struct LMeshRtData
 {
     LMeshRtHeader header{};
-    std::vector<vec3> positions;
+    std::vector<LMeshRtLod> lods;
+    std::vector<i16vec4> positions;
     std::vector<VertexAttributes> attributes;
-    std::vector<uint32_t> indices;
-    std::vector<uint32_t> slots;
     std::vector<SkinVertex> skin;
-    std::vector<LMeshRtNode> nodes;
+    std::vector<uint8_t> indices;
+    std::vector<uint8_t> slots;
+    std::vector<RtBvhNode> nodes;
     std::vector<uint32_t> levels;
 
-    bool empty() const { return header.tri_count == 0; }
+    bool empty() const { return header.lod_count == 0; }
 };
 
 struct LMeshSource;
 
 size_t lmesh_rt_bytes(const LMeshRtHeader& p_header, bool p_skinned);
-const char* lmesh_rt_build(const LMeshSource& p_src, uint32_t p_lod, LMeshRtData& r_rt);
+const char* lmesh_rt_build(const LMeshSource& p_src, LMeshRtData& r_rt);
 void lmesh_rt_append(std::vector<uint8_t>& r_out, const LMeshRtData& p_rt, bool p_skinned);
 const char* lmesh_rt_parse(const uint8_t* p_data, size_t p_size, bool p_skinned, LMeshRtData& r_rt);
 
@@ -253,7 +268,6 @@ struct LMeshSource
     vec2 uv_min = vec2(0.0f), uv_extent = vec2(0.0f);
     vec4 bounds_sphere = vec4(0.0f);
     LMeshRig rig;
-    uint32_t rt_lod = LMESH_RT_DEFAULT_LOD;
 };
 
 struct LMeshData

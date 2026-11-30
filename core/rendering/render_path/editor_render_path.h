@@ -21,6 +21,7 @@ struct EditorRenderPath : SceneRenderPath
     bool lit() const override {
         if (!debug.enabled) return true;
         const DebugView& d = DEBUG_VIEWS[debug.view < (uint32_t)DEBUG_VIEW_COUNT ? debug.view : 0];
+        if (d.inputs & DebugViewInputs::RAY_TRACE) return false;
         return d.op == DebugViewOp::COPY || (d.inputs & DebugViewInputs::LIT);
     }
 

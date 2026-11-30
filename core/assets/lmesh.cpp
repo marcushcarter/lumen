@@ -464,7 +464,7 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data)
     r_data.groups = p_src.groups;
     r_data.rig = p_src.rig;
     _compute_child_pages(r_data);
-    if (const char* why = lmesh_rt_build(p_src, p_src.rt_lod, r_data.rt)) return why;
+    if (const char* why = lmesh_rt_build(p_src, r_data.rt)) return why;
     return lmesh_validate(r_data);
 }
 

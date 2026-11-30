@@ -125,8 +125,8 @@ void ImportDialog::_draw_model(ModelCooker::Settings& r_settings, bool p_materia
     if (ui_category("Mesh")) {
         ImGui::Checkbox("Load Skeleton", &mesh.load_skeleton);
         bool dag = mesh.dag_level == MeshDagLevel::CLUSTERED_DAG;
-        if (ImGui::Checkbox("Build DAG", &dag)) mesh.dag_level = dag ? MeshDagLevel::CLUSTERED_DAG : MeshDagLevel::CLUSTERED;
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Builds LODs. Turn off for small props and exact geometry.");
+        if (ImGui::Checkbox("Build LODs", &dag)) mesh.dag_level = dag ? MeshDagLevel::CLUSTERED_DAG : MeshDagLevel::CLUSTERED;
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Builds LODs for both the rendered clusters and the ray tracing BVH. Turn off for small props and exact geometry.");
         int verts = (int)mesh.max_verts;
         if (ImGui::DragInt("Max Cluster Vertices", &verts, 1.0f, (int)MeshCooker::MIN_CLUSTER_VERTS, (int)LMESH_CLUSTER_MAX_VERTS, "%d", ImGuiSliderFlags_AlwaysClamp)) mesh.max_verts = (uint32_t)verts;
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Most vertices one cluster may hold");
@@ -140,9 +140,6 @@ void ImportDialog::_draw_model(ModelCooker::Settings& r_settings, bool p_materia
         int levels = (int)mesh.max_levels;
         if (ImGui::DragInt("Max LOD Levels", &levels, 0.1f, 1, (int)MeshCooker::MAX_LOD_LEVELS, "%d", ImGuiSliderFlags_AlwaysClamp)) mesh.max_levels = (uint32_t)levels;
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Most LOD levels built for the mesh");
-        int rt_lod = (int)mesh.rt_lod;
-        if (ImGui::DragInt("Ray Tracing LOD", &rt_lod, 0.1f, 0, (int)MeshCooker::MAX_LOD_LEVELS - 1, "%d", ImGuiSliderFlags_AlwaysClamp)) mesh.rt_lod = (uint32_t)rt_lod;
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("LOD the ray tracing mesh is cut from. Lower keeps more detail for big walls and rocks, higher is cheaper.");
         ImGui::EndDisabled();
     }
     _draw_transform(mesh);

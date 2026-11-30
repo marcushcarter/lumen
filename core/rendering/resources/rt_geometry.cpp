@@ -100,17 +100,27 @@ RtAccel RtGeometry::accel_create(VkAccelerationStructureTypeKHR p_type, const Vk
     return out;
 }
 
-static VkAccelerationStructureGeometryKHR _triangles(VkDeviceAddress p_positions, uint32_t p_vertex_count, VkDeviceAddress p_indices)
+mat4 RtGeometry::Mesh::dequantize() const
+{
+    mat4 m(1.0f);
+    m[0][0] = gpu.half_extent.x;
+    m[1][1] = gpu.half_extent.y;
+    m[2][2] = gpu.half_extent.z;
+    m[3] = vec4(gpu.center, 1.0f);
+    return m;
+}
+
+VkAccelerationStructureGeometryKHR RtGeometry::triangles(VkDeviceAddress p_positions, bool p_quantized, uint32_t p_vertex_count, VkDeviceAddress p_indices, VkIndexType p_index_type)
 {
     VkAccelerationStructureGeometryKHR g{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
     g.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
     g.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
     g.geometry.triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
-    g.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+    g.geometry.triangles.vertexFormat = p_quantized ? VK_FORMAT_R16G16B16A16_SNORM : VK_FORMAT_R32G32B32_SFLOAT;
     g.geometry.triangles.vertexData.deviceAddress = p_positions;
-    g.geometry.triangles.vertexStride = sizeof(vec3);
+    g.geometry.triangles.vertexStride = p_quantized ? sizeof(i16vec4) : sizeof(vec3);
     g.geometry.triangles.maxVertex = p_vertex_count ? p_vertex_count - 1 : 0;
-    g.geometry.triangles.indexType = VK_INDEX_TYPE_UINT32;
+    g.geometry.triangles.indexType = p_index_type;
     g.geometry.triangles.indexData.deviceAddress = p_indices;
     return g;
 }
@@ -130,13 +140,14 @@ void RtGeometry::load(uint32_t p_id, const LMeshRtData& p_rt, bool p_skinned, co
         at = _align(at + p_bytes, 16);
         return o;
     };
-    const VkDeviceSize positions = place((VkDeviceSize)h.vertex_count * sizeof(vec3));
+    const VkDeviceSize positions = place((VkDeviceSize)h.vertex_count * sizeof(i16vec4));
     const VkDeviceSize attributes = place((VkDeviceSize)h.vertex_count * sizeof(VertexAttributes));
-    const VkDeviceSize indices = place((VkDeviceSize)h.tri_count * 3 * sizeof(uint32_t));
-    const VkDeviceSize slots = place((VkDeviceSize)h.tri_count * sizeof(uint32_t));
     const VkDeviceSize skin = p_skinned ? place((VkDeviceSize)h.vertex_count * sizeof(SkinVertex)) : 0;
-    const VkDeviceSize nodes = place((VkDeviceSize)h.node_count * sizeof(LMeshRtNode));
-    const VkDeviceSize levels = place(((VkDeviceSize)h.level_count + 1) * sizeof(uint32_t));
+    const VkDeviceSize indices = place(p_rt.indices.size());
+    const VkDeviceSize slots = place(std::max<size_t>(p_rt.slots.size(), 4));
+    const VkDeviceSize nodes = place((VkDeviceSize)h.node_count * sizeof(RtBvhNode));
+    const VkDeviceSize levels = place((VkDeviceSize)h.level_count * sizeof(uint32_t));
+    const VkDeviceSize lods = place((VkDeviceSize)h.lod_count * sizeof(LMeshRtLod));
 
     m.buffer = dd->buffer_create({ .size = at, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | input_usage(), .device_local = true, .name = "rt_mesh" });
     if (!m.buffer.buffer) return;
@@ -145,13 +156,14 @@ void RtGeometry::load(uint32_t p_id, const LMeshRtData& p_rt, bool p_skinned, co
     auto add = [&](VkDeviceSize p_offset, const void* p_data, size_t p_bytes) {
         if (p_bytes) uploads.push_back({ &m.buffer, p_data, (VkDeviceSize)p_bytes, p_offset });
     };
-    add(positions, p_rt.positions.data(), p_rt.positions.size() * sizeof(vec3));
+    add(positions, p_rt.positions.data(), p_rt.positions.size() * sizeof(i16vec4));
     add(attributes, p_rt.attributes.data(), p_rt.attributes.size() * sizeof(VertexAttributes));
-    add(indices, p_rt.indices.data(), p_rt.indices.size() * sizeof(uint32_t));
-    add(slots, p_rt.slots.data(), p_rt.slots.size() * sizeof(uint32_t));
     if (p_skinned) add(skin, p_rt.skin.data(), p_rt.skin.size() * sizeof(SkinVertex));
-    add(nodes, p_rt.nodes.data(), p_rt.nodes.size() * sizeof(LMeshRtNode));
+    add(indices, p_rt.indices.data(), p_rt.indices.size());
+    add(slots, p_rt.slots.data(), p_rt.slots.size());
+    add(nodes, p_rt.nodes.data(), p_rt.nodes.size() * sizeof(RtBvhNode));
     add(levels, p_rt.levels.data(), p_rt.levels.size() * sizeof(uint32_t));
+    add(lods, p_rt.lods.data(), p_rt.lods.size() * sizeof(LMeshRtLod));
     if (dd->buffer_upload_batch(uploads.data(), (uint32_t)uploads.size()) != Error::OK) {
         dd->buffer_free(m.buffer);
         return;
@@ -160,32 +172,36 @@ void RtGeometry::load(uint32_t p_id, const LMeshRtData& p_rt, bool p_skinned, co
     const VkDeviceAddress base = m.buffer.device_address;
     m.gpu.positions = base + positions;
     m.gpu.attributes = base + attributes;
+    m.gpu.skin = p_skinned ? base + skin : 0;
     m.gpu.indices = base + indices;
     m.gpu.slots = base + slots;
-    m.gpu.skin = p_skinned ? base + skin : 0;
     m.gpu.nodes = base + nodes;
     m.gpu.levels = base + levels;
+    m.gpu.lods = base + lods;
     m.gpu.vertex_count = h.vertex_count;
     m.gpu.tri_count = h.tri_count;
     m.gpu.node_count = h.node_count;
-    m.gpu.level_count = h.level_count;
+    m.gpu.lod_count = h.lod_count;
     m.gpu.uv_min = p_uv_min;
     m.gpu.uv_extent = p_uv_extent;
-    m.levels = p_rt.levels;
+    m.gpu.center = h.center;
+    m.gpu.slot_width = h.slot_width;
+    m.gpu.half_extent = h.half_extent;
+    m.lods = p_rt.lods;
     m.skinned = p_skinned;
 
     if (hardware() && !p_skinned) {
-        const VkAccelerationStructureGeometryKHR g = _triangles(m.gpu.positions, h.vertex_count, m.gpu.indices);
-        VkAccelerationStructureBuildGeometryInfoKHR info{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
-        info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-        info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
-        info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
-        info.geometryCount = 1;
-        info.pGeometries = &g;
-        m.blas = accel_create(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, info, &h.tri_count, "rt_blas");
-        if (m.blas.handle) {
-            m.gpu.blas = m.blas.address;
-            pending_builds.push_back(p_id);
+        m.blas.resize(m.lods.size());
+        for (uint32_t l = 0; l < (uint32_t)m.lods.size(); l++) {
+            const VkAccelerationStructureGeometryKHR g = triangles(m.gpu.positions, true, m.lods[l].vertex_count, m.indices(l), m.index_type(l));
+            VkAccelerationStructureBuildGeometryInfoKHR info{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
+            info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+            info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+            info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+            info.geometryCount = 1;
+            info.pGeometries = &g;
+            m.blas[l] = accel_create(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, info, &m.lods[l].tri_count, "rt_blas");
+            if (m.blas[l].handle) pending_builds.push_back({ p_id, l });
         }
     }
     _mark(p_id);
@@ -196,11 +212,11 @@ void RtGeometry::unload(uint32_t p_id)
 {
     if (p_id >= meshes.size()) return;
     Mesh& m = meshes[p_id];
-    if (!m.buffer.buffer && !m.blas.handle && m.gpu.tri_count == 0) return;
+    if (!m.buffer.buffer && m.blas.empty() && m.lods.empty()) return;
     buffer_retire(m.buffer);
-    accel_retire(m.blas);
+    for (RtAccel& a : m.blas) accel_retire(a);
     m = Mesh{};
-    pending_builds.erase(std::remove(pending_builds.begin(), pending_builds.end(), p_id), pending_builds.end());
+    pending_builds.erase(std::remove_if(pending_builds.begin(), pending_builds.end(), [&](const PendingBuild& b) { return b.mesh == p_id; }), pending_builds.end());
     _mark(p_id);
     version++;
 }
@@ -235,8 +251,13 @@ void RtGeometry::record(VkCommandBuffer p_cmd)
 
     const VkDeviceSize align = std::max<VkDeviceSize>(dd->capabilities.ray_tracing.scratch_alignment, 256);
     VkDeviceSize need = 0;
-    for (uint32_t id : pending_builds) need = std::max(need, _align(meshes[id].blas.build_scratch, align));
-    const VkDeviceSize want = std::max(std::min(MAX_BUILD_SCRATCH, need * pending_builds.size()), need);
+    VkDeviceSize total = 0;
+    for (const PendingBuild& b : pending_builds) {
+        const VkDeviceSize size = _align(meshes[b.mesh].blas[b.lod].build_scratch, align);
+        need = std::max(need, size);
+        total += size;
+    }
+    const VkDeviceSize want = std::max(std::min(MAX_BUILD_SCRATCH, total), need);
     if (scratch.capacity < want) {
         buffer_retire(scratch);
         scratch = dd->buffer_create({ .size = want, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = true, .name = "rt_blas_scratch" });
@@ -265,27 +286,27 @@ void RtGeometry::record(VkCommandBuffer p_cmd)
     };
 
     VkDeviceSize offset = 0;
-    for (uint32_t id : pending_builds) {
-        Mesh& m = meshes[id];
-        if (!m.blas.handle) continue;
-        const VkDeviceSize size = _align(m.blas.build_scratch, align);
+    for (const PendingBuild& b : pending_builds) {
+        const Mesh& m = meshes[b.mesh];
+        const RtAccel& a = m.blas[b.lod];
+        if (!a.handle) continue;
+        const VkDeviceSize size = _align(a.build_scratch, align);
         if (offset + size > scratch.capacity) {
             flush();
             offset = 0;
         }
-        geometries.push_back(_triangles(m.gpu.positions, m.gpu.vertex_count, m.gpu.indices));
+        geometries.push_back(triangles(m.gpu.positions, true, m.lods[b.lod].vertex_count, m.indices(b.lod), m.index_type(b.lod)));
         VkAccelerationStructureBuildGeometryInfoKHR info{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
         info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
         info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
         info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
-        info.dstAccelerationStructure = m.blas.handle;
+        info.dstAccelerationStructure = a.handle;
         info.geometryCount = 1;
         info.pGeometries = &geometries.back();
         info.scratchData.deviceAddress = scratch.device_address + offset;
         infos.push_back(info);
-        ranges.push_back({ m.gpu.tri_count, 0, 0, 0 });
+        ranges.push_back({ m.lods[b.lod].tri_count, 0, 0, 0 });
         offset += size;
-        m.built = true;
     }
     flush();
     pending_builds.clear();

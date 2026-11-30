@@ -6,8 +6,6 @@
 #include <algorithm>
 #include <cfloat>
 #include <cstring>
-#include <functional>
-#include <numeric>
 
 namespace lumen {
 
@@ -123,69 +121,13 @@ bool RayTracingScene::_fit(Buffer& r_buffer, VkDeviceSize p_bytes, VkBufferUsage
     return r_buffer.buffer != VK_NULL_HANDLE;
 }
 
-uint32_t RayTracingScene::_tlas(const std::vector<vec3>& p_lo, const std::vector<vec3>& p_hi, uint32_t p_instance_base, uint32_t p_node_base, uint32_t p_order_base, std::vector<LMeshRtNode>& r_nodes, std::vector<uint32_t>& r_order)
+uint32_t RayTracingScene::_tlas(const std::vector<vec3>& p_lo, const std::vector<vec3>& p_hi, uint32_t p_instance_base, uint32_t p_node_base, uint32_t p_order_base, std::vector<RtBvhNode>& r_nodes, std::vector<uint32_t>& r_order)
 {
-    const uint32_t count = (uint32_t)p_lo.size();
-    if (count == 0) return RT_ROOT_NONE;
-    const uint32_t order_base = p_order_base + (uint32_t)r_order.size();
-    const uint32_t local_base = (uint32_t)r_nodes.size();
-    std::vector<uint32_t> perm(count);
-    std::iota(perm.begin(), perm.end(), 0u);
-    std::vector<vec3> centers(count);
-    for (uint32_t i = 0; i < count; i++) centers[i] = (p_lo[i] + p_hi[i]) * 0.5f;
-
-    auto range_box = [&](uint32_t p_first, uint32_t p_n, vec3& r_l, vec3& r_h) {
-        r_l = vec3(FLT_MAX);
-        r_h = vec3(-FLT_MAX);
-        for (uint32_t i = p_first; i < p_first + p_n; i++) {
-            r_l = glm::min(r_l, p_lo[perm[i]]);
-            r_h = glm::max(r_h, p_hi[perm[i]]);
-        }
-    };
-
-    std::function<uint32_t(uint32_t, uint32_t)> node = [&](uint32_t p_first, uint32_t p_n) -> uint32_t {
-        const uint32_t index = (uint32_t)r_nodes.size();
-        r_nodes.push_back({});
-        vec3 cl(FLT_MAX), ch(-FLT_MAX);
-        for (uint32_t i = p_first; i < p_first + p_n; i++) {
-            cl = glm::min(cl, centers[perm[i]]);
-            ch = glm::max(ch, centers[perm[i]]);
-        }
-        const vec3 ext = ch - cl;
-        const int axis = ext.x >= ext.y && ext.x >= ext.z ? 0 : (ext.y >= ext.z ? 1 : 2);
-        const uint32_t mid = p_first + p_n / 2;
-        std::nth_element(perm.begin() + p_first, perm.begin() + mid, perm.begin() + p_first + p_n, [&](uint32_t a, uint32_t b) { return centers[a][axis] < centers[b][axis]; });
-        const uint32_t firsts[2] = { p_first, mid };
-        const uint32_t counts[2] = { mid - p_first, p_first + p_n - mid };
-        LMeshRtNode out{};
-        for (uint32_t s = 0; s < 2; s++) {
-            range_box(firsts[s], counts[s], out.lo[s], out.hi[s]);
-            if (counts[s] <= TLAS_LEAF) {
-                out.child[s] = order_base + firsts[s];
-                out.count[s] = counts[s];
-            } else {
-                out.child[s] = node(firsts[s], counts[s]);
-                out.count[s] = 0;
-            }
-        }
-        r_nodes[index] = out;
-        return p_node_base + index - local_base;
-    };
-
-    uint32_t root = RT_ROOT_NONE;
-    if (count <= TLAS_LEAF) {
-        LMeshRtNode out{};
-        range_box(0, count, out.lo[0], out.hi[0]);
-        out.child[0] = order_base;
-        out.count[0] = count;
-        out.child[1] = LMESH_RT_NONE;
-        root = p_node_base + (uint32_t)r_nodes.size() - local_base;
-        r_nodes.push_back(out);
-    } else {
-        root = node(0, count);
-    }
-    for (uint32_t i = 0; i < count; i++) r_order.push_back(p_instance_base + perm[i]);
-    return root;
+    if (p_lo.empty()) return RT_ROOT_NONE;
+    if (rt_bvh_build(p_lo, p_hi, TLAS_LEAF, TLAS_MAX_LEAF, p_order_base + (uint32_t)r_order.size(), p_node_base + (uint32_t)r_nodes.size(), bvh)) return RT_ROOT_NONE;
+    r_nodes.insert(r_nodes.end(), bvh.nodes.begin(), bvh.nodes.end());
+    for (uint32_t i : bvh.order) r_order.push_back(p_instance_base + i);
+    return bvh.root;
 }
 
 bool RayTracingScene::keep(const vec3& p_center, const vec3& p_lo, const vec3& p_hi, float p_range)
@@ -193,6 +135,24 @@ bool RayTracingScene::keep(const vec3& p_center, const vec3& p_lo, const vec3& p
     const float d = _box_distance(p_center, p_lo, p_hi);
     if (d > p_range) return false;
     return 0.5f * length(p_hi - p_lo) >= d * MIN_SIZE_RATIO;
+}
+
+float RayTracingScene::lod_budget(float p_distance, const mat4& p_model)
+{
+    const float scale = std::max(length(vec3(p_model[0])), std::max(length(vec3(p_model[1])), length(vec3(p_model[2]))));
+    return p_distance * LOD_ERROR_RATIO / std::max(scale, 1e-6f);
+}
+
+void RayTracingScene::_set_lod(RtInstanceGpu& r_instance, const RtGeometry::Mesh& p_mesh, uint32_t p_lod) const
+{
+    r_instance.indices = p_mesh.indices(p_lod);
+    r_instance.tri_first = p_mesh.lods[p_lod].tri_first;
+    r_instance.lod = p_lod;
+    if (p_mesh.lods[p_lod].index16) r_instance.flags |= RT_INSTANCE_INDEX16;
+    if (!(r_instance.flags & RT_INSTANCE_SKINNED)) {
+        r_instance.positions = p_mesh.gpu.positions;
+        r_instance.nodes = p_mesh.nodes(p_lod);
+    }
 }
 
 VkAccelerationStructureInstanceKHR RayTracingScene::hw_instance(const RtInstanceGpu& p_instance, uint32_t p_index, VkDeviceAddress p_blas)
@@ -222,11 +182,14 @@ void RayTracingScene::_static_rebuild(const FrameData& p_frame, const vec3& p_ce
         const Instance& inst = st.instances[i];
         const RtGeometry::Mesh* m = rt.get(inst.mesh_id);
         if (!m || m->skinned) continue;
-        if (rt.hardware() && !m->blas.handle) continue;
-        RtInstanceGpu g = _instance(st.transforms[inst.transform_id].curr_mtx, inst);
-        g.positions = m->gpu.positions;
-        g.nodes = m->gpu.nodes;
-        if (rt.hardware()) static_hw.push_back(hw_instance(g, (uint32_t)static_instances.size(), m->blas.address));
+        const mat4& model = st.transforms[inst.transform_id].curr_mtx;
+        const float distance = std::max(_box_distance(p_center, st.bounds_min[i], st.bounds_max[i]) - REGION_STEP, 0.0f);
+        const uint32_t lod = m->pick(lod_budget(distance, model));
+        const VkDeviceAddress blas = m->blas_address(lod);
+        if (rt.hardware() && !blas) continue;
+        RtInstanceGpu g = _instance(model * m->dequantize(), inst);
+        _set_lod(g, *m, lod);
+        if (rt.hardware()) static_hw.push_back(hw_instance(g, (uint32_t)static_instances.size(), blas));
         static_instances.push_back(g);
         static_lo.push_back(st.bounds_min[i]);
         static_hi.push_back(st.bounds_max[i]);
@@ -266,7 +229,7 @@ bool RayTracingScene::_layout(Slot& r_slot)
             return o;
         };
         l.instances_at = section((VkDeviceSize)l.instance_cap * sizeof(RtInstanceGpu));
-        l.nodes_at = section((VkDeviceSize)l.node_cap * sizeof(LMeshRtNode));
+        l.nodes_at = section((VkDeviceSize)l.node_cap * sizeof(RtBvhNode));
         l.order_at = section((VkDeviceSize)l.order_cap * sizeof(uint32_t));
         l.jobs_at = section((VkDeviceSize)l.job_cap * sizeof(RtSkinJob));
         l.hw_at = section(hardware() ? (VkDeviceSize)l.hw_cap * sizeof(VkAccelerationStructureInstanceKHR) : 16);
@@ -297,6 +260,7 @@ void RayTracingScene::prepare(const FrameData& p_frame, uint32_t p_slot, uint64_
 
     const uint32_t static_n = static_count();
     instances.clear();
+    dynamic_lods.clear();
     skinned.clear();
     nodes.clear();
     order.clear();
@@ -317,39 +281,45 @@ void RayTracingScene::prepare(const FrameData& p_frame, uint32_t p_slot, uint64_
         const mat4& model = p_frame.transforms_scratch[k].curr_mtx;
         vec3 lo, hi;
         const bool posed = inst.skin_id != SKIN_NONE && inst.skin_id < p_frame.skins_scratch.size();
+        float d = 0.0f;
         if (posed) {
-            if (!m->skinned || jobs.size() >= MAX_SKINNED || skin_vertices + m->gpu.vertex_count > MAX_SKIN_VERTICES) continue;
+            if (!m->skinned || jobs.size() >= MAX_SKINNED) continue;
             const SkinInstance& sk = p_frame.skins_scratch[inst.skin_id];
             _world_box(sk.box_min, sk.box_extent, model, lo, hi);
-            if (_box_distance(cam, lo, hi) > SKINNED_RANGE) continue;
+            d = _box_distance(cam, lo, hi);
+            if (d > SKINNED_RANGE) continue;
         } else {
-            if (rt.hardware() && !m->blas.handle) continue;
             _world_box(lm->pos_min, lm->pos_extent, model, lo, hi);
+            d = _box_distance(cam, lo, hi);
             if (!keep(cam, lo, hi, RAY_RANGE)) continue;
         }
-        RtInstanceGpu g = _instance(model, inst);
+        const uint32_t lod = m->pick(lod_budget(d, model));
+        RtInstanceGpu g = _instance(posed ? model : model * m->dequantize(), inst);
         if (posed) {
-            jobs.push_back({ inst.mesh_id, p_frame.skins_scratch[inst.skin_id].joint_base, skin_vertices, skin_node_count });
+            const LMeshRtLod& l = m->lods[lod];
+            if (skin_vertices + l.vertex_count > MAX_SKIN_VERTICES) continue;
+            jobs.push_back({ inst.mesh_id, p_frame.skins_scratch[inst.skin_id].joint_base, skin_vertices, skin_node_count, lod, l.vertex_count, { 0, 0 } });
             g.flags |= RT_INSTANCE_SKINNED;
             skinned.push_back((uint32_t)instances.size());
-            skin_vertices += m->gpu.vertex_count;
-            skin_node_count += m->gpu.node_count;
-        } else {
-            g.positions = m->gpu.positions;
-            g.nodes = m->gpu.nodes;
+            skin_vertices += l.vertex_count;
+            skin_node_count += l.node_count;
+        } else if (rt.hardware() && !m->blas_address(lod)) {
+            continue;
         }
+        _set_lod(g, *m, lod);
         instances.push_back(g);
+        dynamic_lods.push_back(lod);
         dynamic_lo.push_back(lo);
         dynamic_hi.push_back(hi);
     }
 
     if (!jobs.empty()) {
         if (!_fit(s.skin_positions, (VkDeviceSize)skin_vertices * sizeof(vec3), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | rt.input_usage(), false, "rt_skin_positions")) return;
-        if (!rt.hardware() && !_fit(s.skin_nodes, (VkDeviceSize)skin_node_count * sizeof(LMeshRtNode), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false, "rt_skin_nodes")) return;
+        if (!rt.hardware() && !_fit(s.skin_nodes, (VkDeviceSize)skin_node_count * sizeof(RtBvhNode), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false, "rt_skin_nodes")) return;
         for (size_t j = 0; j < skinned.size(); j++) {
             RtInstanceGpu& g = instances[skinned[j]];
             g.positions = s.skin_positions.device_address + (VkDeviceSize)jobs[j].vertex_offset * sizeof(vec3);
-            g.nodes = rt.hardware() ? 0 : s.skin_nodes.device_address + (VkDeviceSize)jobs[j].node_offset * sizeof(LMeshRtNode);
+            g.nodes = rt.hardware() ? 0 : s.skin_nodes.device_address + (VkDeviceSize)jobs[j].node_offset * sizeof(RtBvhNode);
         }
     }
 
@@ -362,30 +332,25 @@ void RayTracingScene::prepare(const FrameData& p_frame, uint32_t p_slot, uint64_
         for (size_t j = 0; j < skinned.size(); j++) {
             const RtInstanceGpu& g = instances[skinned[j]];
             const RtGeometry::Mesh* m = rt.get(g.mesh);
+            const uint32_t lod = jobs[j].lod;
             SkinBlas& e = skin_blas[g.entity];
-            if (e.mesh != g.mesh || !e.blas.handle) {
+            if (e.mesh != g.mesh || e.lod != lod || !e.blas.handle) {
                 rt.accel_retire(e.blas);
-                VkAccelerationStructureGeometryKHR geo{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
-                geo.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
-                geo.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
-                geo.geometry.triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
-                geo.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
-                geo.geometry.triangles.vertexStride = sizeof(vec3);
-                geo.geometry.triangles.maxVertex = m->gpu.vertex_count - 1;
-                geo.geometry.triangles.indexType = VK_INDEX_TYPE_UINT32;
+                const VkAccelerationStructureGeometryKHR geo = RtGeometry::triangles(0, false, m->lods[lod].vertex_count, 0, m->index_type(lod));
                 VkAccelerationStructureBuildGeometryInfoKHR info{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
                 info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
                 info.flags = VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR;
                 info.geometryCount = 1;
                 info.pGeometries = &geo;
-                e.blas = rt.accel_create(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, info, &m->gpu.tri_count, "rt_skin_blas");
+                e.blas = rt.accel_create(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, info, &m->lods[lod].tri_count, "rt_skin_blas");
                 e.mesh = g.mesh;
+                e.lod = lod;
                 e.built = false;
             }
             e.frame = frame_number;
             if (!e.blas.handle) continue;
             const bool update = e.built;
-            skin_builds.push_back({ g.entity, g.mesh, jobs[j].vertex_offset, scratch_bytes, update });
+            skin_builds.push_back({ g.entity, g.mesh, lod, jobs[j].vertex_offset, scratch_bytes, update });
             scratch_bytes += _align(update ? e.blas.update_scratch : e.blas.build_scratch, align);
         }
         for (auto it = skin_blas.begin(); it != skin_blas.end();) {
@@ -404,7 +369,7 @@ void RayTracingScene::prepare(const FrameData& p_frame, uint32_t p_slot, uint64_
                 auto it = skin_blas.find(g.entity);
                 if (it != skin_blas.end() && it->second.blas.handle) blas = it->second.blas.address;
             } else if (const RtGeometry::Mesh* m = rt.get(g.mesh)) {
-                blas = m->blas.address;
+                blas = m->blas_address(dynamic_lods[i]);
             }
             if (blas) hw_instances.push_back(hw_instance(g, static_n + i, blas));
         }
@@ -456,13 +421,13 @@ void RayTracingScene::prepare(const FrameData& p_frame, uint32_t p_slot, uint64_
     put(0, &header, sizeof(header));
     if (s.static_stamp != static_stamp) {
         put(l.instances_at, static_instances.data(), static_instances.size() * sizeof(RtInstanceGpu));
-        put(l.nodes_at, static_nodes.data(), static_nodes.size() * sizeof(LMeshRtNode));
+        put(l.nodes_at, static_nodes.data(), static_nodes.size() * sizeof(RtBvhNode));
         put(l.order_at, static_order.data(), static_order.size() * sizeof(uint32_t));
         put(l.hw_at, static_hw.data(), static_hw.size() * sizeof(VkAccelerationStructureInstanceKHR));
         s.static_stamp = static_stamp;
     }
     put(l.instances_at + (VkDeviceSize)static_n * sizeof(RtInstanceGpu), instances.data(), instances.size() * sizeof(RtInstanceGpu));
-    put(l.nodes_at + (VkDeviceSize)static_nodes.size() * sizeof(LMeshRtNode), nodes.data(), nodes.size() * sizeof(LMeshRtNode));
+    put(l.nodes_at + (VkDeviceSize)static_nodes.size() * sizeof(RtBvhNode), nodes.data(), nodes.size() * sizeof(RtBvhNode));
     put(l.order_at + (VkDeviceSize)static_order.size() * sizeof(uint32_t), order.data(), order.size() * sizeof(uint32_t));
     put(l.jobs_at, jobs.data(), jobs.size() * sizeof(RtSkinJob));
     put(l.hw_at + (VkDeviceSize)static_hw.size() * sizeof(VkAccelerationStructureInstanceKHR), hw_instances.data(), hw_instances.size() * sizeof(VkAccelerationStructureInstanceKHR));
@@ -556,7 +521,7 @@ void RayTracingScene::_record_hardware(VkCommandBuffer p_cmd)
         for (const SkinBuild& b : skin_builds) {
             auto it = skin_blas.find(b.entity);
             const RtGeometry::Mesh* m = rt.get(b.mesh);
-            if (it == skin_blas.end() || !m || !it->second.blas.handle) continue;
+            if (it == skin_blas.end() || !m || b.lod >= m->lods.size() || !it->second.blas.handle) continue;
             VkAccelerationStructureGeometryKHR& geo = geos[n];
             geo = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
             geo.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
@@ -565,9 +530,9 @@ void RayTracingScene::_record_hardware(VkCommandBuffer p_cmd)
             geo.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
             geo.geometry.triangles.vertexData.deviceAddress = s.skin_positions.device_address + (VkDeviceSize)b.vertex_offset * sizeof(vec3);
             geo.geometry.triangles.vertexStride = sizeof(vec3);
-            geo.geometry.triangles.maxVertex = m->gpu.vertex_count - 1;
-            geo.geometry.triangles.indexType = VK_INDEX_TYPE_UINT32;
-            geo.geometry.triangles.indexData.deviceAddress = m->gpu.indices;
+            geo.geometry.triangles.maxVertex = m->lods[b.lod].vertex_count - 1;
+            geo.geometry.triangles.indexType = m->index_type(b.lod);
+            geo.geometry.triangles.indexData.deviceAddress = m->indices(b.lod);
             VkAccelerationStructureBuildGeometryInfoKHR& info = infos[n];
             info = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
             info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
@@ -578,7 +543,7 @@ void RayTracingScene::_record_hardware(VkCommandBuffer p_cmd)
             info.geometryCount = 1;
             info.pGeometries = &geo;
             info.scratchData.deviceAddress = s.scratch.device_address + b.scratch_offset;
-            ranges[n] = { m->gpu.tri_count, 0, 0, 0 };
+            ranges[n] = { m->lods[b.lod].tri_count, 0, 0, 0 };
             range_ptrs[n] = &ranges[n];
             it->second.built = true;
             n++;

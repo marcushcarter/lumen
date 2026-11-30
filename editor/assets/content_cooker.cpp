@@ -56,7 +56,8 @@ void ContentCooker::_cook_file(const Project& p_project, const std::filesystem::
     }
 
     const std::filesystem::path cooked = p_project.content_path(guid);
-    if (!_stale(p_source, cooked, p_type)) {
+    LMaterial current;
+    if (!_stale(p_source, cooked, p_type) && current.load_cooked(cooked) == Error::OK) {
         r_result.current++;
         return;
     }

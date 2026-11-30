@@ -73,6 +73,7 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, nullptr, &DV_CAT_DIRECT_LIGHTING, nullptr, DebugViewOp::COPY, DebugViewInputs::NONE },
 
     { nullptr, "RT GI Samples", &DV_CAT_GI, "GI_RtSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "RT GI Fast History", &DV_CAT_GI, "GI_RtFast", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "RT GI Temporal", &DV_CAT_GI, "GI_RtAccum", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "RT GI Filtered", &DV_CAT_GI, "GI_RtFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "RT GI History Length", &DV_CAT_GI, "GI_RtAccum", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },

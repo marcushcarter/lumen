@@ -269,7 +269,7 @@ void main() {
         const ivec2 src_size = textureSize(u_textures[nonuniformEXT(pc.src_index)], 0);
         const vec4 v = texelFetch(u_textures[nonuniformEXT(pc.src_index)], min(coord * src_size / size, src_size - 1), 0);
         if (pc.op == OP_GI_RADIANCE) color = display_output(v.rgb * pc.camera.pre_exposure, coord).rgb;
-        else color = color_map_heat(clamp(v.a / 128.0, 0.0, 1.0));
+        else color = color_map_heat(clamp(v.a / 64.0, 0.0, 1.0));
     } else if (pc.op == OP_WATER_CONTEXT) {
         color = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], coord, 0).r != 0.0 ? OTHER_GEOMETRY : vec3(0);
     } else if (pc.op == OP_WORLD_NORMAL) {

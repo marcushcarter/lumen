@@ -38,6 +38,8 @@ void MaterialDetailsPanel::draw_contents(EditorContext& ctx)
             ImGui::EndCombo();
         }
         changed |= ImGui::Checkbox("Two Sided", &m.two_sided);
+        changed |= ImGui::SliderFloat("Roughness", &m.roughness, 0.0f, 1.0f);
+        changed |= ImGui::SliderFloat("Metallic", &m.metallic, 0.0f, 1.0f);
     }
 
     if (m.alpha_mode == AlphaMode::MASKED && ui_category("Masking")) {

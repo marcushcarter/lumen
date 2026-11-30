@@ -25,10 +25,13 @@ struct LMaterialPayloadHeader
     uint8_t alpha_mode;
     uint8_t two_sided;
     uint8_t mask_channel;
-    uint8_t _pad[5];
+    uint8_t _pad;
+    float roughness;
+    float metallic;
+    uint8_t _tail[4];
 };
 
-static_assert(sizeof(LMaterialPayloadHeader) == 48, "LMaterialPayloadHeader layout changed");
+static_assert(sizeof(LMaterialPayloadHeader) == 56, "LMaterialPayloadHeader layout changed");
 static_assert(std::is_trivially_copyable_v<LMaterialPayloadHeader>, "must be blittable");
 
 struct LMaterial
@@ -50,7 +53,9 @@ struct LMaterial
     Guid mask_texture;
     TextureChannel mask_channel = TextureChannel::A;
     float alpha_cutoff = 0.5f;
-    
+    float roughness = 0.5f;
+    float metallic = 0.0f;
+
     ImportRecord import;
 
     Error load(const std::filesystem::path& p_path);

@@ -71,6 +71,8 @@ Error LMaterial::load(const std::filesystem::path& p_path)
     alpha_mode = alpha_mode_from_name(m["alpha_mode"].value_or(std::string{}), def.alpha_mode);
     two_sided = m["two_sided"].value_or(def.two_sided);
     alpha_cutoff = _read_float(m["alpha_cutoff"], def.alpha_cutoff);
+    roughness = _read_float(m["roughness"], def.roughness);
+    metallic = _read_float(m["metallic"], def.metallic);
     mask_texture = _read_texture(m["mask_texture"]);
     mask_channel = texture_channel_from_name(m["mask_channel"].value_or(std::string{}), def.mask_channel);
 
@@ -91,6 +93,8 @@ Error LMaterial::save(const std::filesystem::path& p_path) const
         { "alpha_mode", alpha_mode_name(alpha_mode) },
         { "alpha_cutoff", (double)alpha_cutoff },
         { "two_sided", two_sided },
+        { "roughness", (double)roughness },
+        { "metallic", (double)metallic },
         { "mask_texture", _guid_text(mask_texture) },
         { "mask_channel", texture_channel_name(mask_channel) },
     };
@@ -127,6 +131,8 @@ Error LMaterial::load_cooked(const std::filesystem::path& p_path)
     alpha_mode = (AlphaMode)ph.alpha_mode;
     two_sided = ph.two_sided != 0;
     alpha_cutoff = ph.alpha_cutoff;
+    roughness = ph.roughness;
+    metallic = ph.metallic;
     color = glm::vec3(ph.color[0], ph.color[1], ph.color[2]);
     base_color_texture = ph.base_color_texture;
     normal_texture = ph.normal_texture;
@@ -143,6 +149,8 @@ Error LMaterial::save_cooked(const std::filesystem::path& p_path) const
     ph.normal_texture = normal_texture;
     ph.mask_texture = mask_texture;
     ph.alpha_cutoff = alpha_cutoff;
+    ph.roughness = roughness;
+    ph.metallic = metallic;
     ph.color[0] = color.x;
     ph.color[1] = color.y;
     ph.color[2] = color.z;

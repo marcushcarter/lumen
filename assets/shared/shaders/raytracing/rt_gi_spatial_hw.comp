@@ -1,3 +1,0 @@
-#version 460
-#define RT_HARDWARE
-#include "raytracing/rt_gi_spatial.glsl"

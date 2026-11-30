@@ -11,6 +11,7 @@ const float RAY_TMIN_DISTANCE = 0.006;
 
 float g_tmin = 0.0;
 
+
 uint hash(uint p_x) {
     p_x ^= p_x >> 16u;
     p_x *= 0x7feb352du;
@@ -89,6 +90,8 @@ bool trace_blas(uint p_instance, vec3 p_o, vec3 p_d, bool p_any, inout RtHit r_h
                         if (p_any) return true;
                     }
                 }
+            } else if (p_any) {
+                near_child[hits++] = n.child[s];
             } else {
                 uint k = hits++;
                 while (k > 0u && near_t[k - 1u] < tn) {
@@ -133,6 +136,8 @@ bool trace_tree(uint p_root, vec3 p_o, vec3 p_d, vec3 p_inv_d, bool p_any, inout
                         if (p_any) return true;
                     }
                 }
+            } else if (p_any) {
+                near_child[hits++] = n.child[s];
             } else {
                 uint k = hits++;
                 while (k > 0u && near_t[k - 1u] < tn) {

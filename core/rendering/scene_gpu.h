@@ -135,8 +135,15 @@ struct GPUMaterial
     uint32_t color;
     uint32_t base_tex;
     uint32_t normal_tex;
+    uint32_t surface;
 };
-static_assert(sizeof(GPUMaterial) == 24, "GPUMaterial layout changed");
+static_assert(sizeof(GPUMaterial) == 28, "GPUMaterial layout changed");
+
+inline uint32_t material_surface(float p_roughness, float p_metallic)
+{
+    const auto unorm8 = [](float p_v) { return (uint32_t)(glm::clamp(p_v, 0.0f, 1.0f) * 255.0f + 0.5f); };
+    return unorm8(p_roughness) | (unorm8(p_metallic) << 8);
+}
 
 struct IndirectDispatch { uint32_t x, y, z; };
 

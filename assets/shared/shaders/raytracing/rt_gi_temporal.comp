@@ -15,15 +15,13 @@ layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16
 
 layout(push_constant, scalar) uniform Push {
     CameraBuffer camera;
-    GiCache cache;
     uint sample_index;
     uint guide_index;
     uint prev_guide_index;
-    uint prev_accum_index;
-    uint motion_index;
-    uint depth_index;
+    uint prev_slow_index;
     uint prev_fast_index;
-    uint out_slot;
+    uint motion_index;
+    uint slow_slot;
     uint fast_slot;
     uint flags;
     ivec2 full_size;
@@ -31,29 +29,10 @@ layout(push_constant, scalar) uniform Push {
 } pc;
 
 const uint FLAG_HISTORY = 1u << 0u;
-const float MAX_HISTORY = 128.0;
-const float PRIOR_FRAMES = 4.0;
-const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
-const float CHANGE_MIN_SAMPLES = 8.0;
-const float CHANGE_Z = 4.0;
-const float FAST_FRAMES = 6.0;
-const float FIREFLY_MIN_NEIGHBORS = 3.0;
-const float FIREFLY_SCALE = 1.25;
-const float FIREFLY_FLOOR = 0.01;
-const int FAST_RADIUS = 1;
-const float CHANGE_MIN_FRAMES = 2.0;
-const float CHANGE_ABS = 0.005;
-const float CHANGE_REL = 0.03;
-const float PRIOR_SAMPLE_BLEND = 0.25;
-const float DEPTH_TOLERANCE = 0.1;
+const float SLOW_FRAMES = 64.0;
+const float FAST_FRAMES = 4.0;
 const float PLANE_TOLERANCE = 0.03;
-const float RANGE_TOLERANCE = 0.05;
-const float NORMAL_TOLERANCE = 0.85;
 const float MIN_WEIGHT = 0.05;
-const float CLAMP_SIGMA = 4.0;
-const float CLAMP_FLOOR = 0.35;
-const int CLAMP_RADIUS = 2;
-const float CLAMP_MIN_SAMPLES = 6.0;
 
 void main() {
     const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
@@ -61,69 +40,20 @@ void main() {
 
     const vec4 guide = texelFetch(u_textures[pc.guide_index], q, 0);
     if (guide.x == GI_DEPTH_SKY) {
-        imageStore(u_storage_rgba16f[pc.out_slot], q, vec4(0.0));
+        imageStore(u_storage_rgba16f[pc.slow_slot], q, vec4(0.0));
         imageStore(u_storage_rgba16f[pc.fast_slot], q, vec4(0.0));
         return;
     }
-    const vec4 sample_raw = texelFetch(u_textures[pc.sample_index], q, 0);
-    const bool sample_valid = sample_raw.a >= 0.0;
-    vec3 sample_value = sample_raw.rgb;
+    const vec4 s = texelFetch(u_textures[pc.sample_index], q, 0);
+    const bool sample_valid = s.a > 0.0 && gi_finite(s);
     const vec3 n = gbuffer_decode_normal(guide.yz);
-    const vec3 pos = gi_world_position(pc.camera.inv_view_proj, pc.camera.position.xyz, gi_guide_pixel(q, guide.w, pc.full_size), guide.x, pc.full_size);
+    const ivec2 pg = gi_guide_pixel(q, guide.w, pc.full_size);
+    const vec3 pos = gi_world_position(pc.camera.inv_view_proj, pc.camera.position.xyz, pg, guide.x, pc.full_size);
 
-    vec3 m1 = vec3(0.0);
-    vec3 m2 = vec3(0.0);
-    float mw = 0.0;
-    float near_max = 0.0;
-    float near_count = 0.0;
-    for (int y = -CLAMP_RADIUS; y <= CLAMP_RADIUS; y++) {
-        for (int x = -CLAMP_RADIUS; x <= CLAMP_RADIUS; x++) {
-            const ivec2 t = clamp(q + ivec2(x, y), ivec2(0), pc.quarter_size - 1);
-            const vec4 g = texelFetch(u_textures[pc.guide_index], t, 0);
-            if (g.x == GI_DEPTH_SKY) continue;
-            const vec3 tp = gi_world_position(pc.camera.inv_view_proj, pc.camera.position.xyz, gi_guide_pixel(t, g.w, pc.full_size), g.x, pc.full_size);
-            if (gi_plane_weight(pos, n, tp, guide.x, PLANE_TOLERANCE) <= 0.0) continue;
-            const vec4 sr = texelFetch(u_textures[pc.sample_index], t, 0);
-            if (sr.a < 0.0) continue;
-            const vec3 s = sr.rgb;
-            m1 += s;
-            m2 += s * s;
-            mw += 1.0;
-            if (abs(x) <= 1 && abs(y) <= 1 && (x != 0 || y != 0)) {
-                near_max = max(near_max, dot(s, LUMA));
-                near_count += 1.0;
-            }
-        }
-    }
-    m1 /= max(mw, 1.0);
-    m2 /= max(mw, 1.0);
-    const vec3 sigma_raw = sqrt(max(m2 - m1 * m1, vec3(0.0)));
-    if (sample_valid && near_count >= FIREFLY_MIN_NEIGHBORS) {
-        const float luma = dot(sample_value, LUMA);
-        const float limit = near_max * FIREFLY_SCALE + FIREFLY_FLOOR;
-        if (luma > limit) sample_value *= limit / luma;
-    }
-
-    float range_lo = guide.x;
-    float range_hi = guide.x;
-    for (uint i = 0u; i < 16u; i++) {
-        const ivec2 t = min(q * 4 + ivec2(i & 3u, i >> 2u), pc.full_size - 1);
-        const float d = gi_linear_depth(texelFetch(u_textures[pc.depth_index], t, 0).r, pc.camera.near_z, pc.camera.far_z);
-        if (d == GI_DEPTH_SKY) continue;
-        range_lo = min(range_lo, d);
-        range_hi = max(range_hi, d);
-    }
-    range_lo *= 1.0 - RANGE_TOLERANCE;
-    range_hi *= 1.0 + RANGE_TOLERANCE;
-
-    vec4 history = vec4(0.0);
-    vec4 fast_hist = vec4(0.0);
+    vec4 slow = vec4(0.0);
+    vec4 fast = vec4(0.0);
     float weight = 0.0;
-    vec3 fast_sum = vec3(0.0);
-    float fast_frames = 0.0;
     if ((pc.flags & FLAG_HISTORY) != 0u) {
-        const uint guide_cell = uint(guide.w + 0.5) & 15u;
-        const ivec2 pg = min(q * 4 + ivec2(guide_cell & 3u, guide_cell >> 2u), pc.full_size - 1);
         const vec2 motion = texelFetch(u_textures[pc.motion_index], pg, 0).rg;
         const vec2 prev_uv = (vec2(pg) + 0.5) / vec2(pc.full_size) - motion;
         const vec2 hq = prev_uv * vec2(pc.full_size) * 0.25 - 0.5;
@@ -134,89 +64,33 @@ void main() {
         for (int i = 0; i < 4; i++) {
             const ivec2 t = base + offsets[i];
             if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.quarter_size))) continue;
-            const vec4 pg_guide = texelFetch(u_textures[pc.prev_guide_index], t, 0);
-            if (pg_guide.x == GI_DEPTH_SKY) continue;
-            const bool same_surface = abs(pg_guide.x - guide.x) <= guide.x * DEPTH_TOLERANCE && dot(gbuffer_decode_normal(pg_guide.yz), n) >= NORMAL_TOLERANCE;
-            const bool in_block = pg_guide.x >= range_lo && pg_guide.x <= range_hi;
-            if (!same_surface && !in_block) continue;
-            history += texelFetch(u_textures[pc.prev_accum_index], t, 0) * bilinear[i];
-            fast_hist += texelFetch(u_textures[pc.prev_fast_index], t, 0) * bilinear[i];
+            const vec4 pgd = texelFetch(u_textures[pc.prev_guide_index], t, 0);
+            if (pgd.x == GI_DEPTH_SKY) continue;
+            if (abs(pgd.x - guide.x) > guide.x * GI_SAME_DEPTH || dot(gbuffer_decode_normal(pgd.yz), n) < GI_SAME_NORMAL) continue;
+            const vec4 hs = texelFetch(u_textures[pc.prev_slow_index], t, 0);
+            const vec4 hf = texelFetch(u_textures[pc.prev_fast_index], t, 0);
+            if (hs.a <= 0.0 || !gi_finite(hs) || !gi_finite(hf)) continue;
+            slow += hs * bilinear[i];
+            fast += hf * bilinear[i];
             weight += bilinear[i];
         }
-        const ivec2 center = ivec2(floor(hq + 0.5));
-        for (int y = -FAST_RADIUS; y <= FAST_RADIUS; y++) {
-            for (int x = -FAST_RADIUS; x <= FAST_RADIUS; x++) {
-                const ivec2 t = center + ivec2(x, y);
-                if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.quarter_size))) continue;
-                const vec4 pg_guide = texelFetch(u_textures[pc.prev_guide_index], t, 0);
-                if (pg_guide.x == GI_DEPTH_SKY) continue;
-                if (abs(pg_guide.x - guide.x) > guide.x * DEPTH_TOLERANCE || dot(gbuffer_decode_normal(pg_guide.yz), n) < NORMAL_TOLERANCE) continue;
-                const vec4 fv = texelFetch(u_textures[pc.prev_fast_index], t, 0);
-                if (fv.a <= 0.0 || any(isnan(fv.rgb)) || any(isinf(fv.rgb))) continue;
-                fast_sum += fv.rgb * fv.a;
-                fast_frames += fv.a;
-            }
-        }
+    }
+    if (weight > MIN_WEIGHT) {
+        slow /= weight;
+        fast /= weight;
+    } else {
+        slow = vec4(0.0);
+        fast = vec4(0.0);
     }
 
-    float length_frames = 0.0;
-    vec3 accum = vec3(0.0);
-    if (weight > MIN_WEIGHT) {
-        history /= weight;
-        fast_hist /= weight;
-    } else {
-        history = vec4(0.0);
-        fast_hist = vec4(0.0);
+    if (sample_valid) {
+        const float ns = min(slow.a + s.a, SLOW_FRAMES);
+        const float nf = min(fast.a + s.a, FAST_FRAMES);
+        slow = vec4(mix(slow.rgb, s.rgb, min(s.a / ns, 1.0)), ns);
+        fast = vec4(mix(fast.rgb, s.rgb, min(s.a / nf, 1.0)), nf);
     }
-    vec4 fast = vec4(0.0);
-    if (fast_hist.a > 0.0 && !any(isnan(fast_hist.rgb)) && !any(isinf(fast_hist.rgb))) {
-        fast = fast_hist;
-        if (sample_valid) {
-            fast.a = min(fast_hist.a + 1.0, FAST_FRAMES);
-            fast.rgb = mix(fast_hist.rgb, sample_value, 1.0 / fast.a);
-            fast_sum += sample_value;
-            fast_frames += 1.0;
-        }
-    } else if (sample_valid) {
-        fast = vec4(sample_value, 1.0);
-    }
-    if (history.a > 0.0 && fast_frames >= CHANGE_MIN_SAMPLES) {
-        const vec3 fast_mean = fast_sum / fast_frames;
-        const float history_luma = dot(history.rgb, LUMA);
-        const float mean_luma = dot(fast_mean, LUMA);
-        const float error = dot(sigma_raw, LUMA) / sqrt(fast_frames) + CHANGE_ABS + CHANGE_REL * max(mean_luma, history_luma);
-        const float z = abs(history_luma - mean_luma) / error;
-        if (z > CHANGE_Z) {
-            const float keep = clamp(CHANGE_Z / z, 0.0, 1.0);
-            history.rgb = mix(fast_mean, history.rgb, keep);
-            history.a = max(history.a * keep, FAST_FRAMES);
-        }
-    }
-    if (history.a > 0.0) {
-        accum = history.rgb;
-        length_frames = history.a;
-        if (sample_valid) {
-            const vec3 sigma = max(sigma_raw, max(m1, history.rgb) * CLAMP_FLOOR + vec3(0.02));
-            const vec3 clamped = mw >= CLAMP_MIN_SAMPLES ? clamp(history.rgb, m1 - CLAMP_SIGMA * sigma, m1 + CLAMP_SIGMA * sigma) : history.rgb;
-            length_frames = min(history.a + 1.0, MAX_HISTORY);
-            accum = mix(clamped, sample_value, 1.0 / length_frames);
-        }
-    } else {
-        vec3 prior;
-        if (gi_cache_lookup(pc.cache, pos, n, pc.camera.position.xyz, prior)) {
-            accum = mw > 0.0 ? mix(prior, m1, PRIOR_SAMPLE_BLEND) : prior;
-            length_frames = PRIOR_FRAMES;
-        } else if (mw > 0.0) {
-            accum = m1;
-            length_frames = 1.0;
-        }
-    }
-    if (any(isnan(accum)) || any(isinf(accum))) {
-        accum = vec3(0.0);
-        length_frames = 0.0;
-    }
-    if (fast.a <= 0.0 && length_frames > 0.0) fast = vec4(accum, 1.0);
-    if (any(isnan(fast.rgb)) || any(isinf(fast.rgb))) fast = vec4(0.0);
-    imageStore(u_storage_rgba16f[pc.out_slot], q, vec4(accum, length_frames));
+    if (!gi_finite(slow)) slow = vec4(0.0);
+    if (!gi_finite(fast)) fast = vec4(0.0);
+    imageStore(u_storage_rgba16f[pc.slow_slot], q, slow);
     imageStore(u_storage_rgba16f[pc.fast_slot], q, fast);
 }

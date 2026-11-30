@@ -18,24 +18,20 @@ layout(push_constant, scalar) uniform Push {
     uint in_index;
     uint guide_index;
     uint out_slot;
-    int radius;
     ivec2 quarter_size;
     ivec2 full_size;
 } pc;
 
-const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+const int RADIUS = 3;
+const int FRESH_RADIUS = 5;
+const float SIGMA = 2.0;
+const float FRESH_SIGMA = 3.5;
+const float SETTLED_FRAMES = 8.0;
 const float PLANE_TOLERANCE = 0.02;
 const float NORMAL_POWER = 16.0;
 const float LUMA_TOLERANCE = 1.0;
 const float LUMA_FLOOR = 0.02;
-const float SIGMA = 2.0;
-const float SETTLED_FRAMES = 8.0;
-const int FRESH_RADIUS = 5;
-const float FRESH_SIGMA = 3.5;
-
-bool valid_value(vec4 p_v) {
-    return p_v.a > 0.0 && !any(isnan(p_v.rgb)) && !any(isinf(p_v.rgb)) && all(greaterThanEqual(p_v.rgb, vec3(0.0)));
-}
+const float HISTORY_WEIGHT_MAX = 16.0;
 
 void main() {
     const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
@@ -47,19 +43,20 @@ void main() {
         imageStore(u_storage_rgba16f[pc.out_slot], q, center);
         return;
     }
-    const bool center_valid = valid_value(center);
+    const bool center_valid = center.a > 0.0;
+    const bool fresh = !center_valid || center.a < SETTLED_FRAMES;
+    const int radius = fresh ? FRESH_RADIUS : RADIUS;
+    const float sigma = fresh ? FRESH_SIGMA : SIGMA;
+    const float inv_sigma2 = 1.0 / (2.0 * sigma * sigma);
     const vec3 n = gbuffer_decode_normal(guide.yz);
     const mat4 inv_vp = pc.camera.inv_view_proj;
     const vec3 cam = pc.camera.position.xyz;
     const vec3 pos = gi_world_position(inv_vp, cam, gi_guide_pixel(q, guide.w, pc.full_size), guide.x, pc.full_size);
-    const float center_luma = center_valid ? dot(center.rgb, LUMA) : 0.0;
-    const bool fresh = !center_valid || center.a < SETTLED_FRAMES;
-    const int radius = fresh ? max(pc.radius, FRESH_RADIUS) : pc.radius;
-    const float sigma = fresh ? FRESH_SIGMA : SIGMA;
-    const float inv_sigma2 = 1.0 / (2.0 * sigma * sigma);
+    const float center_luma = dot(center.rgb, GI_LUMA);
 
     vec3 sum = vec3(0.0);
     float wsum = 0.0;
+    float frames = 0.0;
     for (int y = -radius; y <= radius; y++) {
         for (int x = -radius; x <= radius; x++) {
             const ivec2 t = q + ivec2(x, y);
@@ -67,24 +64,24 @@ void main() {
             const vec4 g = texelFetch(u_textures[pc.guide_index], t, 0);
             if (g.x == GI_DEPTH_SKY) continue;
             const vec4 v = texelFetch(u_textures[pc.in_index], t, 0);
-            if (!valid_value(v)) continue;
+            if (v.a <= 0.0) continue;
             const vec3 tp = gi_world_position(inv_vp, cam, gi_guide_pixel(t, g.w, pc.full_size), g.x, pc.full_size);
             const float wd = gi_plane_weight(pos, n, tp, guide.x, PLANE_TOLERANCE);
             if (wd <= 0.0) continue;
             const float wn = pow(max(dot(gbuffer_decode_normal(g.yz), n), 0.0), NORMAL_POWER);
             float wl = 1.0;
-            if (center_valid && !fresh) {
-                const float tap_luma = dot(v.rgb, LUMA);
+            if (!fresh) {
+                const float tap_luma = dot(v.rgb, GI_LUMA);
                 wl = exp(-abs(tap_luma - center_luma) / (LUMA_TOLERANCE * max(center_luma, tap_luma) + LUMA_FLOOR));
             }
-            const float ws = exp(-float(x * x + y * y) * inv_sigma2);
-            const float w = ws * wd * wn * wl * min(v.a, 8.0);
+            const float w = exp(-float(x * x + y * y) * inv_sigma2) * wd * wn * wl * min(v.a, HISTORY_WEIGHT_MAX);
             sum += v.rgb * w;
+            frames += v.a * w;
             wsum += w;
         }
     }
 
-    vec4 result = center_valid ? center : vec4(0.0);
-    if (wsum > 1e-6) result = vec4(sum / wsum, center_valid ? center.a : 1.0);
+    vec4 result = center;
+    if (wsum > 1e-6) result = vec4(sum / wsum, center_valid ? center.a : frames / wsum);
     imageStore(u_storage_rgba16f[pc.out_slot], q, result);
 }

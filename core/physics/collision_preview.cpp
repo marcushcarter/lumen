@@ -24,10 +24,7 @@ const CollisionMeshCache::Entry* CollisionMeshCache::get(Guid p_mesh, const std:
     e.time = t;
     std::vector<uint8_t> payload;
     e.loaded = lmesh_read_collision(p_bin, payload) && e.data.from_payload(payload.data(), payload.size()) == Error::OK;
-    e.edges.clear();
-    if (!e.loaded) return nullptr;
-    collision_edges(e.data, e.edges);
-    return &e;
+    return e.loaded ? &e : nullptr;
 }
 
 mat4 collision_shape_matrix(const CollisionShapeEntry& p_shape)
@@ -45,33 +42,12 @@ uint32_t collision_color(const CollisionComponent& p_collision)
     }
 }
 
-void collision_edges(const LCollision& p_collision, std::vector<uint32_t>& r_edges)
-{
-    r_edges.clear();
-    std::vector<uint64_t> keys;
-    keys.reserve(p_collision.indices.size());
-    for (size_t i = 0; i + 2 < p_collision.indices.size(); i += 3) {
-        for (int k = 0; k < 3; k++) {
-            const uint32_t a = p_collision.indices[i + k];
-            const uint32_t b = p_collision.indices[i + (k + 1) % 3];
-            keys.push_back(((uint64_t)std::min(a, b) << 32) | std::max(a, b));
-        }
-    }
-    std::sort(keys.begin(), keys.end());
-    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
-    r_edges.reserve(keys.size() * 2);
-    for (uint64_t k : keys) {
-        r_edges.push_back((uint32_t)(k >> 32));
-        r_edges.push_back((uint32_t)k);
-    }
-}
-
 static float _max_scale(const mat4& p_m)
 {
     return std::max(length(vec3(p_m[0])), std::max(length(vec3(p_m[1])), length(vec3(p_m[2]))));
 }
 
-void debug_draw_lcollision(DebugDraw& r_draw, const mat4& p_transform, const LCollision& p_collision, const std::vector<uint32_t>& p_edges, const DebugDraw::Style& p_style, bool p_meshes)
+void debug_draw_lcollision(DebugDraw& r_draw, const mat4& p_transform, const LCollision& p_collision, const DebugDraw::Style& p_style)
 {
     const LCollision& c = p_collision;
     const float scale = _max_scale(p_transform);
@@ -89,16 +65,9 @@ void debug_draw_lcollision(DebugDraw& r_draw, const mat4& p_transform, const LCo
         }
         case CollisionType::SHAPES:
             for (const LCollisionShape& shape : c.shapes) debug_draw_lcollision_shape(r_draw, p_transform, shape, p_style);
-            if (c.parts.empty() || !p_meshes) return;
-            break;
-        case CollisionType::MESH:
-            if (!p_meshes) return;
-            break;
+            return;
         default:
-            break;
-    }
-    for (size_t i = 0; i + 1 < p_edges.size(); i += 2) {
-        r_draw.line(vec3(p_transform * vec4(c.vertices[p_edges[i]], 1.0f)), vec3(p_transform * vec4(c.vertices[p_edges[i + 1]], 1.0f)), p_style);
+            return;
     }
 }
 

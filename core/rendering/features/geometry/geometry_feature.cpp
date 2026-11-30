@@ -982,6 +982,12 @@ void GeometryFeature::_create_material_resolve_pass()
         albedo_ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         b.create_image("G_Albedo", albedo_ci);
 
+        drivers::DeviceDriverVulkan::ImageCreateInfo surface_ci{};
+        surface_ci.name = "G_Surface";
+        surface_ci.format = VK_FORMAT_R8G8B8A8_UNORM;
+        surface_ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        b.create_image("G_Surface", surface_ci);
+
         drivers::DeviceDriverVulkan::ImageCreateInfo motion_ci{};
         motion_ci.name = "G_Motion";
         motion_ci.format = VK_FORMAT_R16G16_SFLOAT;
@@ -1010,12 +1016,14 @@ void GeometryFeature::_create_material_resolve_pass()
 
         b.write_image("G_Normal", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         b.write_image("G_Albedo", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.write_image("G_Surface", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         b.write_image("G_Motion", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     material_resolve_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto vis = cl.graph->image("G_Visibility");
         auto normal = cl.graph->image("G_Normal");
         auto albedo = cl.graph->image("G_Albedo");
+        auto surface = cl.graph->image("G_Surface");
         auto motion = cl.graph->image("G_Motion");
         auto camera = cl.graph->buffer("Camera");
         auto geometry = cl.graph->buffer("Geometry");
@@ -1049,6 +1057,7 @@ void GeometryFeature::_create_material_resolve_pass()
             uint32_t flags;
             uint32_t albedo_slot;
             uint32_t sampler_index;
+            uint32_t surface_slot;
         } pc;
         pc.camera_addr = camera->device_address;
         pc.geometry_addr = geometry->device_address;
@@ -1063,6 +1072,7 @@ void GeometryFeature::_create_material_resolve_pass()
         pc.normal_slot = normal->bindless_storage;
         pc.motion_slot = motion->bindless_storage;
         pc.albedo_slot = albedo->bindless_storage;
+        pc.surface_slot = surface->bindless_storage;
         pc.width = vis->extent.width;
         pc.height = vis->extent.height;
         const RenderGraph::ImageResource* motion_res = cl.graph->image_resource("G_Motion");

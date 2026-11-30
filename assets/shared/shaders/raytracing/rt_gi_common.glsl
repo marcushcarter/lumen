@@ -5,6 +5,14 @@ const float GI_DEPTH_SKY = 0.0;
 const vec3 GI_LUMA = vec3(0.2126, 0.7152, 0.0722);
 const float GI_SAME_DEPTH = 0.1;
 const float GI_SAME_NORMAL = 0.85;
+const float GI_LUMINANCE_MAX = 8.0;
+
+vec3 gi_clamp_luminance(vec3 p_radiance) {
+    if (any(isnan(p_radiance)) || any(isinf(p_radiance))) return vec3(0.0);
+    const vec3 r = max(p_radiance, vec3(0.0));
+    const float l = dot(r, GI_LUMA);
+    return l > GI_LUMINANCE_MAX ? r * (GI_LUMINANCE_MAX / l) : r;
+}
 
 float gi_linear_depth(float p_raw, float p_near, float p_far) {
     return p_raw == 0.0 ? GI_DEPTH_SKY : p_near * p_far / (p_raw * (p_far - p_near) + p_near);

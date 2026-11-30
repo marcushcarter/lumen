@@ -27,7 +27,6 @@ struct MeshDocument : AssetDocument
         CollisionSettings edit;
         LCollision data;
         bool loaded = false;
-        std::vector<uint32_t> edges;
         std::filesystem::file_time_type time{};
     };
     CollisionView collision;

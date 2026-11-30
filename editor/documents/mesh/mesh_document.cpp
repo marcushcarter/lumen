@@ -128,7 +128,6 @@ void MeshDocument::_refresh_collision(EditorContext& ctx)
 
     if (!collision.has) {
         collision.loaded = false;
-        collision.edges.clear();
         collision.time = {};
     } else {
         const std::filesystem::path bin = ctx.project->content_path(guid);
@@ -138,8 +137,6 @@ void MeshDocument::_refresh_collision(EditorContext& ctx)
             collision.time = t;
             std::vector<uint8_t> payload;
             collision.loaded = lmesh_read_collision(bin, payload) && collision.data.from_payload(payload.data(), payload.size()) == Error::OK;
-            collision.edges.clear();
-            if (collision.loaded) collision_edges(collision.data, collision.edges);
         }
     }
 
@@ -255,21 +252,6 @@ void MeshDocument::_draw_collision(DebugDraw& r_draw) const
     const DebugDraw::Style style{ .color = DebugDraw::GREEN, .category = DebugCategory::COLLISION };
     const DebugDraw::Style selected{ .color = DebugDraw::YELLOW, .category = DebugCategory::COLLISION };
     const std::vector<CollisionShapeSettings>& shapes = collision.edit.shapes;
-    if (collision.loaded) {
-        const LCollision& d = collision.data;
-        int32_t generated = 0, selected_part = -1;
-        for (int32_t i = 0; i < (int32_t)shapes.size(); i++) {
-            if (!shapes[i].generated()) continue;
-            if (i == selected_shape) selected_part = generated;
-            generated++;
-        }
-        const LCollisionPart* part = selected_part >= 0 && generated == (int32_t)d.parts.size() && !shapes_dirty() ? &d.parts[selected_part] : nullptr;
-        for (size_t i = 0; i + 1 < collision.edges.size(); i += 2) {
-            const uint32_t a = collision.edges[i], b = collision.edges[i + 1];
-            const bool hot = part && a >= part->vertex_first && a < part->vertex_first + part->vertex_count;
-            r_draw.line(d.vertices[a], d.vertices[b], hot ? selected : style);
-        }
-    }
     for (size_t i = 0; i < shapes.size(); i++) {
         if (shapes[i].generated()) continue;
         debug_draw_lcollision_shape(r_draw, mat4(1.0f), collision_shape_cook(shapes[i]), (int32_t)i == selected_shape ? selected : style);

@@ -25,6 +25,9 @@ struct RtReferenceFeature : Feature
     glm::vec4 last_planes[2] = {};
     glm::vec3 last_sun = glm::vec3(0.0f);
     uint32_t last_instances = 0;
+    uint64_t last_scene = 0;
+
+    uint64_t _scene_signature(const FrameData& p_frame) const;
 
     void _create_trace_pass();
     void _history_fit(RenderGraph& g);

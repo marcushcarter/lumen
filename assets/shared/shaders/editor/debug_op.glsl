@@ -17,5 +17,9 @@ const uint OP_DEPTH_NORMAL = 12u;
 const uint OP_VELOCITY = 13u;
 const uint OP_GI_RADIANCE = 14u;
 const uint OP_GI_HISTORY = 15u;
+const uint OP_SURFELS = 16u;
+const uint OP_SURFEL_IRRADIANCE = 17u;
+const uint OP_SURFEL_VARIANCE = 18u;
+const uint OP_SURFEL_FALLBACK = 19u;
 
 #endif

@@ -19,6 +19,7 @@ void LightingFeature::_create_lighting_pass()
         b.read_image("G_Depth", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         b.read_image("G_Normal", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         b.read_image("G_Albedo", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        if (b.graph->image_resource("G_Surface")) b.read_image("G_Surface", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         b.read_buffer("ShadingTiles", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Camera", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
@@ -64,11 +65,14 @@ void LightingFeature::_create_lighting_pass()
             VkDeviceAddress heightfield_info_addr;
             uint32_t gi_index;
             uint32_t gi_guide_index;
+            uint32_t surface_index;
         } pc{};
         auto* gi = cl.graph->image("GI_RtFinal");
         auto* gi_guide = cl.graph->image("GI_RtGuide");
         pc.gi_index = gi && gi_guide ? gi->bindless_sampled : UINT32_MAX;
         pc.gi_guide_index = gi && gi_guide ? gi_guide->bindless_sampled : UINT32_MAX;
+        auto* surface = cl.graph->image("G_Surface");
+        pc.surface_index = surface ? surface->bindless_sampled : UINT32_MAX;
         auto* heightfield_info = cl.graph->buffer("SunHeightfieldInfo");
         pc.heightfield_info_addr = heightfield_info ? heightfield_info->device_address : 0;
         for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {

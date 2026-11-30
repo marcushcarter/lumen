@@ -2,6 +2,8 @@
 #include <core/rendering/frame_data.h>
 #include <core/rendering/ray_tracing_scene.h>
 #include <core/rendering/resources/geometry_pool.h>
+#include <core/rendering/resources/material_cache.h>
+#include <core/scene/components.h>
 
 namespace lumen {
 
@@ -23,6 +25,7 @@ void RtReferenceFeature::_create_trace_pass()
         _read_compute(b, "G_Depth");
         _read_compute(b, "G_Normal");
         _read_compute(b, "G_Albedo");
+        if (b.graph->image_resource("G_Surface")) _read_compute(b, "G_Surface");
         b.read_buffer("Camera", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
@@ -67,6 +70,7 @@ void RtReferenceFeature::_create_trace_pass()
             uint32_t flags;
             uint32_t width;
             uint32_t height;
+            uint32_t surface_index;
         } pc{};
         pc.scene = scene->device_address;
         pc.camera = camera->device_address;
@@ -84,6 +88,8 @@ void RtReferenceFeature::_create_trace_pass()
         pc.flags = flags;
         pc.width = out->extent.width;
         pc.height = out->extent.height;
+        auto* surface = cl.graph->image("G_Surface");
+        pc.surface_index = surface ? surface->bindless_sampled : UINT32_MAX;
 
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         cl.dd->command_bind_pipeline(cl.cmd, pipe);
@@ -147,6 +153,37 @@ void RtReferenceFeature::destroy_resources()
     history_valid = false;
 }
 
+static uint64_t _mix(uint64_t p_h, uint64_t p_v)
+{
+    p_h ^= p_v + 0x9e3779b97f4a7c15ull + (p_h << 6) + (p_h >> 2);
+    return p_h;
+}
+
+static uint64_t _mix_bytes(uint64_t p_h, const void* p_data, size_t p_size)
+{
+    const uint8_t* b = (const uint8_t*)p_data;
+    for (size_t i = 0; i < p_size; i++) p_h = (p_h ^ b[i]) * 0x100000001b3ull;
+    return p_h;
+}
+
+uint64_t RtReferenceFeature::_scene_signature(const FrameData& p_frame) const
+{
+    uint64_t h = 0xcbf29ce484222325ull;
+    h = _mix(h, p_frame.static_insts.version);
+    if (ctx->materials) h = _mix(h, ctx->materials->version);
+    h = _mix(h, p_frame.instances_scratch.size());
+    for (const Instance& i : p_frame.instances_scratch) {
+        h = _mix(h, ((uint64_t)i.mesh_id << 32) | i.entity_id);
+        h = _mix(h, ((uint64_t)i.slot_base << 32) | i.tint);
+    }
+    for (const Transform& t : p_frame.transforms_scratch) h = _mix_bytes(h, &t.curr_mtx, sizeof(t.curr_mtx));
+    for (const FrameData::SkinJob& j : p_frame.skin_jobs) {
+        h = _mix(h, j.entity_index);
+        if (j.pose) h = _mix(h, j.pose->skin_revision);
+    }
+    return h;
+}
+
 void RtReferenceFeature::build(RenderGraph& g)
 {
     FrameData* f = ctx->frame;
@@ -161,13 +198,15 @@ void RtReferenceFeature::build(RenderGraph& g)
     if (!history.image || !rt.ensure(*f, g)) return;
 
     const vec3 sun = f->direct_light.direction;
-    const bool moved = distance(f->camera.position, last_position) > MOVE_EPSILON || distance(f->camera.frustum_planes[4], last_planes[0]) > MOVE_EPSILON || distance(f->camera.frustum_planes[5], last_planes[1]) > MOVE_EPSILON || distance(sun, last_sun) > MOVE_EPSILON || rt.header.instance_count != last_instances;
+    const uint64_t signature = _scene_signature(*f);
+    const bool moved = distance(f->camera.position, last_position) > MOVE_EPSILON || distance(f->camera.frustum_planes[4], last_planes[0]) > MOVE_EPSILON || distance(f->camera.frustum_planes[5], last_planes[1]) > MOVE_EPSILON || distance(sun, last_sun) > MOVE_EPSILON || rt.header.instance_count != last_instances || signature != last_scene;
     flags = (!history_valid || moved) ? FLAG_RESET : 0u;
     last_position = f->camera.position;
     last_planes[0] = f->camera.frustum_planes[4];
     last_planes[1] = f->camera.frustum_planes[5];
     last_sun = sun;
     last_instances = rt.header.instance_count;
+    last_scene = signature;
     history_valid = true;
     frame++;
 

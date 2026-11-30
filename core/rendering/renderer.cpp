@@ -1210,6 +1210,7 @@ RenderContext Renderer::make_context(RenderView& r_view)
     ctx.terrain = &terrain;
     ctx.frame = &r_view.frame;
     ctx.ray_tracing = &r_view.ray_tracing;
+    ctx.materials = &materials;
     ctx.profiling = profiling;
     return ctx;
 }

@@ -765,6 +765,9 @@ void Viewport::draw_options_menu(EditorContext& ctx)
         ImGui::PushItemWidth(ImFloor(ImGui::GetFontSize() * 9.0f));
         float internal = ctx.renderer->main_view.render_scale * 100.0f;
         if (ImGui::SliderFloat("Internal Resolution", &internal, RenderView::MIN_RENDER_SCALE * 100.0f, RenderView::MAX_RENDER_SCALE * 100.0f, "%.0f%%")) ctx.renderer->main_view.render_scale = internal / 100.0f;
+        if (ImGui::Button("100%")) ctx.renderer->main_view.render_scale = 1.0f;
+        ImGui::SameLine();
+        if (ImGui::Button("38%")) ctx.renderer->main_view.render_scale = 0.38f;
         float lod_bias = ctx.renderer->main_view.lod_bias * 100.0f;
         if (ImGui::SliderFloat("LOD Bias", &lod_bias, 0.0f, 400.0f, "%.0f%%")) ctx.renderer->main_view.lod_bias = lod_bias / 100.0f;
         ImGui::PopItemWidth();

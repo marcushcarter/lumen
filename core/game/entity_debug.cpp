@@ -22,7 +22,7 @@ static void _draw_collision(DebugDraw& r_draw, const Scene& p_scene, Entity p_en
         const mat4 world = p_scene.world_matrix(p_entity);
         const DebugDraw::Style style{ .color = collision_color(*collision), .category = DebugCategory::COLLISION };
         if (collision->source == CollisionSource::MESH) {
-            if (const CollisionMeshCache::Entry* model = _model_collision(p_scene, p_entity, p_source)) debug_draw_lcollision(r_draw, world, model->data, model->edges, style, true);
+            if (const CollisionMeshCache::Entry* model = _model_collision(p_scene, p_entity, p_source)) debug_draw_lcollision(r_draw, world, model->data, style);
         } else {
             for (uint32_t i = 0; i < std::min(collision->shape_count, COLLISION_MAX_SHAPES); i++) debug_draw_collision_shape(r_draw, world, collision->shapes[i], style);
         }

@@ -1,0 +1,129 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "common/skinning.glsl"
+#include "common/visbuffer.glsl"
+#include "raytracing/rt_gi_surfel_types.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 0) uniform utexture2D u_textures_uint[];
+
+layout(buffer_reference, scalar) readonly buffer SpawnClusterRefs { uint count; uint _pad; uvec2 data[]; };
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    SurfelCacheBuffer surfel_cache;
+    SpawnClusterRefs cluster_refs;
+    InstanceBuffer instances;
+    TransformBuffer transforms;
+    GeometryBuffer geometry;
+    uint depth_index;
+    uint normal_index;
+    uint vis_index;
+    uint frame;
+    uint static_count;
+    ivec2 size;
+} pc;
+
+#include "raytracing/rt_gi_surfel.glsl"
+#include "raytracing/rt_gi_surfel_pose.glsl"
+
+const uint TILE = 16u;
+const float COVERAGE_TARGET = 0.3;
+const float NO_SPAWN = 1e30;
+
+shared uint s_best;
+
+float coverage(vec3 p_world, vec3 p_normal) {
+    float cell;
+    uint level, axis;
+    const int c = surfel_cell_find(surfel_home_key(p_world, p_normal, cell, level, axis));
+    if (c < 0) return 0.0;
+    SurfelCellBuffer cells = pc.surfel_cache.cells;
+    SurfelEntryBuffer entries = pc.surfel_cache.entries;
+    float sum = 0.0;
+    for (uint s = 0u; s < SURFEL_CELL_SLOTS; s++) {
+        const uint id = cells.data[c].ids[s];
+        if (id == SURFEL_NONE) continue;
+        float q;
+        const float w = surfel_weight(id, p_world, p_normal, q);
+        if (w <= 0.0) continue;
+        sum += w;
+        if (entries.data[id].last_seen != pc.frame) entries.data[id].last_seen = pc.frame;
+    }
+    return sum;
+}
+
+uint strongest_bone(uint p_raw) {
+    const uint cluster = pc.cluster_refs.data[vis_cluster_ref(p_raw)].y;
+    const uint lt = pc.geometry.local_triangles.data[pc.geometry.clusters.data[cluster].index_base / 3u + vis_triangle(p_raw)];
+    uvec4 joints;
+    vec4 weights;
+    stream_skin(pc.geometry, cluster_streams(pc.geometry, cluster), lt & 0xFFu, joints, weights);
+    uint best = 0u;
+    for (uint k = 1u; k < 4u; k++) {
+        if (weights[k] > weights[best]) best = k;
+    }
+    return joints[best];
+}
+
+void main() {
+    const uint lid = gl_LocalInvocationIndex;
+    if (lid == 0u) s_best = 0xFFFFFFFFu;
+    barrier();
+
+    const uint jitter = surfel_hash(pc.frame * 7919u + gl_WorkGroupID.x * 131u + gl_WorkGroupID.y);
+    const ivec2 p = ivec2(gl_WorkGroupID.xy * TILE + gl_LocalInvocationID.xy * 2u + uvec2(jitter & 1u, (jitter >> 1u) & 1u));
+    float cov = NO_SPAWN;
+    vec3 world = vec3(0.0);
+    vec3 normal = vec3(0.0, 1.0, 0.0);
+    uint raw = VIS_EMPTY;
+    if (all(lessThan(p, pc.size))) {
+        const float depth = texelFetch(u_textures[pc.depth_index], p, 0).r;
+        raw = texelFetch(u_textures_uint[pc.vis_index], p, 0).x;
+        if (depth != 0.0 && !vis_is_empty(raw)) {
+            const vec2 ndc = (vec2(p) + 0.5) * (2.0 / vec2(pc.size)) - 1.0;
+            const vec4 h = pc.camera.inv_view_proj * vec4(ndc, depth, 1.0);
+            world = h.xyz / h.w;
+            normal = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], p, 0).rg);
+            cov = coverage(world, normal);
+        }
+    }
+    if (cov < NO_SPAWN) atomicMin(s_best, (floatBitsToUint(cov) & 0xFFFFFFC0u) | lid);
+    barrier();
+
+    if (s_best == 0xFFFFFFFFu || (s_best & 63u) != lid) return;
+    const float threshold = float(surfel_hash(jitter ^ 0x5bd1e995u) >> 8u) * (1.0 / 16777216.0) * COVERAGE_TARGET;
+    if (cov >= threshold) return;
+
+    uint entity = SURFEL_NONE;
+    uint bone = SURFEL_NONE;
+    vec3 local_position = world;
+    vec3 local_normal = normal;
+    const uint instance = vis_is_terrain(raw) ? SURFEL_NONE : pc.cluster_refs.data[vis_cluster_ref(raw)].x;
+    if (instance != SURFEL_NONE && instance >= pc.static_count) {
+        const Instance inst = pc.instances.data[instance];
+        if (inst.entity_id < pc.surfel_cache.entity_capacity) {
+            uint joint_base = SURFEL_NONE;
+            if (inst.skin_id != SKIN_NONE) {
+                bone = strongest_bone(raw);
+                joint_base = skin_view_base(pc.camera.skins.data[inst.skin_id]);
+            }
+            const mat4 pose = surfel_pose(pc.transforms.data[inst.transform_id].curr_mtx, joint_base, bone);
+            entity = inst.entity_id;
+            local_position = (inverse(pose) * vec4(world, 1.0)).xyz;
+            local_normal = normalize(transpose(mat3(pose)) * normal);
+        }
+    }
+    float cell;
+    uint level, axis;
+    const uint key = surfel_home_key(world, normal, cell, level, axis);
+    surfel_spawn(world, normal, cell, level, axis, key, entity, bone, local_position, local_normal);
+}

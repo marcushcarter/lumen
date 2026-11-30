@@ -249,6 +249,9 @@ struct Surface {
     vec3 position;
     vec3 normal;
     vec3 albedo;
+    vec3 base;
+    float roughness;
+    float metallic;
     bool back;
 };
 
@@ -276,6 +279,9 @@ Surface surface(vec3 p_o, vec3 p_d, RtHit p_hit) {
         const vec3 tn = terrain_normal(pc.terrain, t.position);
         t.normal = dot(tn, p_d) > 0.0 ? -tn : tn;
         t.albedo = TERRAIN_RT_ALBEDO;
+        t.base = TERRAIN_RT_ALBEDO;
+        t.roughness = 1.0;
+        t.metallic = 0.0;
         t.back = false;
         return t;
     }
@@ -303,13 +309,16 @@ Surface surface(vec3 p_o, vec3 p_d, RtHit p_hit) {
     const uint slot = rt_slot(mesh, inst.tri_first + p_hit.tri);
     const uint entry = inst.slot_base == 0u ? 0u : pc.geometry.slot_table.data[inst.slot_base + slot];
     const Material m = pc.geometry.materials.data[slot_material(entry)];
-    s.albedo = srgb_to_linear(unpackUnorm4x8(inst.tint).rgb) * srgb_to_linear(unpackUnorm4x8(m.color).rgb);
+    s.base = srgb_to_linear(unpackUnorm4x8(inst.tint).rgb) * srgb_to_linear(unpackUnorm4x8(m.color).rgb);
+    s.roughness = material_roughness(m);
+    s.metallic = material_metallic(m);
     if (material_two_sided(m)) s.back = false;
     if (m.base_tex != TEXTURE_NONE) {
         const vec2 uv = decode_uv(mesh.attributes.data[i0].y, mesh.uv_min, mesh.uv_extent) * w.x + decode_uv(mesh.attributes.data[i1].y, mesh.uv_min, mesh.uv_extent) * w.y + decode_uv(mesh.attributes.data[i2].y, mesh.uv_min, mesh.uv_extent) * w.z;
         const float lod = max(log2(max(p_hit.t, 1e-3)) + TEXTURE_LOD_BIAS, 0.0);
-        s.albedo *= textureLod(sampler2D(u_textures[nonuniformEXT(m.base_tex)], u_samplers[pc.sampler_index]), uv, lod).rgb;
+        s.base *= textureLod(sampler2D(u_textures[nonuniformEXT(m.base_tex)], u_samplers[pc.sampler_index]), uv, lod).rgb;
     }
+    s.albedo = s.base * (1.0 - s.metallic);
     return s;
 }
 

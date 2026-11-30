@@ -48,17 +48,22 @@ layout(push_constant) uniform Push {
     uint flags;
     uint albedo_slot;
     uint sampler_index;
+    uint surface_slot;
 } pc;
 
 const uint RESOLVE_WRITE_MOTION = 1u << 0;
 const uint RESOLVE_PLAIN = 1u << 1;
 
 const vec3 TERRAIN_ALBEDO = vec3(1.0);
+const float TERRAIN_ROUGHNESS = 1.0;
+const float DEFAULT_ROUGHNESS = 0.5;
 
 struct Surface {
     vec3 normal;
     vec2 motion;
     vec3 albedo;
+    float roughness;
+    float metallic;
 };
 
 struct Object {
@@ -133,6 +138,8 @@ bool resolve_terrain(uint p_vis, ivec2 p_coord, vec2 p_ndc, bool p_motion, out S
     r_s.normal = vec3(0.0, 1.0, 0.0);
     r_s.motion = vec2(0.0);
     r_s.albedo = TERRAIN_ALBEDO;
+    r_s.roughness = TERRAIN_ROUGHNESS;
+    r_s.metallic = 0.0;
     if (all(equal(uvec2(pc.terrain), uvec2(0u)))) return false;
     const float depth = texelFetch(u_textures[pc.depth_index], p_coord, 0).r;
     const vec4 h = pc.camera.inv_view_proj * vec4(p_ndc, depth, 1.0);
@@ -148,6 +155,8 @@ bool resolve_terrain(uint p_vis, ivec2 p_coord, vec2 p_ndc, bool p_motion, out S
 bool resolve_surface(uint p_vis, vec2 p_ndc, vec3 p_dir, vec3 p_dir_dx, vec3 p_dir_dy, bool p_motion, out Surface r_s) {
     r_s.normal = vec3(0.0, 1.0, 0.0);
     r_s.motion = vec2(0.0);
+    r_s.roughness = DEFAULT_ROUGHNESS;
+    r_s.metallic = 0.0;
 
     const uint ref_index = vis_cluster_ref(p_vis);
     const uvec2 ref = pc.cluster_refs.data[ref_index];
@@ -223,6 +232,8 @@ bool resolve_surface(uint p_vis, vec2 p_ndc, vec3 p_dir, vec3 p_dir_dx, vec3 p_d
 
     const uint material_index = (o.slot_base == 0u || tri.slot >= o.slot_count) ? MATERIAL_DEFAULT : slot_material(pc.geometry.slot_table.data[o.slot_base + tri.slot]);
     const Material m = pc.geometry.materials.data[material_index];
+    r_s.roughness = material_roughness(m);
+    r_s.metallic = material_metallic(m);
     bool flip = false;
     if (material_two_sided(m)) {
         const vec3 ng = cross(p1 - p0, p2 - p0);
@@ -231,6 +242,8 @@ bool resolve_surface(uint p_vis, vec2 p_ndc, vec3 p_dir, vec3 p_dir_dx, vec3 p_d
 
     if ((pc.flags & RESOLVE_PLAIN) != 0u) {
         r_s.albedo = vec3(1.0);
+        r_s.roughness = DEFAULT_ROUGHNESS;
+        r_s.metallic = 0.0;
         r_s.normal = flip ? -n : n;
         return true;
     }
@@ -316,6 +329,7 @@ bool resolve_pixel(ivec2 coord) {
 
     imageStore(u_storage_rg16[pc.normal_slot], coord, vec4(gbuffer_encode_normal(s.normal), 0.0, 0.0));
     imageStore(u_storage_rgba8[pc.albedo_slot], coord, vec4(linear_to_srgb(s.albedo), 1.0));
+    imageStore(u_storage_rgba8[pc.surface_slot], coord, vec4(s.roughness, s.metallic, 0.0, 1.0));
     if (write_motion) imageStore(u_storage_rg16f[pc.motion_slot], coord, vec4(s.motion, 0.0, 0.0));
     return true;
 }

@@ -8,6 +8,7 @@ struct TextureCache;
 struct GeometryPool;
 struct TerrainCache;
 struct RayTracingScene;
+struct MaterialCache;
 struct ProfilingSettings;
 namespace drivers { struct DeviceDriverVulkan; struct ImGuiDriver; }
 
@@ -21,6 +22,7 @@ struct RenderContext
     TerrainCache* terrain = nullptr;
     FrameData* frame = nullptr;
     RayTracingScene* ray_tracing = nullptr;
+    const MaterialCache* materials = nullptr;
     const ProfilingSettings* profiling = nullptr;
 };
 

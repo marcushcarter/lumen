@@ -1,0 +1,27 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+
+#include "common/camera.glsl"
+#include "common/instances.glsl"
+#include "raytracing/rt_gi_surfel_types.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    InstanceBuffer instances;
+    SurfelCacheBuffer surfel_cache;
+    uint first;
+    uint count;
+    uint frame;
+} pc;
+
+void main() {
+    if (gl_GlobalInvocationID.x >= pc.count) return;
+    const Instance inst = pc.instances.data[pc.first + gl_GlobalInvocationID.x];
+    if (inst.entity_id >= pc.surfel_cache.entity_capacity) return;
+    const uint joint_base = inst.skin_id == SKIN_NONE ? SURFEL_NONE : skin_view_base(pc.camera.skins.data[inst.skin_id]);
+    SurfelEntityBuffer map = pc.surfel_cache.entity_map;
+    map.data[inst.entity_id] = uvec4(pc.frame, inst.transform_id, joint_base, 0u);
+}

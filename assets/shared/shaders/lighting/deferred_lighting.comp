@@ -11,6 +11,7 @@
 #include "common/color.glsl"
 #include "common/shading_tiles.glsl"
 #include "common/sky.glsl"
+#include "common/brdf.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -46,6 +47,7 @@ layout(push_constant, scalar) uniform Push {
     HeightfieldInfo heightfield;
     uint gi_index;
     uint gi_guide_index;
+    uint surface_index;
 } pc;
 
 const uint GI_NONE = 0xFFFFFFFFu;
@@ -268,25 +270,34 @@ void main() {
 
     vec3 n = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], p, 0).rg);
     const vec3 albedo = srgb_to_linear(texelFetch(u_textures[pc.albedo_index], p, 0).rgb);
+    const vec2 surface = pc.surface_index != GI_NONE ? texelFetch(u_textures[pc.surface_index], p, 0).rg : vec2(0.5, 0.0);
+    const float roughness = surface.x;
+    const float metallic = surface.y;
+    const vec3 diffuse = albedo * (1.0 - metallic);
+    const vec3 f0 = brdf_f0(albedo, metallic);
 
-    const float n_dot_l = clamp(dot(n, -pc.direct_light.direction), 0.0, 1.0);
+    const vec2 ndc = (vec2(p) + 0.5) * (2.0 / vec2(pc.width, pc.height)) - 1.0;
+    const vec4 h = pc.camera.inv_view_proj * vec4(ndc, depth, 1.0);
+    const vec3 world = h.xyz / h.w;
+    const vec3 v = normalize(pc.camera.position.xyz - world);
+    const vec3 l = -pc.direct_light.direction;
+    const float n_dot_v = max(dot(n, v), 1e-4);
+
+    const float n_dot_l = clamp(dot(n, l), 0.0, 1.0);
     float shadow = 1.0;
     if (n_dot_l > 0.0) {
-        const vec2 ndc = (vec2(p) + 0.5) * (2.0 / vec2(pc.width, pc.height)) - 1.0;
         if (player_shadow_covers(p)) shadow = player_shadow(ndc, depth, n);
-        const vec4 h = pc.camera.inv_view_proj * vec4(ndc, depth, 1.0);
-        const vec3 world = h.xyz / h.w;
         shadow = min(shadow, sun_shadow(world, n));
         if (shadow > 0.0) shadow = min(shadow, heightfield_shadow(world, n));
     }
-    vec3 direct = albedo / PI * pc.direct_light.illuminance * n_dot_l * shadow;
-    vec3 ambient = albedo * sky_ambient(n);
+    vec3 direct = vec3(0.0);
+    if (n_dot_l > 0.0 && shadow > 0.0) direct = (diffuse / PI + brdf_specular(n, v, l, f0, brdf_alpha(roughness, pc.direct_light.angular_radius))) * pc.direct_light.illuminance * n_dot_l * shadow;
+    vec3 irradiance = sky_ambient(n);
     if (pc.gi_index != GI_NONE) {
         const float linear_depth = pc.camera.near_z * pc.camera.far_z / (depth * (pc.camera.far_z - pc.camera.near_z) + pc.camera.near_z);
-        const vec2 gi_ndc = (vec2(p) + 0.5) * (2.0 / vec2(pc.width, pc.height)) - 1.0;
-        const vec4 gi_h = pc.camera.inv_view_proj * vec4(gi_ndc, depth, 1.0);
-        ambient = albedo * gi_upsample(p, linear_depth, gi_h.xyz / gi_h.w, n);
+        irradiance = gi_upsample(p, linear_depth, world, n);
     }
+    const vec3 ambient = (diffuse + brdf_env(f0, roughness, n_dot_v)) * irradiance;
     vec3 color = (direct + ambient) * pc.camera.pre_exposure;
     imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(min(color, vec3(HDR_MAX)), 1.0));
 }

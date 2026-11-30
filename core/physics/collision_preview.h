@@ -17,7 +17,6 @@ struct CollisionMeshCache
 
     struct Entry {
         LCollision data;
-        std::vector<uint32_t> edges;
         std::filesystem::file_time_type time{};
         std::chrono::steady_clock::time_point poll{};
         bool loaded = false;
@@ -32,8 +31,7 @@ struct CollisionMeshCache
 
 mat4 collision_shape_matrix(const CollisionShapeEntry& p_shape);
 uint32_t collision_color(const CollisionComponent& p_collision);
-void collision_edges(const LCollision& p_collision, std::vector<uint32_t>& r_edges);
-void debug_draw_lcollision(DebugDraw& r_draw, const mat4& p_transform, const LCollision& p_collision, const std::vector<uint32_t>& p_edges, const DebugDraw::Style& p_style, bool p_meshes);
+void debug_draw_lcollision(DebugDraw& r_draw, const mat4& p_transform, const LCollision& p_collision, const DebugDraw::Style& p_style);
 PhysicsShape physics_shape(const CollisionShapeEntry& p_shape);
 PhysicsShape physics_shape(const LCollisionShape& p_shape);
 void debug_draw_physics_shape(DebugDraw& r_draw, const mat4& p_transform, const PhysicsShape& p_shape, const DebugDraw::Style& p_style);

@@ -19,6 +19,7 @@
 #include "common/terrain.glsl"
 #include "raytracing/rt_common.glsl"
 #include "raytracing/rt_gi_common.glsl"
+#include "raytracing/rt_gi_surfel_types.glsl"
 #include "lighting/sun_receiver_common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -35,6 +36,7 @@ layout(push_constant, scalar) uniform Push {
     GeometryBuffer geometry;
     TerrainBuffer terrain;
     SunReceiverBuffer receivers;
+    SurfelCacheBuffer surfel_cache;
     uint cascade_index[2];
     uint shadow_sampler_index;
     uint depth_index;
@@ -45,6 +47,7 @@ layout(push_constant, scalar) uniform Push {
     uint prev_slow_index;
     uint motion_index;
     uint sampler_index;
+    uint fallback_slot;
     uint frame;
     uint flags;
     ivec2 full_size;
@@ -53,27 +56,39 @@ layout(push_constant, scalar) uniform Push {
 
 #include "raytracing/rt_trace.glsl"
 #include "raytracing/rt_gi_sun.glsl"
+#include "raytracing/rt_gi_surfel.glsl"
+
+const float ON_SCREEN_DEPTH = 0.05;
+
+bool surfel_cacheable(uint p_instance) {
+    return p_instance == RT_TERRAIN_HIT || (pc.scene.instances.data[p_instance].flags & RT_INSTANCE_SKINNED) == 0u;
+}
+
+bool on_screen(vec3 p_world) {
+    const vec4 clip = pc.camera.curr_view_proj * vec4(p_world, 1.0);
+    if (clip.w <= 0.0) return false;
+    const vec3 ndc = clip.xyz / clip.w;
+    if (any(greaterThan(abs(ndc.xy), vec2(1.0)))) return false;
+    const ivec2 p = min(ivec2((ndc.xy * 0.5 + 0.5) * vec2(pc.full_size)), pc.full_size - 1);
+    const float scene = texelFetch(u_textures[pc.depth_index], p, 0).r;
+    if (scene == 0.0) return false;
+    const float scene_linear = gi_linear_depth(scene, pc.camera.near_z, pc.camera.far_z);
+    return gi_linear_depth(ndc.z, pc.camera.near_z, pc.camera.far_z) <= scene_linear * (1.0 + ON_SCREEN_DEPTH);
+}
 
 const uint GUIDE_ORDER[16] = uint[16](5u, 10u, 6u, 9u, 1u, 4u, 2u, 7u, 8u, 13u, 11u, 14u, 0u, 3u, 12u, 15u);
 const uint TRACE_ORDER[16] = uint[16](0u, 10u, 2u, 8u, 5u, 15u, 7u, 13u, 1u, 11u, 3u, 9u, 4u, 14u, 6u, 12u);
 const vec2 R2 = vec2(0.7548776662, 0.5698402910);
-const float LUMINANCE_MAX = 8.0;
 const uint FLAG_HISTORY = 1u << 0u;
 const float SAME_NORMAL = 0.9;
 const float SELF_HIT_SCALE = 3.0;
-const uint NEW_SAMPLES = 4u;
-const uint YOUNG_SAMPLES = 2u;
+const uint SEQUENCE_STRIDE = 4u;
+const uint NEW_SAMPLES = 2u;
+const uint YOUNG_SAMPLES = 1u;
 const float NEW_FRAMES = 1.0;
 const float YOUNG_FRAMES = 8.0;
 
-vec3 clamp_luminance(vec3 p_radiance) {
-    if (any(isnan(p_radiance)) || any(isinf(p_radiance))) return vec3(0.0);
-    const vec3 r = max(p_radiance, vec3(0.0));
-    const float l = dot(r, GI_LUMA);
-    return l > LUMINANCE_MAX ? r * (LUMINANCE_MAX / l) : r;
-}
-
-vec3 bounce(vec3 p_position, vec3 p_normal, vec3 p_dir, inout uint r_seed) {
+vec3 bounce(vec3 p_position, vec3 p_normal, vec3 p_dir, inout uint r_seed, inout float r_fallbacks) {
     const vec3 to_sun = -pc.light.direction;
     const vec3 camera = pc.camera.position.xyz;
     const float bias = RAY_BIAS + RAY_BIAS_DISTANCE * distance(p_position, camera);
@@ -89,6 +104,9 @@ vec3 bounce(vec3 p_position, vec3 p_normal, vec3 p_dir, inout uint r_seed) {
     }
     if (s.back) return vec3(0.0);
     vec3 radiance = sun_light_gi(s.position, s.normal, s.albedo);
+    vec3 cached;
+    if (surfel_lookup(s.position, s.normal, surfel_cacheable(hit.instance) && !on_screen(s.position), cached)) return radiance + s.albedo * cached;
+    r_fallbacks += 1.0;
     const vec3 dir2 = cosine_dir(s.normal, rand(r_seed), rand(r_seed));
     const float bias2 = RAY_BIAS + RAY_BIAS_DISTANCE * distance(s.position, camera);
     const vec3 origin2 = s.position + s.normal * bias2;
@@ -120,6 +138,7 @@ void main() {
     imageStore(u_storage_rgba16f[pc.guide_slot], q, vec4(gi_linear_depth(dg, pc.camera.near_z, pc.camera.far_z), ng, float((pg.y - q.y * 4) * 4 + (pg.x - q.x * 4))));
     if (dg == 0.0) {
         imageStore(u_storage_rgba16f[pc.sample_slot], q, vec4(0.0));
+        imageStore(u_storage_rgba16f[pc.fallback_slot], q, vec4(0.0, 0.0, 0.0, 1.0));
         return;
     }
 
@@ -154,9 +173,11 @@ void main() {
     uint seed = hash(block_hash ^ (pc.frame * 26699u + 1u));
     const vec2 offset = vec2(float(block_hash & 0xFFFFu), float(block_hash >> 16u)) * (1.0 / 65536.0);
     vec3 sum = vec3(0.0);
+    float fallbacks = 0.0;
     for (uint k = 0u; k < samples; k++) {
-        const vec2 u = fract(offset + float((pc.frame * NEW_SAMPLES + k) & 0xFFFFu) * R2);
-        sum += clamp_luminance(bounce(world, normal, cosine_dir(normal, u.x, u.y), seed));
+        const vec2 u = fract(offset + float((pc.frame * SEQUENCE_STRIDE + k) & 0xFFFFu) * R2);
+        sum += gi_clamp_luminance(bounce(world, normal, cosine_dir(normal, u.x, u.y), seed, fallbacks));
     }
     imageStore(u_storage_rgba16f[pc.sample_slot], q, vec4(sum / float(samples), float(samples)));
+    imageStore(u_storage_rgba16f[pc.fallback_slot], q, vec4(fallbacks / float(samples), 0.0, 0.0, 1.0));
 }

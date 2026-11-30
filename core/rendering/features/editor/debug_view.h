@@ -21,6 +21,10 @@ enum class DebugViewOp : uint32_t {
     VELOCITY,
     GI_RADIANCE,
     GI_HISTORY,
+    SURFELS,
+    SURFEL_IRRADIANCE,
+    SURFEL_VARIANCE,
+    SURFEL_FALLBACK,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -32,6 +36,7 @@ enum class DebugViewInputs : uint32_t {
     TERRAIN = 1u << 4,
     LIT = 1u << 5,
     RAY_TRACE = 1u << 6,
+    SURFELS = 1u << 7,
 };
 
 constexpr DebugViewInputs operator|(DebugViewInputs a, DebugViewInputs b) { return (DebugViewInputs)((uint32_t)a | (uint32_t)b); }
@@ -66,6 +71,7 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { ICON_FA_EYE, "Lit", nullptr, "DisplayColor", DebugViewOp::COPY, DebugViewInputs::SOURCE },
 
     { nullptr, "Base Color", &DV_CAT_BUFFERS, "G_Albedo", DebugViewOp::BASE_COLOR, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH },
+    { nullptr, "Roughness / Metallic", &DV_CAT_BUFFERS, "G_Surface", DebugViewOp::COPY, DebugViewInputs::SOURCE },
     { nullptr, "Scene Normal", &DV_CAT_BUFFERS, "G_Normal", DebugViewOp::WORLD_NORMAL, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH },
     { nullptr, "Depth", &DV_CAT_BUFFERS, nullptr, DebugViewOp::DEPTH, DebugViewInputs::DEPTH },
     { nullptr, "Velocity", &DV_CAT_BUFFERS, "G_Motion", DebugViewOp::VELOCITY, DebugViewInputs::SOURCE },
@@ -77,6 +83,10 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "RT GI Temporal", &DV_CAT_GI, "GI_RtAccum", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "RT GI Filtered", &DV_CAT_GI, "GI_RtFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "RT GI History Length", &DV_CAT_GI, "GI_RtAccum", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Surfels", &DV_CAT_GI, "G_Normal", DebugViewOp::SURFELS, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH | DebugViewInputs::LIT | DebugViewInputs::SURFELS },
+    { nullptr, "Surfel Irradiance", &DV_CAT_GI, "G_Normal", DebugViewOp::SURFEL_IRRADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH | DebugViewInputs::LIT | DebugViewInputs::SURFELS },
+    { nullptr, "Surfel Variance", &DV_CAT_GI, "G_Normal", DebugViewOp::SURFEL_VARIANCE, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH | DebugViewInputs::LIT | DebugViewInputs::SURFELS },
+    { nullptr, "Surfel Fallback", &DV_CAT_GI, "GI_RtFallback", DebugViewOp::SURFEL_FALLBACK, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH | DebugViewInputs::LIT },
     { nullptr, "Ray Traced (2 Bounces)", &DV_CAT_GI, "RT_Reference", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::RAY_TRACE },
 
     { nullptr, "UV Checker", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::UV_CHECKER, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY | DebugViewInputs::TERRAIN },

@@ -21,7 +21,7 @@ struct RayTracingScene
     static constexpr float RAY_RANGE = 256.0f;
     static constexpr float REGION_STEP = 32.0f;
     static constexpr float MIN_SIZE_RATIO = 0.01f;
-    static constexpr float LOD_ERROR_RATIO = 0.004f;
+    static constexpr float LOD_ERROR_RATIO = 0.003f;
     static constexpr uint32_t MAX_SKINNED = 256;
     static constexpr float SKINNED_RANGE = 60.0f;
     static constexpr uint32_t MAX_SKIN_VERTICES = 4u * 1024 * 1024;
@@ -125,6 +125,7 @@ struct RayTracingScene
     void reset();
 
     void prepare(const FrameData& p_frame, uint32_t p_slot, uint64_t p_frame_number);
+    bool ensure(const FrameData& p_frame, RenderGraph& g);
     void build(RenderGraph& g);
     bool hardware() const;
     uint32_t static_count() const { return (uint32_t)static_instances.size(); }

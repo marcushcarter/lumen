@@ -79,6 +79,10 @@ struct RtInstance {
     uint slot_base;
     uint flags;
     uint entity;
+    uint tint;
+    uint _pad0;
+    uint _pad1;
+    uint _pad2;
 };
 
 layout(buffer_reference, scalar) readonly buffer RtInstanceBuffer { RtInstance data[]; };

@@ -41,6 +41,7 @@ static RtInstanceGpu _instance(const mat4& p_model, const Instance& p_instance)
     g.mesh = p_instance.mesh_id;
     g.slot_base = p_instance.slot_base;
     g.entity = p_instance.entity_id;
+    g.tint = p_instance.tint;
     return g;
 }
 
@@ -577,6 +578,14 @@ void RayTracingScene::_record_hardware(VkCommandBuffer p_cmd)
     const VkAccelerationStructureBuildRangeInfoKHR range{ hw_count, 0, 0, 0 };
     const VkAccelerationStructureBuildRangeInfoKHR* range_ptr = &range;
     dd->functions.CmdBuildAccelerationStructuresKHR(p_cmd, 1, &info, &range_ptr);
+}
+
+bool RayTracingScene::ensure(const FrameData& p_frame, RenderGraph& g)
+{
+    if (g.buffer_resource("RtScene")) return prepared;
+    prepare(p_frame, g.current_frame, g.epoch);
+    if (prepared) build(g);
+    return prepared;
 }
 
 void RayTracingScene::build(RenderGraph& g)

@@ -157,8 +157,10 @@ struct RtInstanceGpu
     uint32_t slot_base;
     uint32_t flags;
     uint32_t entity;
+    uint32_t tint;
+    uint32_t _pad[3];
 };
-static_assert(sizeof(RtInstanceGpu) == 144, "RtInstanceGpu layout changed");
+static_assert(sizeof(RtInstanceGpu) == 160, "RtInstanceGpu layout changed");
 
 struct RtSceneGpu
 {

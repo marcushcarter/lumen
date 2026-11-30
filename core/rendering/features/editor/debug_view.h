@@ -19,6 +19,8 @@ enum class DebugViewOp : uint32_t {
     WATER_CONTEXT,
     DEPTH_NORMAL,
     VELOCITY,
+    GI_RADIANCE,
+    GI_HISTORY,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -70,6 +72,10 @@ static constexpr DebugView DEBUG_VIEWS[] = {
 
     { nullptr, nullptr, &DV_CAT_DIRECT_LIGHTING, nullptr, DebugViewOp::COPY, DebugViewInputs::NONE },
 
+    { nullptr, "RT GI Samples", &DV_CAT_GI, "GI_RtSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "RT GI Temporal", &DV_CAT_GI, "GI_RtAccum", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "RT GI Filtered", &DV_CAT_GI, "GI_RtFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "RT GI History Length", &DV_CAT_GI, "GI_RtAccum", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Ray Traced (2 Bounces)", &DV_CAT_GI, "RT_Reference", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::RAY_TRACE },
 
     { nullptr, "UV Checker", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::UV_CHECKER, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY | DebugViewInputs::TERRAIN },

@@ -30,6 +30,10 @@ void RtReferenceFeature::_create_trace_pass()
         if (b.graph->buffer_resource("RtSkinPositions")) b.read_buffer("RtSkinPositions", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         if (b.graph->buffer_resource("RtSkinNodes")) b.read_buffer("RtSkinNodes", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         if (b.graph->buffer_resource("RtTlas")) b.read_buffer("RtTlas", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+        if (b.graph->buffer_resource("Terrain") && b.graph->buffer_resource("TerrainHeights")) {
+            b.read_buffer("Terrain", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+            b.read_buffer("TerrainHeights", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        }
         b.write_image("RT_History", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         b.write_image("RT_Reference", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
@@ -52,6 +56,7 @@ void RtReferenceFeature::_create_trace_pass()
             VkDeviceAddress camera;
             VkDeviceAddress light;
             VkDeviceAddress geometry;
+            VkDeviceAddress terrain;
             uint32_t depth_index;
             uint32_t normal_index;
             uint32_t albedo_index;
@@ -67,6 +72,8 @@ void RtReferenceFeature::_create_trace_pass()
         pc.camera = camera->device_address;
         pc.light = light->device_address;
         pc.geometry = geometry->device_address;
+        auto* terrain = cl.graph->buffer("Terrain");
+        pc.terrain = terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0;
         pc.depth_index = depth->bindless_sampled;
         pc.normal_index = normal->bindless_sampled;
         pc.albedo_index = albedo->bindless_sampled;
@@ -150,11 +157,8 @@ void RtReferenceFeature::build(RenderGraph& g)
     _collect(g.epoch, false);
 
     RayTracingScene& rt = *ctx->ray_tracing;
-    rt.prepare(*f, g.current_frame, g.epoch);
-    if (!rt.prepared) return;
     _history_fit(g);
-    if (!history.image) return;
-    rt.build(g);
+    if (!history.image || !rt.ensure(*f, g)) return;
 
     const vec3 sun = f->direct_light.direction;
     const bool moved = distance(f->camera.position, last_position) > MOVE_EPSILON || distance(f->camera.frustum_planes[4], last_planes[0]) > MOVE_EPSILON || distance(f->camera.frustum_planes[5], last_planes[1]) > MOVE_EPSILON || distance(sun, last_sun) > MOVE_EPSILON || rt.header.instance_count != last_instances;

@@ -30,6 +30,10 @@ void LightingFeature::_create_lighting_pass()
             if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
         if (b.graph->buffer_resource("SunHeightfieldInfo")) b.read_buffer("SunHeightfieldInfo", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        if (b.graph->image_resource("GI_RtFinal") && b.graph->image_resource("GI_RtGuide")) {
+            b.read_image("GI_RtFinal", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            b.read_image("GI_RtGuide", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        }
         b.write_image("SceneColor", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     lighting_pass.execute = [this](RenderGraph::CommandList& cl) {
@@ -58,7 +62,13 @@ void LightingFeature::_create_lighting_pass()
             uint32_t point_sampler_index;
             uint32_t albedo_index;
             VkDeviceAddress heightfield_info_addr;
+            uint32_t gi_index;
+            uint32_t gi_guide_index;
         } pc{};
+        auto* gi = cl.graph->image("GI_RtFinal");
+        auto* gi_guide = cl.graph->image("GI_RtGuide");
+        pc.gi_index = gi && gi_guide ? gi->bindless_sampled : UINT32_MAX;
+        pc.gi_guide_index = gi && gi_guide ? gi_guide->bindless_sampled : UINT32_MAX;
         auto* heightfield_info = cl.graph->buffer("SunHeightfieldInfo");
         pc.heightfield_info_addr = heightfield_info ? heightfield_info->device_address : 0;
         for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {

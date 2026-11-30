@@ -369,6 +369,7 @@ void Viewport::draw_bar(ImVec2 p_min, ImVec2 p_max, bool p_overlay)
         }
     }
 
+    if (bar.toggle("##ray_tracing", ICON_FA_LIGHTBULB "  RT", view.ray_tracing ? "Ray tracing on (GI + reference view)" : "Ray tracing off", view.ray_tracing)) view.ray_tracing = !view.ray_tracing;
     if (bar.toggle("##freeze_culling", ICON_FA_SNOWFLAKE "  Freeze Culling", view.culling_paused ? "Culling is frozen where you paused it" : "Freeze culling", view.culling_paused)) view.culling_paused = !view.culling_paused;
     if (bar.toggle("##stats", "IM", "Frame stats", view.stats)) view.stats = !view.stats;
     ImGui::Dummy(ImVec2(0.0f, 0.0f));
@@ -569,6 +570,9 @@ void Viewport::_draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size)
         ctx.render_path->geometry.collect_stats = view.stats;
         ctx.renderer->terrain.freeze = view.culling_paused;
         ctx.render_path->debug.view = (uint32_t)std::clamp(view.debug_view, 0, DEBUG_VIEW_COUNT - 1);
+        if (ctx.render_path->rt_gi.enabled != view.ray_tracing) ctx.render_path->rt_gi.written = false;
+        ctx.render_path->rt_gi.enabled = view.ray_tracing;
+        ctx.render_path->rt_reference.enabled = view.ray_tracing;
     }
 }
 

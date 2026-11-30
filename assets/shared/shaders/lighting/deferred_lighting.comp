@@ -44,7 +44,66 @@ layout(push_constant, scalar) uniform Push {
     uint point_sampler_index;
     uint albedo_index;
     HeightfieldInfo heightfield;
+    uint gi_index;
+    uint gi_guide_index;
 } pc;
+
+const uint GI_NONE = 0xFFFFFFFFu;
+const float GI_PLANE_TOLERANCE = 0.03;
+const float GI_NORMAL_POWER = 8.0;
+const float GI_MIN_WEIGHT = 1e-3;
+const float GI_SETTLED_FRAMES = 8.0;
+const float GI_MIN_CONFIDENCE = 0.05;
+
+vec3 gi_tap_position(ivec2 p_q, float p_w, float p_linear) {
+    const uint cell = uint(p_w + 0.5) & 15u;
+    const ivec2 full = ivec2(pc.width, pc.height);
+    const ivec2 pixel = min(p_q * 4 + ivec2(cell & 3u, cell >> 2u), full - 1);
+    const vec2 ndc = (vec2(pixel) + 0.5) * (2.0 / vec2(full)) - 1.0;
+    const vec4 h = pc.camera.inv_view_proj * vec4(ndc, 0.5, 1.0);
+    const vec4 c = pc.camera.inv_view_proj * vec4(0.0, 0.0, 0.5, 1.0);
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 dir = normalize(h.xyz / h.w - cam);
+    const vec3 forward = normalize(c.xyz / c.w - cam);
+    return cam + dir * (p_linear / max(dot(dir, forward), 1e-4));
+}
+
+vec3 gi_upsample(ivec2 p_pixel, float p_depth, vec3 p_world, vec3 p_n) {
+    const ivec2 size = textureSize(u_textures[nonuniformEXT(pc.gi_index)], 0);
+    const vec2 qp = (vec2(p_pixel) + 0.5) * 0.25 - 0.5;
+    const ivec2 base = ivec2(floor(qp));
+    const vec2 f = qp - vec2(base);
+    const vec4 bilinear = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    const ivec2 offsets[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
+    vec3 sum = vec3(0.0);
+    float wsum = 0.0;
+    vec3 nearest = vec3(0.0);
+    float nearest_diff = 3.4e38;
+    bool any_geometry = false;
+    for (int i = 0; i < 4; i++) {
+        const ivec2 t = clamp(base + offsets[i], ivec2(0), size - 1);
+        const vec4 g = texelFetch(u_textures[nonuniformEXT(pc.gi_guide_index)], t, 0);
+        if (g.x == 0.0) continue;
+        any_geometry = true;
+        const vec4 tap = texelFetch(u_textures[nonuniformEXT(pc.gi_index)], t, 0);
+        if (tap.a <= 0.0) continue;
+        const vec3 v = tap.rgb;
+        float diff = abs(dot(p_n, gi_tap_position(t, g.w, g.x) - p_world));
+        const float wd = max(1.0 - diff / (p_depth * GI_PLANE_TOLERANCE), 0.0);
+        const float wn = pow(max(dot(gbuffer_decode_normal(g.yz), p_n), 0.0) * 0.5 + 0.5, GI_NORMAL_POWER);
+        const float confidence = clamp(tap.a / GI_SETTLED_FRAMES, GI_MIN_CONFIDENCE, 1.0);
+        const float w = bilinear[i] * wd * wn * confidence;
+        sum += v * w;
+        wsum += w;
+        if (tap.a >= GI_SETTLED_FRAMES * 0.5) diff *= 0.5;
+        if (diff < nearest_diff) {
+            nearest_diff = diff;
+            nearest = v;
+        }
+    }
+    if (wsum > GI_MIN_WEIGHT) return sum / wsum;
+    return any_geometry ? nearest : sky_ambient(p_n);
+}
 
 
 const uint CASCADE_COUNT = 2u;
@@ -221,7 +280,13 @@ void main() {
         if (shadow > 0.0) shadow = min(shadow, heightfield_shadow(world, n));
     }
     vec3 direct = albedo / PI * pc.direct_light.illuminance * n_dot_l * shadow;
-    const vec3 ambient = albedo * sky_ambient(n);
+    vec3 ambient = albedo * sky_ambient(n);
+    if (pc.gi_index != GI_NONE) {
+        const float linear_depth = pc.camera.near_z * pc.camera.far_z / (depth * (pc.camera.far_z - pc.camera.near_z) + pc.camera.near_z);
+        const vec2 gi_ndc = (vec2(p) + 0.5) * (2.0 / vec2(pc.width, pc.height)) - 1.0;
+        const vec4 gi_h = pc.camera.inv_view_proj * vec4(gi_ndc, depth, 1.0);
+        ambient = albedo * gi_upsample(p, linear_depth, gi_h.xyz / gi_h.w, n);
+    }
     vec3 color = (direct + ambient) * pc.camera.pre_exposure;
     imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(min(color, vec3(HDR_MAX)), 1.0));
 }

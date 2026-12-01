@@ -40,6 +40,7 @@ layout(buffer_reference, scalar) readonly buffer SdfUintBuffer { uint data[]; };
 
 layout(buffer_reference, scalar) readonly buffer GlobalSdfInfo {
     vec4 level[GSDF_MAX_LEVELS];
+    uvec4 wrap[GSDF_MAX_LEVELS];
     uint level_count;
     uint res;
     float band;
@@ -74,7 +75,8 @@ uint gsdf_material(uint p_value) {
 
 uint gsdf_index(GlobalSdfInfo p_info, uint p_level, uvec3 p_v) {
     const uint r = p_info.res;
-    return p_level * r * r * r + (p_v.z * r + p_v.y) * r + p_v.x;
+    const uvec3 s = (p_v + p_info.wrap[p_level].xyz) % r;
+    return p_level * r * r * r + (s.z * r + s.y) * r + s.x;
 }
 
 vec3 gsdf_voxel_position(GlobalSdfInfo p_info, uint p_level, uvec3 p_v) {
@@ -91,18 +93,14 @@ float gsdf_sample_level(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, uint p_leve
     const vec3 g = clamp((p_world - p_info.level[p_level].xyz) / voxel, vec3(0.0), vec3(float(p_info.res) - 1.001));
     const uvec3 b = uvec3(floor(g));
     const vec3 f = g - vec3(b);
-    const uint r = p_info.res;
-    const uint base = gsdf_index(p_info, p_level, b);
-    const uint sy = r;
-    const uint sz = r * r;
-    const float d000 = gsdf_decode(p_sdf.data[base]);
-    const float d100 = gsdf_decode(p_sdf.data[base + 1u]);
-    const float d010 = gsdf_decode(p_sdf.data[base + sy]);
-    const float d110 = gsdf_decode(p_sdf.data[base + sy + 1u]);
-    const float d001 = gsdf_decode(p_sdf.data[base + sz]);
-    const float d101 = gsdf_decode(p_sdf.data[base + sz + 1u]);
-    const float d011 = gsdf_decode(p_sdf.data[base + sz + sy]);
-    const float d111 = gsdf_decode(p_sdf.data[base + sz + sy + 1u]);
+    const float d000 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b)]);
+    const float d100 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b + uvec3(1, 0, 0))]);
+    const float d010 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b + uvec3(0, 1, 0))]);
+    const float d110 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b + uvec3(1, 1, 0))]);
+    const float d001 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b + uvec3(0, 0, 1))]);
+    const float d101 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b + uvec3(1, 0, 1))]);
+    const float d011 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b + uvec3(0, 1, 1))]);
+    const float d111 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b + uvec3(1, 1, 1))]);
     const float dx00 = mix(d000, d100, f.x);
     const float dx10 = mix(d010, d110, f.x);
     const float dx01 = mix(d001, d101, f.x);

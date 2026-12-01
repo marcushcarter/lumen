@@ -7,31 +7,39 @@
 
 layout(local_size_x = 64) in;
 
+struct ClearJob {
+    ivec3 base;
+    uint level;
+    uvec3 count;
+    uint _pad;
+};
+
+layout(buffer_reference, scalar) readonly buffer ClearJobBuffer { ClearJob data[]; };
+
 layout(push_constant, scalar) uniform Push {
     GlobalSdfBuffer sdf;
     GlobalSdfInfo info;
     TerrainBuffer terrain;
-    uint total;
+    ClearJobBuffer jobs;
 } pc;
 
 void main() {
-    const uint i = (gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x) * 64u + gl_LocalInvocationID.x;
-    if (i >= pc.total) return;
-    const uint r = pc.info.res;
-    const uint per_level = r * r * r;
-    const uint level = i / per_level;
-    const uint local = i - level * per_level;
-    const uvec3 v = uvec3(local % r, (local / r) % r, local / (r * r));
-    const float voxel = pc.info.level[level].w;
-    float d = pc.info.band;
-    uint material = GSDF_EMPTY;
-    float height;
-    if (sdf_terrain_height(pc.terrain, gsdf_voxel_position(pc.info, level, v), height)) {
-        const float dt = (gsdf_voxel_position(pc.info, level, v).y - height) * SDF_TERRAIN_SLOPE_SCALE / voxel;
-        if (dt < d) {
-            d = dt;
-            material = GSDF_TERRAIN;
+    const ClearJob job = pc.jobs.data[gl_WorkGroupID.x];
+    const uint total = job.count.x * job.count.y * job.count.z;
+    const float voxel = pc.info.level[job.level].w;
+    for (uint i = gl_LocalInvocationID.x; i < total; i += 64u) {
+        const uvec3 v = uvec3(job.base) + uvec3(i % job.count.x, (i / job.count.x) % job.count.y, i / (job.count.x * job.count.y));
+        const vec3 world = gsdf_voxel_position(pc.info, job.level, v);
+        float d = pc.info.band;
+        uint material = GSDF_EMPTY;
+        float height;
+        if (sdf_terrain_height(pc.terrain, world, height)) {
+            const float dt = (world.y - height) * SDF_TERRAIN_SLOPE_SCALE / voxel;
+            if (dt < d) {
+                d = dt;
+                material = GSDF_TERRAIN;
+            }
         }
+        pc.sdf.data[gsdf_index(pc.info, job.level, v)] = gsdf_encode(max(d, -pc.info.band), material);
     }
-    pc.sdf.data[i] = gsdf_encode(max(d, -pc.info.band), material);
 }

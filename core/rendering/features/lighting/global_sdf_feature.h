@@ -2,6 +2,7 @@
 #include <core/rendering/features/feature.h>
 #include <drivers/vulkan/device_driver_vulkan.h>
 #include <glm/glm.hpp>
+#include <unordered_map>
 #include <vector>
 
 namespace lumen {
@@ -10,26 +11,27 @@ using namespace glm;
 
 struct GlobalSdfFeature : Feature
 {
-    static constexpr uint32_t LEVELS = 6;
+    static constexpr uint32_t LEVELS = 4;
     static constexpr uint32_t MAX_LEVELS = 8;
-    static constexpr uint32_t RES = 96;
+    static constexpr uint32_t RES = 64;
     static constexpr uint32_t CHUNK = 16;
     static constexpr uint32_t MAX_JOBS = 65535;
     static constexpr uint32_t MAX_ITEMS = 65534;
-    static constexpr float BASE_VOXEL = 0.125f;
+    static constexpr float BASE_VOXEL = 1.0f;
     static constexpr float JOINT_BOX_SCALE = 0.7f;
-    static constexpr uint32_t CLEAR_GROUPS_X = 4096;
+    static constexpr float BAND = 4.0f;
+    static constexpr float SMALL_VOXELS = 0.5f;
+    static constexpr float DIRTY_MARGIN_VOXELS = 1.0f;
     static constexpr uint32_t NEAR_RES = 32;
     static constexpr float NEAR_CELL = 2.0f;
     static constexpr uint32_t NEAR_MAX_ENTRIES = 1u << 20;
     static constexpr float MESH_EXPAND_VOXELS = 0.5f;
-    static constexpr float BAND = 4.0f;
-    static constexpr float SMALL_VOXELS = 0.5f;
     static constexpr uint32_t JOB_MESH = 0;
     static constexpr uint32_t JOB_BOX = 1;
 
     struct InfoGpu {
         vec4 level[MAX_LEVELS];
+        uvec4 wrap[MAX_LEVELS];
         uint32_t level_count;
         uint32_t res;
         float band;
@@ -42,7 +44,7 @@ struct GlobalSdfFeature : Feature
         float near_margin;
         uint32_t _pad[2];
     };
-    static_assert(sizeof(InfoGpu) == 200, "InfoGpu must match GlobalSdfInfo");
+    static_assert(sizeof(InfoGpu) == 328, "InfoGpu must match GlobalSdfInfo");
 
     struct ItemGpu {
         vec4 world_to_local[3];
@@ -82,11 +84,38 @@ struct GlobalSdfFeature : Feature
     };
     static_assert(sizeof(JobGpu) == 144, "JobGpu must match SdfJob");
 
+    struct ClearJobGpu {
+        ivec3 base;
+        uint32_t level;
+        uvec3 count;
+        uint32_t _pad;
+    };
+    static_assert(sizeof(ClearJobGpu) == 32, "ClearJobGpu must match ClearJob");
+
     struct Item {
         JobGpu job;
         uint32_t tint;
         vec3 bounds_min;
         vec3 bounds_max;
+    };
+
+    struct Group {
+        uint64_t key;
+        uint64_t signature;
+        vec3 bounds_min;
+        vec3 bounds_max;
+    };
+
+    struct Tracked {
+        uint64_t signature;
+        vec3 bounds_min;
+        vec3 bounds_max;
+    };
+
+    struct Box {
+        uint32_t level;
+        ivec3 lo;
+        ivec3 hi;
     };
 
     RenderGraph::Pass clear_pass;
@@ -96,23 +125,38 @@ struct GlobalSdfFeature : Feature
     drivers::DeviceDriverVulkan::Buffer sdf;
     std::vector<drivers::DeviceDriverVulkan::Buffer> info_buffers;
     std::vector<drivers::DeviceDriverVulkan::Buffer> job_buffers;
+    std::vector<drivers::DeviceDriverVulkan::Buffer> clear_job_buffers;
     std::vector<drivers::DeviceDriverVulkan::Buffer> item_buffers;
     std::vector<drivers::DeviceDriverVulkan::Buffer> near_offset_buffers;
     std::vector<drivers::DeviceDriverVulkan::Buffer> near_item_buffers;
+    std::vector<Item> items;
+    std::vector<ItemGpu> gpu_items;
+    std::vector<Group> groups;
+    std::vector<Box> updates;
+    std::vector<JobGpu> jobs;
+    std::vector<ClearJobGpu> clear_jobs;
     std::vector<uint32_t> near_counts;
     std::vector<uint32_t> near_offsets;
     std::vector<uint32_t> near_entries;
-    std::vector<ItemGpu> gpu_items;
-    std::vector<Item> items;
-    std::vector<JobGpu> jobs;
+    std::unordered_map<uint64_t, Tracked> tracked;
+    ivec3 level_origin[LEVELS] = {};
     InfoGpu info{};
     uint32_t slot = 0;
+    uint64_t last_static_version = UINT64_MAX;
+    uint64_t last_sdf_version = UINT64_MAX;
+    uint64_t last_group_order = 0;
+    bool last_terrain = false;
+    bool valid = false;
     bool active = false;
 
     VkDeviceAddress info_address() const { return slot < info_buffers.size() ? info_buffers[slot].device_address : 0; }
 
     void _create_passes();
     void _gather_items();
+    void _assign_items();
+    void _update_levels(bool p_full);
+    void _dirty_world(const vec3& p_min, const vec3& p_max);
+    void _track_groups(bool p_all_dirty);
     void _build_jobs();
     void _build_near();
 

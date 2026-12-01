@@ -16,7 +16,7 @@ static constexpr VkAccessFlags2 STORAGE_RW = VK_ACCESS_2_SHADER_STORAGE_READ_BIT
 static constexpr uint32_t SURFEL_CAPACITY = 1u << 17;
 static constexpr uint32_t SURFEL_CELL_CAPACITY = 1u << 18;
 static constexpr uint32_t SURFEL_CELL_BUCKET = 8;
-static constexpr VkDeviceSize SURFEL_STRIDE = 176;
+static constexpr VkDeviceSize SURFEL_STRIDE = 216;
 static constexpr uint32_t SURFEL_ENTITY_CAPACITY = 1u << 16;
 static constexpr VkDeviceSize SURFEL_CELL_STRIDE = 80;
 static constexpr uint32_t SURFEL_SPAWN_TILE = 16;
@@ -176,6 +176,7 @@ void RtGiFeature::_create_surfel_passes()
         }
         b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.write_buffer("RtGiSurfels", COMPUTE, STORAGE_RW);
+        b.write_buffer("RtGiSurfelList", COMPUTE, STORAGE_RW);
     };
     surfel_spawn_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto* depth = cl.graph->image("G_Depth");

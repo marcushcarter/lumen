@@ -24,7 +24,9 @@ layout(push_constant, scalar) uniform Push {
 } pc;
 
 const int RADIUS = 2;
-const float GAMMA = 3.0;
+const float GAMMA = 1.5;
+const float CUT_START = 0.5;
+const float CUT_FULL = 2.0;
 const float SIGMA_REL = 0.1;
 const float SIGMA_ABS = 0.002;
 const float PLANE_TOLERANCE = 0.03;
@@ -69,11 +71,11 @@ void main() {
     if (taps >= MIN_SAMPLES) {
         m1 /= wsum;
         m2 /= wsum;
-        const vec3 extent = GAMMA * sqrt(max(m2 - m1 * m1, vec3(0.0)) / taps) + m1 * SIGMA_REL + SIGMA_ABS;
+        const vec3 extent = GAMMA * sqrt(max(m2 - m1 * m1, vec3(0.0))) + m1 * SIGMA_REL + SIGMA_ABS;
         const vec3 clamped = clamp(slow.rgb, m1 - extent, m1 + extent);
         const float outside = length(slow.rgb - clamped) / max(length(extent), 1e-5);
         slow.rgb = clamped;
-        slow.a = mix(slow.a, min(slow.a, FAST_FRAMES), clamp(outside, 0.0, 1.0));
+        slow.a = mix(slow.a, min(slow.a, FAST_FRAMES), smoothstep(CUT_START, CUT_FULL, outside));
     }
     imageStore(u_storage_rgba16f[pc.out_slot], q, slow);
 }

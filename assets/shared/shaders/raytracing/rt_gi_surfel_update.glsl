@@ -44,6 +44,8 @@ layout(push_constant, scalar) uniform Push {
 
 #include "raytracing/rt_trace.glsl"
 #include "raytracing/rt_gi_sun.glsl"
+#define SURFEL_READ_ONLY
+#include "raytracing/rt_gi_surfel.glsl"
 
 const vec2 R2 = vec2(0.7548776662, 0.5698402910);
 const float SELF_HIT_SCALE = 3.0;
@@ -69,7 +71,8 @@ const float MOVED_ABS = 0.1;
 const float RELIT_REL = 0.25;
 const float RELIT_ABS = 0.01;
 const float GUIDE_ALPHA = 0.25;
-const float GUIDE_CHANCE = 0.5;
+const float GUIDE_CHANCE = 0.75;
+const float SHARE_WEIGHT = 0.5;
 const float QUARTER_PI = 0.78539816339;
 
 vec3 surfel_ray(vec3 p_position, vec3 p_normal, vec3 p_dir, out float r_t) {
@@ -191,6 +194,25 @@ vec3 sample_new(inout Surfel r_s, float p_total, uint p_slot, uint p_k, inout ui
     return l / pdf;
 }
 
+vec3 share(Surfel p_s, uint p_slot, vec3 p_x, float p_n) {
+    const int c = surfel_cell_find(surfel_key(ivec3(floor(p_s.position / p_s.cell)), surfel_level_of(p_s.cell), surfel_axis(p_s.normal)));
+    if (c < 0) return p_x;
+    SurfelCellBuffer cells = pc.surfel_cache.cells;
+    SurfelEntryBuffer entries = pc.surfel_cache.entries;
+    vec3 sum = p_x * p_n;
+    float weight = p_n;
+    for (uint k = 0u; k < SURFEL_CELL_SLOTS; k++) {
+        const uint id = cells.data[c].ids[k];
+        if (id == SURFEL_NONE || id == p_slot || entries.data[id].count < SURFEL_VALID) continue;
+        float q;
+        const float w = surfel_weight(id, p_s.position, p_s.normal, q) * SHARE_WEIGHT;
+        if (w <= 0.0) continue;
+        sum += entries.data[id].mean * w;
+        weight += w;
+    }
+    return sum / weight;
+}
+
 void msme(inout Surfel r_s, vec3 p_y, float p_n) {
     vec3 y = p_y;
     float dev = sqrt(max(VARIANCE_FLOOR, r_s.variance));
@@ -270,7 +292,7 @@ void main() {
         s.inconsistency = 0.0;
         s.count = n;
     } else {
-        msme(s, x, n);
+        msme(s, share(s, slot, x, n), n);
     }
     entries.data[slot].mean = s.mean;
     entries.data[slot].short_mean = s.short_mean;

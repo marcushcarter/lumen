@@ -6,7 +6,7 @@ const uint SURFEL_LIFETIME_PRESSURE = 30u;
 const uint SURFEL_STALE = 30u;
 const uint SURFEL_NONE = 0xFFFFFFFFu;
 const uint SURFEL_CELL_SLOTS = 16u;
-const uint SURFEL_GUIDE_SIZE = 4u;
+const uint SURFEL_GUIDE_SIZE = 6u;
 const uint SURFEL_GUIDE_CELLS = SURFEL_GUIDE_SIZE * SURFEL_GUIDE_SIZE;
 const float SURFEL_HISTORY = 32.0;
 
@@ -28,7 +28,7 @@ struct Surfel {
     uint phase;
     uint entity;
     uint bone;
-    uint _pad1;
+    uint listed;
     uint guide[SURFEL_GUIDE_CELLS / 2u];
     vec3 local_position;
     float vbbr;

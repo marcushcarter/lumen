@@ -86,11 +86,17 @@ void surfel_append(uint p_id) {
     if ((n & 63u) == 0u && n < pc.surfel_cache.budget) atomicMax(list.data[0], n / 64u + 1u);
 }
 
+void surfel_list_for(uint p_id, uint p_update_frame) {
+    SurfelEntryBuffer entries = pc.surfel_cache.entries;
+    if (entries.data[p_id].listed == p_update_frame) return;
+    if (atomicExchange(entries.data[p_id].listed, p_update_frame) == p_update_frame) return;
+    surfel_append(p_id);
+}
+
 void surfel_touch(uint p_id) {
     SurfelEntryBuffer entries = pc.surfel_cache.entries;
-    if (entries.data[p_id].last_used == pc.frame) return;
-    if (atomicExchange(entries.data[p_id].last_used, pc.frame) == pc.frame) return;
-    surfel_append(p_id);
+    if (entries.data[p_id].last_used != pc.frame) entries.data[p_id].last_used = pc.frame;
+    surfel_list_for(p_id, pc.frame + 1u);
 }
 
 bool surfel_cell_has_room(int p_cell) {
@@ -150,7 +156,7 @@ int surfel_spawn(vec3 p_position, vec3 p_normal, float p_cell, uint p_level, uin
     const float radius = p_cell * 0.5;
     const uint one = packHalf2x16(vec2(1.0));
     SurfelEntryBuffer entries = pc.surfel_cache.entries;
-    entries.data[id] = Surfel(p_position, radius, p_normal, p_cell, vec3(0.0), 0.0, vec3(0.0), 0.0, p_normal, 0.0, 0.0, pc.frame - 1u, 0u, pc.frame, 0u, p_entity, p_bone, 0u, uint[8](one, one, one, one, one, one, one, one), p_local_position, 1.0, p_local_normal, 0.0);
+    entries.data[id] = Surfel(p_position, radius, p_normal, p_cell, vec3(0.0), 0.0, vec3(0.0), 0.0, p_normal, 0.0, 0.0, pc.frame - 1u, 0u, pc.frame, 0u, p_entity, p_bone, 0u, uint[18](one, one, one, one, one, one, one, one, one, one, one, one, one, one, one, one, one, one), p_local_position, 1.0, p_local_normal, 0.0);
     surfel_cells_insert(id, p_position, radius, p_cell, p_level, p_axis);
     return int(id);
 }

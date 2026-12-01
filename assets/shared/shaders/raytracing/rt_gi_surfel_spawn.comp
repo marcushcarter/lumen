@@ -57,6 +57,7 @@ float coverage(vec3 p_world, vec3 p_normal) {
         if (w <= 0.0) continue;
         sum += w;
         if (entries.data[id].last_seen != pc.frame) entries.data[id].last_seen = pc.frame;
+        surfel_list_for(id, pc.frame);
     }
     return sum;
 }
@@ -125,5 +126,6 @@ void main() {
     float cell;
     uint level, axis;
     const uint key = surfel_home_key(world, normal, cell, level, axis);
-    surfel_spawn(world, normal, cell, level, axis, key, entity, bone, local_position, local_normal);
+    const int id = surfel_spawn(world, normal, cell, level, axis, key, entity, bone, local_position, local_normal);
+    if (id >= 0) surfel_list_for(uint(id), pc.frame);
 }

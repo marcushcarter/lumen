@@ -56,6 +56,13 @@ bool ss_finite(vec4 p_v) {
     return !any(isnan(p_v)) && !any(isinf(p_v));
 }
 
+const float SS_EDGE_PIXELS = 2.0;
+
+bool ss_inside(vec2 p_uv, ivec2 p_full) {
+    const vec2 px = p_uv * vec2(p_full);
+    return all(greaterThanEqual(px, vec2(SS_EDGE_PIXELS))) && all(lessThan(px, vec2(p_full) - SS_EDGE_PIXELS));
+}
+
 vec3 ss_clamp_luminance(vec3 p_radiance, float p_max) {
     if (any(isnan(p_radiance)) || any(isinf(p_radiance))) return vec3(0.0);
     const vec3 r = max(p_radiance, vec3(0.0));

@@ -77,20 +77,21 @@ void main() {
     vec2 uv;
     const int result = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, pc.depth_index, pc.full_size, origin, dir, range, STEPS, STEP_EXPONENT, THICKNESS, jitter, uv);
     const vec3 sky = sky_fallback(dir);
-    if (result != SS_TRACE_HIT || pc.color_index == SS_NONE) {
+    if (result != SS_TRACE_HIT || pc.color_index == SS_NONE || !ss_inside(uv, pc.full_size)) {
         imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(sky, MISS_DISTANCE));
         return;
     }
     const ivec2 hp = min(ivec2(uv * vec2(pc.full_size)), pc.full_size - 1);
     const vec2 prev_uv = uv - texelFetch(u_textures[pc.motion_index], hp, 0).rg;
-    if (any(lessThan(prev_uv, vec2(0.0))) || any(greaterThan(prev_uv, vec2(1.0)))) {
+    const vec4 prev_color = ss_inside(prev_uv, pc.full_size) ? textureLod(sampler2D(u_textures[nonuniformEXT(pc.color_index)], u_samplers[pc.sampler_index]), prev_uv, 0.0) : vec4(0.0, 0.0, 0.0, -1.0);
+    if (prev_color.a < 0.0 || !ss_finite(prev_color)) {
         imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(sky, MISS_DISTANCE));
         return;
     }
-    const vec3 hit_color = ss_clamp_luminance(textureLod(sampler2D(u_textures[nonuniformEXT(pc.color_index)], u_samplers[pc.sampler_index]), prev_uv, 0.0).rgb, RADIANCE_MAX);
+    const vec3 hit_color = ss_clamp_luminance(prev_color.rgb, RADIANCE_MAX);
     const float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
     const float fade = smoothstep(0.0, EDGE_FADE, edge);
     const float raw = texelFetch(u_textures[pc.depth_index], hp, 0).r;
     const vec3 hit_pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), hp, ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z), pc.full_size);
-    imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(mix(sky, hit_color, fade), distance(pos, hit_pos)));
+    imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(mix(sky, hit_color, fade), min(distance(pos, hit_pos), MISS_DISTANCE)));
 }

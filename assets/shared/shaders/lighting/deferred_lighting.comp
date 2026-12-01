@@ -83,7 +83,7 @@ bool ss_upsample(uint p_index, ivec2 p_pixel, float p_depth, vec3 p_world, vec3 
         const vec4 g = texelFetch(u_textures[nonuniformEXT(pc.ss_guide_index)], t, 0);
         if (g.x == SS_DEPTH_SKY) continue;
         const vec4 tap = texelFetch(u_textures[nonuniformEXT(p_index)], t, 0);
-        if (tap.a <= 0.0) continue;
+        if (tap.a <= 0.0 || !ss_finite(tap)) continue;
         any_valid = true;
         const float diff = abs(dot(p_n, ss_world_position(pc.camera.inv_view_proj, pc.camera.position.xyz, g_camera_forward, ss_guide_pixel(t, g.w, full), g.x, full) - p_world));
         const float wd = max(1.0 - diff / (p_depth * SS_PLANE_TOLERANCE), 0.0);

@@ -42,11 +42,13 @@ const float RADIANCE_MAX = 16.0;
 
 bool hit_radiance(vec2 p_uv, out vec3 r_radiance) {
     r_radiance = vec3(0.0);
-    if (pc.color_index == SS_NONE) return false;
+    if (pc.color_index == SS_NONE || !ss_inside(p_uv, pc.full_size)) return false;
     const ivec2 p = min(ivec2(p_uv * vec2(pc.full_size)), pc.full_size - 1);
     const vec2 prev_uv = p_uv - texelFetch(u_textures[pc.motion_index], p, 0).rg;
-    if (any(lessThan(prev_uv, vec2(0.0))) || any(greaterThan(prev_uv, vec2(1.0)))) return false;
-    r_radiance = ss_clamp_luminance(textureLod(sampler2D(u_textures[nonuniformEXT(pc.color_index)], u_samplers[pc.sampler_index]), prev_uv, 0.0).rgb, RADIANCE_MAX);
+    if (!ss_inside(prev_uv, pc.full_size)) return false;
+    const vec4 c = textureLod(sampler2D(u_textures[nonuniformEXT(pc.color_index)], u_samplers[pc.sampler_index]), prev_uv, 0.0);
+    if (!ss_finite(c)) return false;
+    r_radiance = ss_clamp_luminance(c.rgb, RADIANCE_MAX);
     return true;
 }
 

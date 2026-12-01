@@ -47,10 +47,6 @@ void main() {
     float radius_f = max(RADIUS_MAX * clamp(rough / RF_ROUGH_MAX, 0.0, 1.0), RADIUS_MIN);
     if (center.a < FRESH_FRAMES) radius_f += 1.0;
     const int radius = int(radius_f + 0.5);
-    if (radius == 0) {
-        imageStore(u_storage_rgba16f[pc.out_slot], h, center);
-        return;
-    }
 
     const float sigma = max(radius_f * 0.6, 0.5);
     const float inv_sigma2 = 1.0 / (2.0 * sigma * sigma);

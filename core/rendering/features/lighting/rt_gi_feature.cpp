@@ -512,27 +512,23 @@ void RtGiFeature::_create_passes()
     capture_pass.category = PASS_CATEGORY_GI;
     capture_pass.setup = [](RenderGraph::Builder& b) {
         _read_compute(b, "SceneColor");
-        _read_compute(b, "G_Depth");
         b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         _write_compute(b, "PrevSceneColor");
     };
     capture_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto* color = cl.graph->image("SceneColor");
-        auto* depth = cl.graph->image("G_Depth");
         auto* out = cl.graph->image("PrevSceneColor");
         auto* camera = cl.graph->buffer("Camera");
-        if (!color || !depth || !out || !camera) return;
+        if (!color || !out || !camera) return;
         struct Push {
             VkDeviceAddress camera;
             uint32_t color_index;
-            uint32_t depth_index;
             uint32_t out_slot;
-            int32_t full_size[2];
-            int32_t half_size[2];
-        } pc{ camera->device_address, color->bindless_sampled, depth->bindless_sampled, out->bindless_storage, { (int32_t)depth->extent.width, (int32_t)depth->extent.height }, { (int32_t)out->extent.width, (int32_t)out->extent.height } };
+            int32_t size[2];
+        } pc{ camera->device_address, color->bindless_sampled, out->bindless_storage, { (int32_t)std::min(color->extent.width, out->extent.width), (int32_t)std::min(color->extent.height, out->extent.height) } };
         cl.dd->command_bind_pipeline(cl.cmd, capture_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch("RT GI capture", _groups(pc.half_size[0]), _groups(pc.half_size[1]));
+        cl.dispatch("RT GI capture", _groups(pc.size[0]), _groups(pc.size[1]));
         captured = true;
     };
 }
@@ -566,8 +562,8 @@ void RtGiFeature::_histories_fit(RenderGraph& g)
 
 void RtGiFeature::_prev_color_fit(RenderGraph& g)
 {
-    const uint32_t w = (g.width + 1) / 2;
-    const uint32_t h = (g.height + 1) / 2;
+    const uint32_t w = g.width;
+    const uint32_t h = g.height;
     if (prev_color.image && prev_color.extent.width == w && prev_color.extent.height == h) return;
     if (prev_color.image) retired.emplace_back(g.epoch, std::move(prev_color));
     prev_color = {};

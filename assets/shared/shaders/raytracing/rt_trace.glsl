@@ -5,12 +5,14 @@ const float RAY_FAR = 256.0;
 const float RAY_BIAS = 0.02;
 const float RAY_BIAS_DISTANCE = 0.0005;
 const float TEXTURE_LOD_BIAS = 1.0;
+const float CONE_COS_MIN = 0.1;
 const float PI = 3.14159265359;
 const float RAY_TMIN = 0.05;
 const float RAY_TMIN_DISTANCE = 0.006;
 
 float g_tmin = 0.0;
-float g_lod_bias = 0.0;
+float g_cone_width = 0.0;
+float g_cone_spread = -1.0;
 
 
 uint hash(uint p_x) {
@@ -315,8 +317,20 @@ Surface surface(vec3 p_o, vec3 p_d, RtHit p_hit) {
     s.metallic = material_metallic(m);
     if (material_two_sided(m)) s.back = false;
     if (m.base_tex != TEXTURE_NONE) {
-        const vec2 uv = decode_uv(mesh.attributes.data[i0].y, mesh.uv_min, mesh.uv_extent) * w.x + decode_uv(mesh.attributes.data[i1].y, mesh.uv_min, mesh.uv_extent) * w.y + decode_uv(mesh.attributes.data[i2].y, mesh.uv_min, mesh.uv_extent) * w.z;
-        const float lod = max(log2(max(p_hit.t, 1e-3)) + TEXTURE_LOD_BIAS + g_lod_bias, 0.0);
+        const vec2 uv0 = decode_uv(mesh.attributes.data[i0].y, mesh.uv_min, mesh.uv_extent);
+        const vec2 uv1 = decode_uv(mesh.attributes.data[i1].y, mesh.uv_min, mesh.uv_extent);
+        const vec2 uv2 = decode_uv(mesh.attributes.data[i2].y, mesh.uv_min, mesh.uv_extent);
+        const vec2 uv = uv0 * w.x + uv1 * w.y + uv2 * w.z;
+        float lod = max(log2(max(p_hit.t, 1e-3)) + TEXTURE_LOD_BIAS, 0.0);
+        if (g_cone_spread >= 0.0) {
+            const vec2 texels = vec2(textureSize(sampler2D(u_textures[nonuniformEXT(m.base_tex)], u_samplers[pc.sampler_index]), 0));
+            const vec2 d1 = (uv1 - uv0) * texels;
+            const vec2 d2 = (uv2 - uv0) * texels;
+            const float texel_area = abs(d1.x * d2.y - d1.y * d2.x);
+            const float world_area = length(cross(rt_vector(inst.object_to_world, p1 - p0), rt_vector(inst.object_to_world, p2 - p0)));
+            const float width = g_cone_width + g_cone_spread * p_hit.t;
+            lod = max(0.5 * log2(max(texel_area, 1e-8) / max(world_area, 1e-12)) + log2(max(width, 1e-6) / max(abs(dot(ng, p_d)), CONE_COS_MIN)), 0.0);
+        }
         s.base *= textureLod(sampler2D(u_textures[nonuniformEXT(m.base_tex)], u_samplers[pc.sampler_index]), uv, lod).rgb;
     }
     s.albedo = s.base * (1.0 - s.metallic);

@@ -14,6 +14,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 0) uniform texture2D u_textures[];
 layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 1, rg16f) uniform writeonly image2D u_storage_rg16f[];
 
 layout(push_constant, scalar) uniform Push {
     CameraBuffer camera;
@@ -24,6 +25,8 @@ layout(push_constant, scalar) uniform Push {
     uint prev_history_index;
     uint motion_index;
     uint history_slot;
+    uint prev_hit_index;
+    uint hit_slot;
     uint flags;
     ivec2 full_size;
     ivec2 half_size;
@@ -32,10 +35,13 @@ layout(push_constant, scalar) uniform Push {
 const uint FLAG_HISTORY = 1u << 0u;
 const float FRAMES_MIN = 12.0;
 const float FRAMES_MAX = 32.0;
-const float VIRTUAL_ROUGH = 0.3;
+const float FRAMES_MOVING = 4.0;
+const float FRAMES_UNCLAMPED = 8.0;
+const float PARALLAX_FULL = 8.0;
+const float HIT_BLEND = 0.5;
 const float ROUGH_TOLERANCE = 0.1;
 const float CLAMP_MIN = 1.0;
-const float CLAMP_MAX = 3.0;
+const float CLAMP_MAX = 2.0;
 const float CLAMP_REL = 0.05;
 const float MIN_WEIGHT = 0.05;
 const float SHARP_ROUGH = 0.15;
@@ -94,6 +100,7 @@ void main() {
     const vec4 guide = texelFetch(u_textures[pc.guide_index], h, 0);
     if (guide.x == GI_DEPTH_SKY || !rf_guide_traced(guide.w)) {
         imageStore(u_storage_rgba16f[pc.history_slot], h, vec4(0.0));
+        imageStore(u_storage_rg16f[pc.hit_slot], h, vec4(-1.0, 0.0, 0.0, 0.0));
         return;
     }
     const vec4 s = texelFetch(u_textures[pc.sample_index], h, 0);
@@ -104,18 +111,32 @@ void main() {
     const vec3 cam = pc.camera.position.xyz;
     const vec3 pos = gi_world_position(pc.camera.inv_view_proj, cam, pg, guide.x, pc.full_size);
 
+    const vec2 uv = (vec2(pg) + 0.5) / vec2(pc.full_size);
+    const vec2 surface_uv = uv - texelFetch(u_textures[pc.motion_index], pg, 0).rg;
+    float hit_t = sample_valid ? s.a : -1.0;
+    if ((pc.flags & FLAG_HISTORY) != 0u) {
+        const ivec2 hp = ivec2(floor(surface_uv * vec2(pc.full_size) * 0.5));
+        vec4 unused;
+        if (history_tap(hp, guide.x, n, rough, unused)) {
+            const float prev_t = texelFetch(u_textures[pc.prev_hit_index], hp, 0).r;
+            if (prev_t >= 0.0) hit_t = sample_valid ? mix(prev_t, s.a, HIT_BLEND) : prev_t;
+        }
+    }
+
     vec4 history = vec4(0.0);
     bool found = false;
+    float parallax = 0.0;
     if ((pc.flags & FLAG_HISTORY) != 0u) {
-        if (sample_valid && rough < VIRTUAL_ROUGH) {
-            const vec3 virtual_pos = pos + normalize(pos - cam) * s.a;
+        if (hit_t >= 0.0) {
+            const vec3 virtual_pos = pos + normalize(pos - cam) * hit_t;
             const vec4 clip = pc.camera.prev_view_proj * vec4(virtual_pos, 1.0);
-            if (clip.w > 0.0) found = history_at(clip.xy / clip.w * 0.5 + 0.5, guide.x, n, rough, history);
+            if (clip.w > 0.0) {
+                const vec2 virtual_uv = clip.xy / clip.w * 0.5 + 0.5;
+                parallax = length((virtual_uv - surface_uv) * vec2(pc.full_size) * 0.5);
+                found = history_at(virtual_uv, guide.x, n, rough, history);
+            }
         }
-        if (!found) {
-            const vec2 motion = texelFetch(u_textures[pc.motion_index], pg, 0).rg;
-            found = history_at((vec2(pg) + 0.5) / vec2(pc.full_size) - motion, guide.x, n, rough, history);
-        }
+        if (!found) found = history_at(surface_uv, guide.x, n, rough, history);
     }
 
     if (found) {
@@ -126,7 +147,6 @@ void main() {
             for (int x = -1; x <= 1; x++) {
                 const ivec2 t = h + ivec2(x, y);
                 if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.half_size))) continue;
-                if (!rf_guide_traced(texelFetch(u_textures[pc.guide_index], t, 0).w)) continue;
                 const vec4 st = texelFetch(u_textures[pc.sample_index], t, 0);
                 if (st.a < 0.0 || !gi_finite(st)) continue;
                 m1 += st.rgb;
@@ -134,7 +154,9 @@ void main() {
                 count += 1.0;
             }
         }
-        if (count >= 2.0) {
+        if (count < 2.0) {
+            history.a = min(history.a, FRAMES_UNCLAMPED);
+        } else {
             m1 /= count;
             m2 /= count;
             const float k = mix(CLAMP_MIN, CLAMP_MAX, clamp(rough / RF_ROUGH_MAX, 0.0, 1.0));
@@ -143,7 +165,8 @@ void main() {
         }
     }
 
-    const float frames_max = mix(FRAMES_MIN, FRAMES_MAX, clamp(rough / RF_ROUGH_MAX, 0.0, 1.0));
+    float frames_max = mix(FRAMES_MIN, FRAMES_MAX, clamp(rough / RF_ROUGH_MAX, 0.0, 1.0));
+    frames_max = mix(frames_max, FRAMES_MOVING, smoothstep(0.0, PARALLAX_FULL, parallax * clamp(rough / RF_ROUGH_MAX, 0.0, 1.0)));
     vec4 result = found ? vec4(history.rgb, min(history.a, frames_max)) : vec4(0.0);
     if (sample_valid) {
         const float frames = min(result.a + 1.0, frames_max);
@@ -151,4 +174,5 @@ void main() {
     }
     if (!gi_finite(result)) result = vec4(0.0);
     imageStore(u_storage_rgba16f[pc.history_slot], h, result);
+    imageStore(u_storage_rg16f[pc.hit_slot], h, vec4(hit_t, 0.0, 0.0, 0.0));
 }

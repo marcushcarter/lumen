@@ -62,7 +62,6 @@ layout(push_constant, scalar) uniform Push {
 const float ON_SCREEN_DEPTH = 0.05;
 const float SELF_HIT_SCALE = 3.0;
 const float LUMINANCE_MAX = 32.0;
-const float ROUGH_LOD_SCALE = 6.0;
 
 bool surfel_cacheable(uint p_instance) {
     return p_instance == RT_TERRAIN_HIT || (pc.scene.instances.data[p_instance].flags & RT_INSTANCE_SKINNED) == 0u;
@@ -125,17 +124,18 @@ void main() {
     if (i >= pc.rays.args.w) return;
     const ivec2 h = rf_unpack(pc.rays.rays[i * pc.rays.stride + pc.rays.phase]);
     const vec4 guide = texelFetch(u_textures[pc.guide_index], h, 0);
-
     const ivec2 p = rf_guide_pixel(h, guide.w, pc.full_size);
+
     const float depth = texelFetch(u_textures[pc.depth_index], p, 0).r;
     const vec2 ndc = (vec2(p) + 0.5) * (2.0 / vec2(pc.full_size)) - 1.0;
     const vec4 wh = pc.camera.inv_view_proj * vec4(ndc, depth, 1.0);
     const vec3 world = wh.xyz / wh.w;
     const vec3 normal = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], p, 0).rg);
     const vec3 v = normalize(pc.camera.position.xyz - world);
-    const float rough = rf_guide_roughness(guide.w);
-    const float alpha = brdf_alpha(rough, 0.0);
-    g_lod_bias = rough * ROUGH_LOD_SCALE;
+    const float alpha = brdf_alpha(rf_guide_roughness(guide.w), 0.0);
+    const float pixel_angle = 2.0 * pc.camera.tan_half_fov_y / float(pc.full_size.y);
+    g_cone_width = pixel_angle * distance(pc.camera.position.xyz, world);
+    g_cone_spread = pixel_angle + alpha;
 
     uint seed = hash(hash(uint(h.x) * 73856093u ^ uint(h.y) * 19349663u) ^ (pc.frame * 26699u + 1u));
     vec3 dir = reflect(-v, brdf_sample_half(normal, alpha, rand(seed), rand(seed)));

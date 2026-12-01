@@ -119,7 +119,7 @@ void main() {
     if (gl_LocalInvocationIndex == 0u) {
         if (s_any != 0u) {
             const uint index = atomicAdd(pc.tiles.args.x, 1u);
-            pc.tiles.tiles[index] = gl_WorkGroupID.x | (gl_WorkGroupID.y << 16u);
+            pc.tiles.tiles[index] = rf_pack(ivec2(gl_WorkGroupID.xy));
         }
         if (s_rays != 0u) s_base = atomicAdd(pc.rays.count, s_rays);
     }

@@ -44,8 +44,8 @@ layout(buffer_reference, scalar) buffer RfRayBuffer {
     uint rays[];
 };
 
-uint rf_pack(ivec2 p_h) {
-    return uint(p_h.x) | (uint(p_h.y) << 16u);
+uint rf_pack(ivec2 p_p) {
+    return uint(p_p.x) | (uint(p_p.y) << 16u);
 }
 
 ivec2 rf_unpack(uint p_packed) {
@@ -53,8 +53,7 @@ ivec2 rf_unpack(uint p_packed) {
 }
 
 ivec2 rf_tile_pixel(RfTileBuffer p_tiles) {
-    const uint packed = p_tiles.tiles[gl_WorkGroupID.x];
-    return ivec2(uvec2(packed & 0xFFFFu, packed >> 16u) * RF_TILE + gl_LocalInvocationID.xy);
+    return rf_unpack(p_tiles.tiles[gl_WorkGroupID.x]) * int(RF_TILE) + ivec2(gl_LocalInvocationID.xy);
 }
 #endif
 

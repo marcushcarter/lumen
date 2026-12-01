@@ -26,6 +26,7 @@ struct RtReflectionFeature : Feature
 
     drivers::DeviceDriverVulkan::Image history[2];
     drivers::DeviceDriverVulkan::Image guide[2];
+    drivers::DeviceDriverVulkan::Image hit[2];
     std::vector<std::pair<uint64_t, drivers::DeviceDriverVulkan::Image>> retired;
     const RtGiFeature* gi = nullptr;
     uint32_t parity = 0;

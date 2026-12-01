@@ -10,6 +10,7 @@ namespace lumen {
 static constexpr uint32_t TEMPORAL_HISTORY = 1u << 0;
 static constexpr const char* HISTORY_NAMES[2] = { "RF_History", "RF_HistoryPrev" };
 static constexpr const char* GUIDE_NAMES[2] = { "RF_Guide", "RF_GuidePrev" };
+static constexpr const char* HIT_NAMES[2] = { "RF_Hit", "RF_HitPrev" };
 static constexpr const char* CASCADE_IMAGES[2] = { "SunCascade0", "SunCascade1" };
 static constexpr VkPipelineStageFlags2 COMPUTE = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 static constexpr VkAccessFlags2 STORAGE_RW = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
@@ -261,10 +262,11 @@ void RtReflectionFeature::_create_passes()
     temporal_pass.name = "RtReflectTemporal";
     temporal_pass.category = PASS_CATEGORY_GI;
     temporal_pass.setup = [](RenderGraph::Builder& b) {
-        for (const char* name : { "RF_Sample", "RF_Guide", "RF_GuidePrev", "RF_HistoryPrev", "G_Motion" }) _read_compute(b, name);
+        for (const char* name : { "RF_Sample", "RF_Guide", "RF_GuidePrev", "RF_HistoryPrev", "RF_HitPrev", "G_Motion" }) _read_compute(b, name);
         b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         _read_tiles(b);
         _write_compute(b, "RF_History");
+        _write_compute(b, "RF_Hit");
     };
     temporal_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto* sample = cl.graph->image("RF_Sample");
@@ -273,9 +275,11 @@ void RtReflectionFeature::_create_passes()
         auto* prev_history = cl.graph->image("RF_HistoryPrev");
         auto* motion = cl.graph->image("G_Motion");
         auto* out = cl.graph->image("RF_History");
+        auto* prev_hit = cl.graph->image("RF_HitPrev");
+        auto* hit_out = cl.graph->image("RF_Hit");
         auto* camera = cl.graph->buffer("Camera");
         auto* tiles = cl.graph->buffer("RfTiles");
-        if (!sample || !guide_img || !prev_guide || !prev_history || !motion || !out || !camera || !tiles) return;
+        if (!sample || !guide_img || !prev_guide || !prev_history || !motion || !out || !prev_hit || !hit_out || !camera || !tiles) return;
         struct Push {
             VkDeviceAddress camera;
             VkDeviceAddress tiles;
@@ -285,6 +289,8 @@ void RtReflectionFeature::_create_passes()
             uint32_t prev_history_index;
             uint32_t motion_index;
             uint32_t history_slot;
+            uint32_t prev_hit_index;
+            uint32_t hit_slot;
             uint32_t flags;
             int32_t full_size[2];
             int32_t half_size[2];
@@ -297,6 +303,8 @@ void RtReflectionFeature::_create_passes()
         pc.prev_history_index = prev_history->bindless_sampled;
         pc.motion_index = motion->bindless_sampled;
         pc.history_slot = out->bindless_storage;
+        pc.prev_hit_index = prev_hit->bindless_sampled;
+        pc.hit_slot = hit_out->bindless_storage;
         pc.flags = valid && ctx->frame->hiz_history_valid ? TEMPORAL_HISTORY : 0u;
         pc.full_size[0] = (int32_t)cl.graph->width;
         pc.full_size[1] = (int32_t)cl.graph->height;
@@ -346,17 +354,17 @@ void RtReflectionFeature::_histories_fit(RenderGraph& g)
     const uint32_t h = (g.height + 1) / 2;
     if (history[0].image && history[0].extent.width == w && history[0].extent.height == h) return;
     for (uint32_t i = 0; i < 2; i++) {
-        for (drivers::DeviceDriverVulkan::Image* img : { &history[i], &guide[i] }) {
+        for (drivers::DeviceDriverVulkan::Image* img : { &history[i], &guide[i], &hit[i] }) {
             if (img->image) retired.emplace_back(g.epoch, std::move(*img));
             *img = {};
         }
     }
     written = valid = false;
     for (uint32_t i = 0; i < 2; i++) {
-        for (drivers::DeviceDriverVulkan::Image* img : { &history[i], &guide[i] }) {
+        for (drivers::DeviceDriverVulkan::Image* img : { &history[i], &guide[i], &hit[i] }) {
             drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
-            ci.name = img == &history[i] ? "rt_reflect_history" : "rt_reflect_guide";
-            ci.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+            ci.name = img == &history[i] ? "rt_reflect_history" : (img == &guide[i] ? "rt_reflect_guide" : "rt_reflect_hit");
+            ci.format = img == &hit[i] ? VK_FORMAT_R16G16_SFLOAT : VK_FORMAT_R16G16B16A16_SFLOAT;
             ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
             ci.sizing = drivers::DeviceDriverVulkan::ImageCreateInfo::Sizing::FIXED;
             ci.fixed_width = w;
@@ -416,7 +424,7 @@ void RtReflectionFeature::destroy_resources()
     shadow_sampler = {};
     _collect(0, true);
     for (uint32_t i = 0; i < 2; i++) {
-        for (drivers::DeviceDriverVulkan::Image* img : { &history[i], &guide[i] }) {
+        for (drivers::DeviceDriverVulkan::Image* img : { &history[i], &guide[i], &hit[i] }) {
             if (img->image) ctx->dd->image_free(*img);
             *img = {};
         }
@@ -433,7 +441,7 @@ void RtReflectionFeature::build(RenderGraph& g)
     }
     _collect(g.epoch, false);
     _histories_fit(g);
-    if (!history[0].image || !guide[0].image || !classify_pipe.pipeline || !args_pipe.pipeline || !temporal_pipe.pipeline || !filter_pipe.pipeline) {
+    if (!history[0].image || !guide[0].image || !hit[0].image || !classify_pipe.pipeline || !args_pipe.pipeline || !temporal_pipe.pipeline || !filter_pipe.pipeline) {
         written = false;
         return;
     }
@@ -447,6 +455,7 @@ void RtReflectionFeature::build(RenderGraph& g)
         const uint32_t slot = parity ^ i;
         g.import_image(HISTORY_NAMES[i], &history[slot], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
         g.import_image(GUIDE_NAMES[i], &guide[slot], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
+        g.import_image(HIT_NAMES[i], &hit[slot], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
     }
     g.add(&reset_pass);
     g.add(&classify_pass);

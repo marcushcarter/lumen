@@ -57,7 +57,8 @@ void GlobalSdfFeature::_create_passes()
         } pc{ buffer->device_address, info_address(), terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0, LEVELS * RES * RES * RES };
         cl.dd->command_bind_pipeline(cl.cmd, clear_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch("Global SDF clear", (pc.total + 63) / 64);
+        const uint32_t groups = (pc.total + 63) / 64;
+        cl.dispatch("Global SDF clear", std::min(groups, CLEAR_GROUPS_X), (groups + CLEAR_GROUPS_X - 1) / CLEAR_GROUPS_X);
     };
 
     stamp_pass.name = "GlobalSdfStamp";
@@ -139,7 +140,7 @@ void GlobalSdfFeature::_gather_items()
             _rows(inverse(world), box.job.world_to_local);
             box.job.scale = _min_scale(world);
             box.job.slot_base = inst.slot_base;
-            box.job.box_half = glm::max((b.max - b.min) * 0.5f, vec3(1e-3f));
+            box.job.box_half = glm::max((b.max - b.min) * (0.5f * JOINT_BOX_SCALE), vec3(1e-3f));
             box.job.kind = JOB_BOX;
             box.tint = inst.tint;
             _box_world(world, -box.job.box_half, box.job.box_half, box.bounds_min, box.bounds_max);
@@ -175,6 +176,11 @@ void GlobalSdfFeature::_build_jobs()
         g.slot_base = it.job.slot_base;
         g.tint = it.tint;
         g.kind = it.job.kind;
+        g.scale = it.job.scale;
+        g.expand = it.job.kind == JOB_MESH ? MESH_EXPAND_VOXELS * it.job.voxel * it.job.scale : 0.0f;
+        g.box_half = it.job.box_half;
+        g.bounds_min = it.bounds_min;
+        g.bounds_max = it.bounds_max;
         gpu_items.push_back(g);
         const vec3 size = it.bounds_max - it.bounds_min;
         const float longest = std::max(size.x, std::max(size.y, size.z));
@@ -210,6 +216,58 @@ void GlobalSdfFeature::_build_jobs()
     }
 }
 
+void GlobalSdfFeature::_build_near()
+{
+    const uint32_t cells = NEAR_RES * NEAR_RES * NEAR_RES;
+    const vec3 camera = vec3(ctx->frame->camera.position);
+    const vec3 origin = glm::floor(camera / NEAR_CELL) * NEAR_CELL - vec3(float(NEAR_RES / 2) * NEAR_CELL);
+    info.near_origin = vec4(origin, NEAR_CELL);
+    info.near_res = NEAR_RES;
+    info.near_margin = NEAR_CELL;
+    near_counts.assign(cells, 0u);
+    near_offsets.assign(cells + 1, 0u);
+
+    auto range = [&](const ItemGpu& p_item, ivec3& r_lo, ivec3& r_hi) {
+        const float margin = NEAR_CELL + p_item.expand;
+        const vec3 lo = (p_item.bounds_min - margin - origin) / NEAR_CELL;
+        const vec3 hi = (p_item.bounds_max + margin - origin) / NEAR_CELL;
+        for (int k = 0; k < 3; k++) {
+            r_lo[k] = std::max((int)std::floor(lo[k]), 0);
+            r_hi[k] = std::min((int)std::floor(hi[k]), (int)NEAR_RES - 1);
+            if (r_lo[k] > r_hi[k]) return false;
+        }
+        return true;
+    };
+    auto cell_index = [&](int x, int y, int z) { return ((uint32_t)z * NEAR_RES + (uint32_t)y) * NEAR_RES + (uint32_t)x; };
+
+    uint64_t total = 0;
+    for (const ItemGpu& item : gpu_items) {
+        ivec3 lo, hi;
+        if (!range(item, lo, hi)) continue;
+        for (int z = lo.z; z <= hi.z; z++)
+            for (int y = lo.y; y <= hi.y; y++)
+                for (int x = lo.x; x <= hi.x; x++) near_counts[cell_index(x, y, z)]++;
+    }
+    for (uint32_t c = 0; c < cells; c++) {
+        total += near_counts[c];
+        near_offsets[c + 1] = (uint32_t)std::min<uint64_t>(total, NEAR_MAX_ENTRIES);
+    }
+    near_entries.assign(near_offsets[cells], 0u);
+    std::vector<uint32_t> cursor(near_offsets.begin(), near_offsets.end() - 1);
+    for (uint32_t i = 0; i < (uint32_t)gpu_items.size(); i++) {
+        ivec3 lo, hi;
+        if (!range(gpu_items[i], lo, hi)) continue;
+        for (int z = lo.z; z <= hi.z; z++) {
+            for (int y = lo.y; y <= hi.y; y++) {
+                for (int x = lo.x; x <= hi.x; x++) {
+                    const uint32_t c = cell_index(x, y, z);
+                    if (cursor[c] < near_offsets[c + 1]) near_entries[cursor[c]++] = i;
+                }
+            }
+        }
+    }
+}
+
 Error GlobalSdfFeature::create_resources()
 {
     const uint32_t frames = std::max(ctx->graph->frame_count, 1u);
@@ -218,11 +276,15 @@ Error GlobalSdfFeature::create_resources()
     info_buffers.resize(frames);
     job_buffers.resize(frames);
     item_buffers.resize(frames);
+    near_offset_buffers.resize(frames);
+    near_item_buffers.resize(frames);
     for (uint32_t i = 0; i < frames; i++) {
         info_buffers[i] = ctx->dd->buffer_create({ .size = sizeof(InfoGpu), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .name = "global_sdf_info" });
         job_buffers[i] = ctx->dd->buffer_create({ .size = (VkDeviceSize)MAX_JOBS * sizeof(JobGpu), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .name = "global_sdf_jobs" });
         item_buffers[i] = ctx->dd->buffer_create({ .size = (VkDeviceSize)MAX_ITEMS * sizeof(ItemGpu), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .name = "global_sdf_items" });
-        LUMEN_ERR_FAIL_COND_V(!info_buffers[i].mapped || !job_buffers[i].mapped || !item_buffers[i].mapped, Error::FAILED);
+        near_offset_buffers[i] = ctx->dd->buffer_create({ .size = (VkDeviceSize)(NEAR_RES * NEAR_RES * NEAR_RES + 1) * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .name = "global_sdf_near_offsets" });
+        near_item_buffers[i] = ctx->dd->buffer_create({ .size = (VkDeviceSize)NEAR_MAX_ENTRIES * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .name = "global_sdf_near_items" });
+        LUMEN_ERR_FAIL_COND_V(!info_buffers[i].mapped || !job_buffers[i].mapped || !item_buffers[i].mapped || !near_offset_buffers[i].mapped || !near_item_buffers[i].mapped, Error::FAILED);
     }
     _create_passes();
     return Error::OK;
@@ -245,6 +307,10 @@ void GlobalSdfFeature::destroy_resources()
     for (drivers::DeviceDriverVulkan::Buffer& b : info_buffers) ctx->dd->buffer_free(b);
     for (drivers::DeviceDriverVulkan::Buffer& b : job_buffers) ctx->dd->buffer_free(b);
     for (drivers::DeviceDriverVulkan::Buffer& b : item_buffers) ctx->dd->buffer_free(b);
+    for (drivers::DeviceDriverVulkan::Buffer& b : near_offset_buffers) ctx->dd->buffer_free(b);
+    for (drivers::DeviceDriverVulkan::Buffer& b : near_item_buffers) ctx->dd->buffer_free(b);
+    near_offset_buffers.clear();
+    near_item_buffers.clear();
     info_buffers.clear();
     job_buffers.clear();
     item_buffers.clear();
@@ -259,8 +325,13 @@ void GlobalSdfFeature::build(RenderGraph& g)
     slot = g.current_frame % (uint32_t)info_buffers.size();
     _gather_items();
     _build_jobs();
+    _build_near();
     info.item_count = (uint32_t)gpu_items.size();
     info.items = item_buffers[slot].device_address;
+    info.near_offsets = near_offset_buffers[slot].device_address;
+    info.near_items = near_item_buffers[slot].device_address;
+    std::memcpy(near_offset_buffers[slot].mapped, near_offsets.data(), near_offsets.size() * sizeof(uint32_t));
+    if (!near_entries.empty()) std::memcpy(near_item_buffers[slot].mapped, near_entries.data(), near_entries.size() * sizeof(uint32_t));
     if (!gpu_items.empty()) std::memcpy(item_buffers[slot].mapped, gpu_items.data(), gpu_items.size() * sizeof(ItemGpu));
     std::memcpy(info_buffers[slot].mapped, &info, sizeof(info));
     if (!jobs.empty()) std::memcpy(job_buffers[slot].mapped, jobs.data(), jobs.size() * sizeof(JobGpu));

@@ -89,7 +89,8 @@ void main() {
         } else {
             d = box_distance(local, job.box_half);
         }
-        const float voxels = (d * job.scale - EXPAND_VOXELS * max(source_voxel, voxel)) / voxel;
+        const float expand = job.kind == JOB_MESH ? EXPAND_VOXELS * max(source_voxel, voxel) : 0.0;
+        const float voxels = (d * job.scale - expand) / voxel;
         if (voxels >= band) continue;
         atomicMin(pc.sdf.data[gsdf_index(pc.info, job.level, v)], gsdf_encode(max(voxels, -band), job.item));
     }

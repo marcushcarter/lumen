@@ -2,7 +2,7 @@
 #extension GL_EXT_buffer_reference : require
 #extension GL_EXT_scalar_block_layout : require
 
-#include "common/terrain.glsl"
+#include "sdf/sdf_terrain.glsl"
 #include "sdf/global_sdf.glsl"
 
 layout(local_size_x = 64) in;
@@ -14,21 +14,8 @@ layout(push_constant, scalar) uniform Push {
     uint total;
 } pc;
 
-const float TERRAIN_SLOPE_SCALE = 0.7;
-
-bool terrain_height_at(vec3 p_world, out float r_height) {
-    r_height = 0.0;
-    if (all(equal(uvec2(pc.terrain), uvec2(0u))) || pc.terrain.height_scale <= 0.0) return false;
-    const float spacing = pc.terrain.origin_spacing.w;
-    const vec2 s = (p_world.xz - pc.terrain.origin_spacing.xz) / spacing;
-    if (any(lessThan(s, vec2(0.0))) || s.x > float(pc.terrain.samples_x - 1u) || s.y > float(pc.terrain.samples_y - 1u)) return false;
-    float step;
-    r_height = pc.terrain.origin_spacing.y + terrain_height(pc.terrain, s, step);
-    return true;
-}
-
 void main() {
-    const uint i = gl_GlobalInvocationID.x;
+    const uint i = (gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x) * 64u + gl_LocalInvocationID.x;
     if (i >= pc.total) return;
     const uint r = pc.info.res;
     const uint per_level = r * r * r;
@@ -39,8 +26,8 @@ void main() {
     float d = pc.info.band;
     uint material = GSDF_EMPTY;
     float height;
-    if (terrain_height_at(gsdf_voxel_position(pc.info, level, v), height)) {
-        const float dt = (gsdf_voxel_position(pc.info, level, v).y - height) * TERRAIN_SLOPE_SCALE / voxel;
+    if (sdf_terrain_height(pc.terrain, gsdf_voxel_position(pc.info, level, v), height)) {
+        const float dt = (gsdf_voxel_position(pc.info, level, v).y - height) * SDF_TERRAIN_SLOPE_SCALE / voxel;
         if (dt < d) {
             d = dt;
             material = GSDF_TERRAIN;

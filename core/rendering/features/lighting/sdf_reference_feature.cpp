@@ -23,6 +23,10 @@ void SdfReferenceFeature::_create_trace_pass()
         b.read_buffer("DirectLight", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("GlobalSdf", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        if (b.graph->buffer_resource("Terrain") && b.graph->buffer_resource("TerrainHeights")) {
+            b.read_buffer("Terrain", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+            b.read_buffer("TerrainHeights", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        }
         b.write_image("SDF_History", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         b.write_image("SDF_Reference", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
@@ -33,6 +37,7 @@ void SdfReferenceFeature::_create_trace_pass()
         auto* light = cl.graph->buffer("DirectLight");
         auto* geometry = cl.graph->buffer("Geometry");
         auto* global = cl.graph->buffer("GlobalSdf");
+        auto* terrain = cl.graph->buffer("Terrain");
         if (!hist || !out || !camera || !light || !geometry || !global || !sdf || !pipe.pipeline) return;
         struct Push {
             VkDeviceAddress camera;
@@ -40,6 +45,7 @@ void SdfReferenceFeature::_create_trace_pass()
             VkDeviceAddress sdf;
             VkDeviceAddress info;
             VkDeviceAddress geometry;
+            VkDeviceAddress terrain;
             uint32_t history_slot;
             uint32_t out_slot;
             uint32_t sampler_index;
@@ -47,7 +53,7 @@ void SdfReferenceFeature::_create_trace_pass()
             uint32_t flags;
             uint32_t width;
             uint32_t height;
-        } pc{ camera->device_address, light->device_address, global->device_address, sdf->info_address(), geometry->device_address, hist->bindless_storage, out->bindless_storage, cl.dd->default_sampler.bindless_sampler, frame, flags, out->extent.width, out->extent.height };
+        } pc{ camera->device_address, light->device_address, global->device_address, sdf->info_address(), geometry->device_address, terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0, hist->bindless_storage, out->bindless_storage, cl.dd->default_sampler.bindless_sampler, frame, flags, out->extent.width, out->extent.height };
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         cl.dd->command_bind_pipeline(cl.cmd, pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);

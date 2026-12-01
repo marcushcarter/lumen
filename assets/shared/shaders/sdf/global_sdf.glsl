@@ -25,11 +25,18 @@ struct SdfItem {
     uint slot_base;
     uint tint;
     uint kind;
+    float scale;
+    float expand;
+    vec3 box_half;
     uint _pad0;
+    vec3 bounds_min;
     uint _pad1;
+    vec3 bounds_max;
+    uint _pad2;
 };
 
 layout(buffer_reference, scalar) readonly buffer SdfItemBuffer { SdfItem data[]; };
+layout(buffer_reference, scalar) readonly buffer SdfUintBuffer { uint data[]; };
 
 layout(buffer_reference, scalar) readonly buffer GlobalSdfInfo {
     vec4 level[GSDF_MAX_LEVELS];
@@ -38,6 +45,13 @@ layout(buffer_reference, scalar) readonly buffer GlobalSdfInfo {
     float band;
     uint item_count;
     SdfItemBuffer items;
+    SdfUintBuffer near_offsets;
+    SdfUintBuffer near_items;
+    vec4 near_origin;
+    uint near_res;
+    float near_margin;
+    uint _pad0;
+    uint _pad1;
 };
 
 uint mesh_sdf_voxel(MeshSdfBuffer p_data, uvec3 p_dims, uvec3 p_v) {
@@ -129,7 +143,7 @@ vec3 gsdf_normal(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, uint p_level, vec3
     return len > 1e-6 ? n / len : vec3(0.0, 1.0, 0.0);
 }
 
-const uint GSDF_TRACE_STEPS = 256u;
+const uint GSDF_TRACE_STEPS = 384u;
 const float GSDF_HIT_VOXELS = 0.15;
 const float GSDF_MIN_STEP_VOXELS = 0.15;
 

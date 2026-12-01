@@ -14,6 +14,7 @@
 #include "common/brdf.glsl"
 #include "common/tonemap.glsl"
 #include "sdf/global_sdf.glsl"
+#include "sdf/sdf_terrain.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -28,6 +29,7 @@ layout(push_constant, scalar) uniform Push {
     GlobalSdfBuffer sdf;
     GlobalSdfInfo info;
     GeometryBuffer geometry;
+    TerrainBuffer terrain;
     uint history_slot;
     uint out_slot;
     uint sampler_index;
@@ -37,12 +39,13 @@ layout(push_constant, scalar) uniform Push {
     uint height;
 } pc;
 
+#include "sdf/scene_trace.glsl"
+
 const uint FLAG_RESET = 1u << 0u;
 const uint FLAG_ALBEDO = 1u << 1u;
 const uint BOUNCES = 2u;
 const float HISTORY_MAX = 4096.0;
 const float RAY_FAR = 4096.0;
-const float OFFSET_VOXELS = 1.5;
 const float RADIANCE_MAX = 64.0;
 const float SPECULAR_PROB_MIN = 0.1;
 const float SPECULAR_PROB_MAX = 0.9;
@@ -81,22 +84,19 @@ vec3 cosine_dir(vec3 p_n, float p_u, float p_v) {
     return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + p_n * sqrt(max(1.0 - p_u, 0.0)));
 }
 
-void resolve_material(uint p_level, inout Vertex r_x) {
+void resolve_material(uint p_item, inout Vertex r_x) {
     r_x.base = EMPTY_ALBEDO;
     r_x.roughness = 1.0;
     r_x.metallic = 0.0;
-    const uint item = gsdf_item_at(pc.sdf, pc.info, p_level, r_x.position);
-    if (item == GSDF_TERRAIN) {
+    if (p_item == GSDF_TERRAIN) {
         r_x.base = GSDF_TERRAIN_ALBEDO;
         return;
     }
-    if (item >= pc.info.item_count) return;
-    SdfItem it = pc.info.items.data[item];
+    if (p_item >= pc.info.item_count) return;
+    SdfItem it = pc.info.items.data[p_item];
     uint slot = 0u;
     if (it.kind == GSDF_ITEM_MESH) {
-        const vec4 w = vec4(r_x.position, 1.0);
-        const vec3 local = vec3(dot(it.world_to_local[0], w), dot(it.world_to_local[1], w), dot(it.world_to_local[2], w));
-        const vec3 g = clamp(round((local - it.origin) / it.voxel), vec3(0.0), vec3(it.dims) - 1.0);
+        const vec3 g = clamp(round((item_local(it, r_x.position) - it.origin) / it.voxel), vec3(0.0), vec3(it.dims) - 1.0);
         slot = mesh_sdf_voxel(it.data, it.dims, uvec3(g)) >> 8u;
     }
     const Material m = pc.geometry.materials.data[slot_material(geometry_slot_entry(pc.geometry, it.slot_base, slot))];
@@ -108,13 +108,12 @@ void resolve_material(uint p_level, inout Vertex r_x) {
 }
 
 bool trace(vec3 p_origin, vec3 p_dir, out Vertex r_x) {
-    float t;
-    uint level;
-    if (!gsdf_trace(pc.sdf, pc.info, p_origin, p_dir, RAY_FAR, t, level)) return false;
-    r_x.position = p_origin + p_dir * t;
-    r_x.normal = gsdf_normal(pc.sdf, pc.info, level, r_x.position);
-    r_x.offset = pc.info.level[level].w * OFFSET_VOXELS;
-    resolve_material(level, r_x);
+    SceneHit hit;
+    if (!scene_trace(p_origin, p_dir, RAY_FAR, hit)) return false;
+    r_x.position = hit.position;
+    r_x.normal = hit.normal;
+    r_x.offset = hit.offset;
+    resolve_material(hit.item, r_x);
     return true;
 }
 
@@ -122,9 +121,8 @@ vec3 shade_sun(Vertex p_x, vec3 p_v) {
     const vec3 l = -pc.light.direction;
     const float n_dot_l = dot(p_x.normal, l);
     if (n_dot_l <= 0.0) return vec3(0.0);
-    float t;
-    uint level;
-    if (gsdf_trace(pc.sdf, pc.info, p_x.position + p_x.normal * p_x.offset, l, RAY_FAR, t, level)) return vec3(0.0);
+    SceneHit shadow;
+    if (scene_trace(p_x.position + p_x.normal * p_x.offset, l, RAY_FAR, shadow)) return vec3(0.0);
     const vec3 diffuse = p_x.base * (1.0 - p_x.metallic);
     const vec3 f0 = brdf_f0(p_x.base, p_x.metallic);
     const vec3 spec = brdf_specular(p_x.normal, p_v, l, f0, brdf_alpha(p_x.roughness, pc.light.angular_radius));

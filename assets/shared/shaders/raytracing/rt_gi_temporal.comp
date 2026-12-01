@@ -23,6 +23,8 @@ layout(push_constant, scalar) uniform Push {
     uint motion_index;
     uint slow_slot;
     uint fast_slot;
+    uint prev_moments_index;
+    uint moments_slot;
     uint flags;
     ivec2 full_size;
     ivec2 quarter_size;
@@ -33,6 +35,7 @@ const float SLOW_FRAMES = 64.0;
 const float FAST_FRAMES = 4.0;
 const float PLANE_TOLERANCE = 0.03;
 const float MIN_WEIGHT = 0.05;
+const float MOMENT_ALPHA = 0.2;
 
 void main() {
     const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
@@ -42,6 +45,7 @@ void main() {
     if (guide.x == GI_DEPTH_SKY) {
         imageStore(u_storage_rgba16f[pc.slow_slot], q, vec4(0.0));
         imageStore(u_storage_rgba16f[pc.fast_slot], q, vec4(0.0));
+        imageStore(u_storage_rgba16f[pc.moments_slot], q, vec4(0.0));
         return;
     }
     const vec4 s = texelFetch(u_textures[pc.sample_index], q, 0);
@@ -52,6 +56,7 @@ void main() {
 
     vec4 slow = vec4(0.0);
     vec4 fast = vec4(0.0);
+    vec2 moments = vec2(0.0);
     float weight = 0.0;
     if ((pc.flags & FLAG_HISTORY) != 0u) {
         const vec2 motion = texelFetch(u_textures[pc.motion_index], pg, 0).rg;
@@ -72,25 +77,32 @@ void main() {
             if (hs.a <= 0.0 || !gi_finite(hs) || !gi_finite(hf)) continue;
             slow += hs * bilinear[i];
             fast += hf * bilinear[i];
+            moments += texelFetch(u_textures[pc.prev_moments_index], t, 0).rg * bilinear[i];
             weight += bilinear[i];
         }
     }
     if (weight > MIN_WEIGHT) {
         slow /= weight;
         fast /= weight;
+        moments /= weight;
     } else {
         slow = vec4(0.0);
         fast = vec4(0.0);
     }
+    const bool moments_valid = weight > MIN_WEIGHT && slow.a > 0.0;
 
     if (sample_valid) {
         const float ns = min(slow.a + s.a, SLOW_FRAMES);
         const float nf = min(fast.a + s.a, FAST_FRAMES);
         slow = vec4(mix(slow.rgb, s.rgb, min(s.a / ns, 1.0)), ns);
         fast = vec4(mix(fast.rgb, s.rgb, min(s.a / nf, 1.0)), nf);
+        const float l = dot(s.rgb, GI_LUMA);
+        moments = moments_valid ? mix(moments, vec2(l, l * l), max(1.0 / ns, MOMENT_ALPHA)) : vec2(l, l * l);
     }
+    if (any(isnan(moments)) || any(isinf(moments))) moments = vec2(0.0);
     if (!gi_finite(slow)) slow = vec4(0.0);
     if (!gi_finite(fast)) fast = vec4(0.0);
     imageStore(u_storage_rgba16f[pc.slow_slot], q, slow);
     imageStore(u_storage_rgba16f[pc.fast_slot], q, fast);
+    imageStore(u_storage_rgba16f[pc.moments_slot], q, vec4(moments, 0.0, 0.0));
 }

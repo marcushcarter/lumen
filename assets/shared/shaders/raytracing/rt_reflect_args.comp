@@ -1,0 +1,26 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+
+#define RF_TILES
+#include "raytracing/rt_reflect_common.glsl"
+
+layout(local_size_x = 1) in;
+
+layout(push_constant, scalar) uniform Push {
+    RfRayBuffer rays;
+    uint budget;
+    uint frame;
+} pc;
+
+const uint GROUP = 64u;
+
+void main() {
+    const uint count = pc.rays.count;
+    const uint stride = max((count + pc.budget - 1u) / pc.budget, 1u);
+    const uint phase = pc.frame % stride;
+    const uint n = count > phase ? (count - phase + stride - 1u) / stride : 0u;
+    pc.rays.stride = stride;
+    pc.rays.phase = phase;
+    pc.rays.args = uvec4((n + GROUP - 1u) / GROUP, 1u, 1u, n);
+}

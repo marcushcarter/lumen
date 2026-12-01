@@ -572,6 +572,8 @@ void Viewport::_draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size)
         ctx.render_path->debug.view = (uint32_t)std::clamp(view.debug_view, 0, DEBUG_VIEW_COUNT - 1);
         if (ctx.render_path->rt_gi.enabled != view.ray_tracing) ctx.render_path->rt_gi.written = false;
         ctx.render_path->rt_gi.enabled = view.ray_tracing;
+        if (ctx.render_path->rt_reflection.enabled != view.ray_tracing) ctx.render_path->rt_reflection.written = false;
+        ctx.render_path->rt_reflection.enabled = view.ray_tracing;
         ctx.render_path->rt_reference.enabled = view.ray_tracing;
     }
 }

@@ -20,11 +20,13 @@ struct RtGiFeature : Feature
     RenderGraph::Pass temporal_pass;
     RenderGraph::Pass clamp_pass;
     RenderGraph::Pass filter_pass;
+    RenderGraph::Pass capture_pass;
     drivers::DeviceDriverVulkan::Pipeline trace_sw_pipe;
     drivers::DeviceDriverVulkan::Pipeline trace_hw_pipe;
     drivers::DeviceDriverVulkan::Pipeline temporal_pipe;
     drivers::DeviceDriverVulkan::Pipeline clamp_pipe;
     drivers::DeviceDriverVulkan::Pipeline filter_pipe;
+    drivers::DeviceDriverVulkan::Pipeline capture_pipe;
     drivers::DeviceDriverVulkan::Pipeline surfel_maintain_pipe;
     drivers::DeviceDriverVulkan::Pipeline surfel_spawn_pipe;
     drivers::DeviceDriverVulkan::Pipeline surfel_entities_pipe;
@@ -43,20 +45,33 @@ struct RtGiFeature : Feature
     drivers::DeviceDriverVulkan::Image slow[2];
     drivers::DeviceDriverVulkan::Image fast[2];
     drivers::DeviceDriverVulkan::Image guide[2];
+    drivers::DeviceDriverVulkan::Image moments[2];
+    drivers::DeviceDriverVulkan::Image prev_color;
     std::vector<std::pair<uint64_t, drivers::DeviceDriverVulkan::Image>> retired;
     uint32_t parity = 0;
     uint32_t frame = 0;
     bool written = false;
     bool valid = false;
+    bool captured = false;
+    bool color_ready = false;
+    bool active = false;
 
     void _create_passes();
     void _create_surfel_passes();
     void _histories_fit(RenderGraph& g);
+    void _prev_color_fit(RenderGraph& g);
     void _collect(uint64_t p_epoch, bool p_all);
 
     Error create_resources() override;
     Error create_pipelines() override;
     void destroy_resources() override;
+    void build(RenderGraph& g) override;
+};
+
+struct RtGiCaptureFeature : Feature
+{
+    RtGiFeature* owner = nullptr;
+
     void build(RenderGraph& g) override;
 };
 

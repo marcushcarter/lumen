@@ -17,20 +17,25 @@ layout(push_constant, scalar) uniform Push {
     CameraBuffer camera;
     uint in_index;
     uint guide_index;
+    uint moments_index;
     uint out_slot;
     ivec2 quarter_size;
     ivec2 full_size;
 } pc;
 
+const int RADIUS_MIN = 1;
 const int RADIUS = 3;
+const int RADIUS_MAX = 4;
 const int FRESH_RADIUS = 5;
+const float NOISE_LOW = 0.1;
+const float NOISE_HIGH = 0.5;
+const float LUMA_SIGMA = 4.0;
+const float LUMA_SIGMA_FLOOR = 1e-3;
 const float SIGMA = 2.0;
 const float FRESH_SIGMA = 3.5;
 const float SETTLED_FRAMES = 8.0;
 const float PLANE_TOLERANCE = 0.02;
 const float NORMAL_POWER = 16.0;
-const float LUMA_TOLERANCE = 1.0;
-const float LUMA_FLOOR = 0.02;
 const float HISTORY_WEIGHT_MAX = 16.0;
 
 void main() {
@@ -45,14 +50,30 @@ void main() {
     }
     const bool center_valid = center.a > 0.0;
     const bool fresh = !center_valid || center.a < SETTLED_FRAMES;
-    const int radius = fresh ? FRESH_RADIUS : RADIUS;
+    const float center_luma = dot(center.rgb, GI_LUMA);
+    float variance = 0.0;
+    float vw = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            const ivec2 t = clamp(q + ivec2(x, y), ivec2(0), pc.quarter_size - 1);
+            if (texelFetch(u_textures[pc.guide_index], t, 0).x == GI_DEPTH_SKY) continue;
+            const vec2 m = texelFetch(u_textures[pc.moments_index], t, 0).rg;
+            const float k = (x == 0 && y == 0) ? 4.0 : ((x == 0 || y == 0) ? 2.0 : 1.0);
+            variance += max(m.y - m.x * m.x, 0.0) * k;
+            vw += k;
+        }
+    }
+    variance = vw > 0.0 ? variance / (vw * max(center.a, 1.0)) : 0.0;
+    const float deviation = sqrt(variance);
+    const float noise = deviation / max(center_luma, LUMA_SIGMA_FLOOR);
+    const int radius = fresh ? FRESH_RADIUS : (noise < NOISE_LOW ? RADIUS_MIN : (noise < NOISE_HIGH ? RADIUS : RADIUS_MAX));
+    const float luma_sigma = LUMA_SIGMA * deviation + LUMA_SIGMA_FLOOR;
     const float sigma = fresh ? FRESH_SIGMA : SIGMA;
     const float inv_sigma2 = 1.0 / (2.0 * sigma * sigma);
     const vec3 n = gbuffer_decode_normal(guide.yz);
     const mat4 inv_vp = pc.camera.inv_view_proj;
     const vec3 cam = pc.camera.position.xyz;
     const vec3 pos = gi_world_position(inv_vp, cam, gi_guide_pixel(q, guide.w, pc.full_size), guide.x, pc.full_size);
-    const float center_luma = dot(center.rgb, GI_LUMA);
 
     vec3 sum = vec3(0.0);
     float wsum = 0.0;
@@ -72,7 +93,7 @@ void main() {
             float wl = 1.0;
             if (!fresh) {
                 const float tap_luma = dot(v.rgb, GI_LUMA);
-                wl = exp(-abs(tap_luma - center_luma) / (LUMA_TOLERANCE * max(center_luma, tap_luma) + LUMA_FLOOR));
+                wl = exp(-abs(tap_luma - center_luma) / luma_sigma);
             }
             const float w = exp(-float(x * x + y * y) * inv_sigma2) * wd * wn * wl * min(v.a, HISTORY_WEIGHT_MAX);
             sum += v.rgb * w;

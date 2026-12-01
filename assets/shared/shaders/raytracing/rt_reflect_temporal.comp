@@ -1,0 +1,154 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#define RF_TILES
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "raytracing/rt_gi_common.glsl"
+#include "raytracing/rt_reflect_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    RfTileBuffer tiles;
+    uint sample_index;
+    uint guide_index;
+    uint prev_guide_index;
+    uint prev_history_index;
+    uint motion_index;
+    uint history_slot;
+    uint flags;
+    ivec2 full_size;
+    ivec2 half_size;
+} pc;
+
+const uint FLAG_HISTORY = 1u << 0u;
+const float FRAMES_MIN = 12.0;
+const float FRAMES_MAX = 32.0;
+const float VIRTUAL_ROUGH = 0.3;
+const float ROUGH_TOLERANCE = 0.1;
+const float CLAMP_MIN = 1.0;
+const float CLAMP_MAX = 3.0;
+const float CLAMP_REL = 0.05;
+const float MIN_WEIGHT = 0.05;
+const float SHARP_ROUGH = 0.15;
+const float FULL_WEIGHT = 0.999;
+
+bool history_tap(ivec2 p_t, float p_linear, vec3 p_n, float p_rough, out vec4 r_history) {
+    r_history = vec4(0.0);
+    if (any(lessThan(p_t, ivec2(0))) || any(greaterThanEqual(p_t, pc.half_size))) return false;
+    const vec4 g = texelFetch(u_textures[pc.prev_guide_index], p_t, 0);
+    if (g.x == GI_DEPTH_SKY || !rf_guide_traced(g.w)) return false;
+    if (abs(g.x - p_linear) > p_linear * GI_SAME_DEPTH || dot(gbuffer_decode_normal(g.yz), p_n) < GI_SAME_NORMAL) return false;
+    if (abs(rf_guide_roughness(g.w) - p_rough) > ROUGH_TOLERANCE) return false;
+    r_history = texelFetch(u_textures[pc.prev_history_index], p_t, 0);
+    return r_history.a > 0.0 && gi_finite(r_history);
+}
+
+vec4 catmull_rom(float p_f) {
+    return vec4(p_f * (-0.5 + p_f * (1.0 - 0.5 * p_f)), 1.0 + p_f * p_f * (-2.5 + 1.5 * p_f), p_f * (0.5 + p_f * (2.0 - 1.5 * p_f)), p_f * p_f * (-0.5 + 0.5 * p_f));
+}
+
+bool history_at(vec2 p_prev_uv, float p_linear, vec3 p_n, float p_rough, out vec4 r_history) {
+    r_history = vec4(0.0);
+    const vec2 hq = p_prev_uv * vec2(pc.full_size) * 0.5 - 0.5;
+    const ivec2 base = ivec2(floor(hq));
+    const vec2 f = hq - vec2(base);
+    const vec4 bilinear = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    const ivec2 offsets[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
+    float weight = 0.0;
+    for (int i = 0; i < 4; i++) {
+        vec4 hs;
+        if (!history_tap(base + offsets[i], p_linear, p_n, p_rough, hs)) continue;
+        r_history += hs * bilinear[i];
+        weight += bilinear[i];
+    }
+    if (weight <= MIN_WEIGHT) return false;
+    r_history /= weight;
+    if (p_rough >= SHARP_ROUGH || weight < FULL_WEIGHT) return true;
+    const vec4 wx = catmull_rom(f.x);
+    const vec4 wy = catmull_rom(f.y);
+    vec3 sharp = vec3(0.0);
+    for (int y = 0; y < 4; y++) {
+        for (int x = 0; x < 4; x++) {
+            vec4 hs;
+            if (!history_tap(base + ivec2(x - 1, y - 1), p_linear, p_n, p_rough, hs)) return true;
+            sharp += hs.rgb * (wx[x] * wy[y]);
+        }
+    }
+    r_history.rgb = max(sharp, vec3(0.0));
+    return true;
+}
+
+void main() {
+    const ivec2 h = rf_tile_pixel(pc.tiles);
+    if (any(greaterThanEqual(h, pc.half_size))) return;
+
+    const vec4 guide = texelFetch(u_textures[pc.guide_index], h, 0);
+    if (guide.x == GI_DEPTH_SKY || !rf_guide_traced(guide.w)) {
+        imageStore(u_storage_rgba16f[pc.history_slot], h, vec4(0.0));
+        return;
+    }
+    const vec4 s = texelFetch(u_textures[pc.sample_index], h, 0);
+    const bool sample_valid = s.a >= 0.0 && gi_finite(s);
+    const vec3 n = gbuffer_decode_normal(guide.yz);
+    const float rough = rf_guide_roughness(guide.w);
+    const ivec2 pg = rf_guide_pixel(h, guide.w, pc.full_size);
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 pos = gi_world_position(pc.camera.inv_view_proj, cam, pg, guide.x, pc.full_size);
+
+    vec4 history = vec4(0.0);
+    bool found = false;
+    if ((pc.flags & FLAG_HISTORY) != 0u) {
+        if (sample_valid && rough < VIRTUAL_ROUGH) {
+            const vec3 virtual_pos = pos + normalize(pos - cam) * s.a;
+            const vec4 clip = pc.camera.prev_view_proj * vec4(virtual_pos, 1.0);
+            if (clip.w > 0.0) found = history_at(clip.xy / clip.w * 0.5 + 0.5, guide.x, n, rough, history);
+        }
+        if (!found) {
+            const vec2 motion = texelFetch(u_textures[pc.motion_index], pg, 0).rg;
+            found = history_at((vec2(pg) + 0.5) / vec2(pc.full_size) - motion, guide.x, n, rough, history);
+        }
+    }
+
+    if (found) {
+        vec3 m1 = vec3(0.0);
+        vec3 m2 = vec3(0.0);
+        float count = 0.0;
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                const ivec2 t = h + ivec2(x, y);
+                if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.half_size))) continue;
+                if (!rf_guide_traced(texelFetch(u_textures[pc.guide_index], t, 0).w)) continue;
+                const vec4 st = texelFetch(u_textures[pc.sample_index], t, 0);
+                if (st.a < 0.0 || !gi_finite(st)) continue;
+                m1 += st.rgb;
+                m2 += st.rgb * st.rgb;
+                count += 1.0;
+            }
+        }
+        if (count >= 2.0) {
+            m1 /= count;
+            m2 /= count;
+            const float k = mix(CLAMP_MIN, CLAMP_MAX, clamp(rough / RF_ROUGH_MAX, 0.0, 1.0));
+            const vec3 extent = k * sqrt(max(m2 - m1 * m1, vec3(0.0))) + m1 * CLAMP_REL;
+            history.rgb = clamp(history.rgb, m1 - extent, m1 + extent);
+        }
+    }
+
+    const float frames_max = mix(FRAMES_MIN, FRAMES_MAX, clamp(rough / RF_ROUGH_MAX, 0.0, 1.0));
+    vec4 result = found ? vec4(history.rgb, min(history.a, frames_max)) : vec4(0.0);
+    if (sample_valid) {
+        const float frames = min(result.a + 1.0, frames_max);
+        result = vec4(mix(result.rgb, s.rgb, 1.0 / frames), frames);
+    }
+    if (!gi_finite(result)) result = vec4(0.0);
+    imageStore(u_storage_rgba16f[pc.history_slot], h, result);
+}

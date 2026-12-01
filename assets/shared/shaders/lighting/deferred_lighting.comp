@@ -12,6 +12,7 @@
 #include "common/shading_tiles.glsl"
 #include "common/sky.glsl"
 #include "common/brdf.glsl"
+#include "raytracing/rt_reflect_common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -48,6 +49,8 @@ layout(push_constant, scalar) uniform Push {
     uint gi_index;
     uint gi_guide_index;
     uint surface_index;
+    uint rf_index;
+    uint rf_guide_index;
 } pc;
 
 const uint GI_NONE = 0xFFFFFFFFu;
@@ -56,18 +59,50 @@ const float GI_NORMAL_POWER = 8.0;
 const float GI_MIN_WEIGHT = 1e-3;
 const float GI_SETTLED_FRAMES = 8.0;
 const float GI_MIN_CONFIDENCE = 0.05;
+const float RF_NORMAL_POWER = 16.0;
 
-vec3 gi_tap_position(ivec2 p_q, float p_w, float p_linear) {
-    const uint cell = uint(p_w + 0.5) & 15u;
+vec3 tap_position(ivec2 p_pixel, float p_linear) {
     const ivec2 full = ivec2(pc.width, pc.height);
-    const ivec2 pixel = min(p_q * 4 + ivec2(cell & 3u, cell >> 2u), full - 1);
-    const vec2 ndc = (vec2(pixel) + 0.5) * (2.0 / vec2(full)) - 1.0;
+    const vec2 ndc = (vec2(p_pixel) + 0.5) * (2.0 / vec2(full)) - 1.0;
     const vec4 h = pc.camera.inv_view_proj * vec4(ndc, 0.5, 1.0);
     const vec4 c = pc.camera.inv_view_proj * vec4(0.0, 0.0, 0.5, 1.0);
     const vec3 cam = pc.camera.position.xyz;
     const vec3 dir = normalize(h.xyz / h.w - cam);
     const vec3 forward = normalize(c.xyz / c.w - cam);
     return cam + dir * (p_linear / max(dot(dir, forward), 1e-4));
+}
+
+vec3 gi_tap_position(ivec2 p_q, float p_w, float p_linear) {
+    const uint cell = uint(p_w + 0.5) & 15u;
+    return tap_position(min(p_q * 4 + ivec2(cell & 3u, cell >> 2u), ivec2(pc.width, pc.height) - 1), p_linear);
+}
+
+bool rf_upsample(ivec2 p_pixel, float p_depth, vec3 p_world, vec3 p_n, out vec3 r_radiance) {
+    r_radiance = vec3(0.0);
+    const ivec2 size = textureSize(u_textures[nonuniformEXT(pc.rf_index)], 0);
+    const ivec2 full = ivec2(pc.width, pc.height);
+    const vec2 hp = (vec2(p_pixel) + 0.5) * 0.5 - 0.5;
+    const ivec2 base = ivec2(floor(hp));
+    const vec2 f = hp - vec2(base);
+    const vec4 bilinear = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    const ivec2 offsets[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
+    float wsum = 0.0;
+    for (int i = 0; i < 4; i++) {
+        const ivec2 t = clamp(base + offsets[i], ivec2(0), size - 1);
+        const vec4 g = texelFetch(u_textures[nonuniformEXT(pc.rf_guide_index)], t, 0);
+        if (g.x == 0.0 || !rf_guide_traced(g.w)) continue;
+        const vec4 tap = texelFetch(u_textures[nonuniformEXT(pc.rf_index)], t, 0);
+        if (tap.a <= 0.0) continue;
+        const float diff = abs(dot(p_n, tap_position(rf_guide_pixel(t, g.w, full), g.x) - p_world));
+        const float wd = max(1.0 - diff / (p_depth * GI_PLANE_TOLERANCE), 0.0);
+        const float wn = pow(max(dot(gbuffer_decode_normal(g.yz), p_n), 0.0), RF_NORMAL_POWER);
+        const float w = bilinear[i] * wd * wn;
+        r_radiance += tap.rgb * w;
+        wsum += w;
+    }
+    if (wsum <= GI_MIN_WEIGHT) return false;
+    r_radiance /= wsum;
+    return true;
 }
 
 vec3 gi_upsample(ivec2 p_pixel, float p_depth, vec3 p_world, vec3 p_n) {
@@ -292,12 +327,14 @@ void main() {
     }
     vec3 direct = vec3(0.0);
     if (n_dot_l > 0.0 && shadow > 0.0) direct = (diffuse / PI + brdf_specular(n, v, l, f0, brdf_alpha(roughness, pc.direct_light.angular_radius))) * pc.direct_light.illuminance * n_dot_l * shadow;
+    const float linear_depth = pc.camera.near_z * pc.camera.far_z / (depth * (pc.camera.far_z - pc.camera.near_z) + pc.camera.near_z);
     vec3 irradiance = sky_ambient(n);
-    if (pc.gi_index != GI_NONE) {
-        const float linear_depth = pc.camera.near_z * pc.camera.far_z / (depth * (pc.camera.far_z - pc.camera.near_z) + pc.camera.near_z);
-        irradiance = gi_upsample(p, linear_depth, world, n);
-    }
-    const vec3 ambient = (diffuse + brdf_env(f0, roughness, n_dot_v)) * irradiance;
+    if (pc.gi_index != GI_NONE) irradiance = gi_upsample(p, linear_depth, world, n);
+    vec3 specular_light = irradiance;
+    const float rf = pc.rf_index != GI_NONE ? rf_weight(roughness, metallic) : 0.0;
+    vec3 reflected;
+    if (rf > 0.0 && rf_upsample(p, linear_depth, world, n, reflected)) specular_light = mix(irradiance, reflected, rf);
+    const vec3 ambient = diffuse * irradiance + brdf_env(f0, roughness, n_dot_v) * specular_light;
     vec3 color = (direct + ambient) * pc.camera.pre_exposure;
     imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(min(color, vec3(HDR_MAX)), 1.0));
 }

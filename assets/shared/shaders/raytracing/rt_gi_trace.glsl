@@ -51,12 +51,13 @@ layout(push_constant, scalar) uniform Push {
     uint frame;
     uint flags;
     ivec2 full_size;
-    ivec2 quarter_size;
+    uint prev_color_index;
 } pc;
 
 #include "raytracing/rt_trace.glsl"
 #include "raytracing/rt_gi_sun.glsl"
 #include "raytracing/rt_gi_surfel.glsl"
+#include "raytracing/rt_screen_reuse.glsl"
 
 const float ON_SCREEN_DEPTH = 0.05;
 
@@ -88,6 +89,26 @@ const uint YOUNG_SAMPLES = 1u;
 const float NEW_FRAMES = 1.0;
 const float YOUNG_FRAMES = 8.0;
 
+vec3 shade_bounce(Surface p_s, uint p_instance, inout uint r_seed, inout float r_fallbacks) {
+    const vec3 to_sun = -pc.light.direction;
+    const vec3 camera = pc.camera.position.xyz;
+    vec3 radiance = sun_light_gi(p_s.position, p_s.normal, p_s.albedo);
+    vec3 cached;
+    if (surfel_lookup(p_s.position, p_s.normal, surfel_cacheable(p_instance) && !on_screen(p_s.position), cached)) return radiance + p_s.albedo * cached;
+    r_fallbacks += 1.0;
+    const vec3 dir2 = cosine_dir(p_s.normal, rand(r_seed), rand(r_seed));
+    const float bias2 = RAY_BIAS + RAY_BIAS_DISTANCE * distance(p_s.position, camera);
+    const vec3 origin2 = p_s.position + p_s.normal * bias2;
+    RtHit hit2;
+    if (!trace_min(origin2, dir2, ray_tmin(p_s.position), RAY_FAR, false, hit2)) {
+        radiance += p_s.albedo * sky_radiance(dir2, to_sun, pc.light.angular_radius, false);
+    } else {
+        const Surface s2 = surface(origin2, dir2, hit2);
+        if (!s2.back) radiance += p_s.albedo * sun_light_gi(s2.position, s2.normal, s2.albedo);
+    }
+    return radiance;
+}
+
 vec3 bounce(vec3 p_position, vec3 p_normal, vec3 p_dir, inout uint r_seed, inout float r_fallbacks) {
     const vec3 to_sun = -pc.light.direction;
     const vec3 camera = pc.camera.position.xyz;
@@ -103,26 +124,16 @@ vec3 bounce(vec3 p_position, vec3 p_normal, vec3 p_dir, inout uint r_seed, inout
         s = surface(retry, p_dir, hit);
     }
     if (s.back) return vec3(0.0);
-    vec3 radiance = sun_light_gi(s.position, s.normal, s.albedo);
-    vec3 cached;
-    if (surfel_lookup(s.position, s.normal, surfel_cacheable(hit.instance) && !on_screen(s.position), cached)) return radiance + s.albedo * cached;
-    r_fallbacks += 1.0;
-    const vec3 dir2 = cosine_dir(s.normal, rand(r_seed), rand(r_seed));
-    const float bias2 = RAY_BIAS + RAY_BIAS_DISTANCE * distance(s.position, camera);
-    const vec3 origin2 = s.position + s.normal * bias2;
-    RtHit hit2;
-    if (!trace_min(origin2, dir2, ray_tmin(s.position), RAY_FAR, false, hit2)) {
-        radiance += s.albedo * sky_radiance(dir2, to_sun, pc.light.angular_radius, false);
-    } else {
-        const Surface s2 = surface(origin2, dir2, hit2);
-        if (!s2.back) radiance += s.albedo * sun_light_gi(s2.position, s2.normal, s2.albedo);
-    }
-    return radiance;
+    vec3 prev;
+    const float reuse = screen_reuse(s.position, s.normal, prev);
+    if (reuse >= 1.0) return prev;
+    return mix(shade_bounce(s, hit.instance, r_seed, r_fallbacks), prev, reuse);
 }
 
 void main() {
     const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
-    if (any(greaterThanEqual(q, pc.quarter_size))) return;
+    const ivec2 quarter_size = min(imageSize(u_storage_rgba16f[pc.guide_slot]), imageSize(u_storage_rgba16f[pc.sample_slot]));
+    if (any(greaterThanEqual(q, quarter_size))) return;
 
     ivec2 pg = min(q * 4 + ivec2(1, 1), pc.full_size - 1);
     float dg = 0.0;
@@ -163,7 +174,7 @@ void main() {
         const vec2 motion = texelFetch(u_textures[pc.motion_index], pg, 0).rg;
         const vec2 prev_uv = (vec2(pg) + 0.5) / vec2(pc.full_size) - motion;
         const ivec2 pq = ivec2(floor(prev_uv * vec2(pc.full_size) * 0.25));
-        if (all(greaterThanEqual(pq, ivec2(0))) && all(lessThan(pq, pc.quarter_size))) {
+        if (all(greaterThanEqual(pq, ivec2(0))) && all(lessThan(pq, quarter_size))) {
             const vec4 prev_guide = texelFetch(u_textures[pc.prev_guide_index], pq, 0);
             if (prev_guide.x != GI_DEPTH_SKY && abs(prev_guide.x - guide_linear) <= guide_linear * GI_SAME_DEPTH && dot(gbuffer_decode_normal(prev_guide.yz), guide_normal) >= GI_SAME_NORMAL) history = texelFetch(u_textures[pc.prev_slow_index], pq, 0).a;
         }

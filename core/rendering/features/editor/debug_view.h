@@ -83,6 +83,8 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "RT GI Temporal", &DV_CAT_GI, "GI_RtAccum", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "RT GI Filtered", &DV_CAT_GI, "GI_RtFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "RT GI History Length", &DV_CAT_GI, "GI_RtAccum", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "RT Reflections", &DV_CAT_GI, "RF_Final", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "RT Reflection History Length", &DV_CAT_GI, "RF_Final", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Surfels", &DV_CAT_GI, "G_Normal", DebugViewOp::SURFELS, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH | DebugViewInputs::LIT | DebugViewInputs::SURFELS },
     { nullptr, "Surfel Irradiance", &DV_CAT_GI, "G_Normal", DebugViewOp::SURFEL_IRRADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH | DebugViewInputs::LIT | DebugViewInputs::SURFELS },
     { nullptr, "Surfel Variance", &DV_CAT_GI, "G_Normal", DebugViewOp::SURFEL_VARIANCE, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH | DebugViewInputs::LIT | DebugViewInputs::SURFELS },

@@ -35,6 +35,10 @@ void LightingFeature::_create_lighting_pass()
             b.read_image("GI_RtFinal", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
             b.read_image("GI_RtGuide", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
+        if (b.graph->image_resource("RF_Final") && b.graph->image_resource("RF_Guide")) {
+            b.read_image("RF_Final", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            b.read_image("RF_Guide", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        }
         b.write_image("SceneColor", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     lighting_pass.execute = [this](RenderGraph::CommandList& cl) {
@@ -66,11 +70,17 @@ void LightingFeature::_create_lighting_pass()
             uint32_t gi_index;
             uint32_t gi_guide_index;
             uint32_t surface_index;
+            uint32_t rf_index;
+            uint32_t rf_guide_index;
         } pc{};
         auto* gi = cl.graph->image("GI_RtFinal");
         auto* gi_guide = cl.graph->image("GI_RtGuide");
         pc.gi_index = gi && gi_guide ? gi->bindless_sampled : UINT32_MAX;
         pc.gi_guide_index = gi && gi_guide ? gi_guide->bindless_sampled : UINT32_MAX;
+        auto* rf = cl.graph->image("RF_Final");
+        auto* rf_guide = cl.graph->image("RF_Guide");
+        pc.rf_index = rf && rf_guide ? rf->bindless_sampled : UINT32_MAX;
+        pc.rf_guide_index = rf && rf_guide ? rf_guide->bindless_sampled : UINT32_MAX;
         auto* surface = cl.graph->image("G_Surface");
         pc.surface_index = surface ? surface->bindless_sampled : UINT32_MAX;
         auto* heightfield_info = cl.graph->buffer("SunHeightfieldInfo");

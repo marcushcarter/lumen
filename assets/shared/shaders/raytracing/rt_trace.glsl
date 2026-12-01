@@ -10,6 +10,7 @@ const float RAY_TMIN = 0.05;
 const float RAY_TMIN_DISTANCE = 0.006;
 
 float g_tmin = 0.0;
+float g_lod_bias = 0.0;
 
 
 uint hash(uint p_x) {
@@ -315,7 +316,7 @@ Surface surface(vec3 p_o, vec3 p_d, RtHit p_hit) {
     if (material_two_sided(m)) s.back = false;
     if (m.base_tex != TEXTURE_NONE) {
         const vec2 uv = decode_uv(mesh.attributes.data[i0].y, mesh.uv_min, mesh.uv_extent) * w.x + decode_uv(mesh.attributes.data[i1].y, mesh.uv_min, mesh.uv_extent) * w.y + decode_uv(mesh.attributes.data[i2].y, mesh.uv_min, mesh.uv_extent) * w.z;
-        const float lod = max(log2(max(p_hit.t, 1e-3)) + TEXTURE_LOD_BIAS, 0.0);
+        const float lod = max(log2(max(p_hit.t, 1e-3)) + TEXTURE_LOD_BIAS + g_lod_bias, 0.0);
         s.base *= textureLod(sampler2D(u_textures[nonuniformEXT(m.base_tex)], u_samplers[pc.sampler_index]), uv, lod).rgb;
     }
     s.albedo = s.base * (1.0 - s.metallic);

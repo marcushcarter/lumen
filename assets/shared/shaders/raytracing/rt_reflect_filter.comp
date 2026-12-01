@@ -1,0 +1,88 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#define RF_TILES
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "raytracing/rt_gi_common.glsl"
+#include "raytracing/rt_reflect_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    RfTileBuffer tiles;
+    uint history_index;
+    uint guide_index;
+    uint out_slot;
+    ivec2 full_size;
+    ivec2 half_size;
+} pc;
+
+const float RADIUS_MAX = 3.0;
+const float RADIUS_MIN = 1.0;
+const float FRESH_FRAMES = 4.0;
+const float PLANE_TOLERANCE = 0.02;
+const float NORMAL_POWER = 32.0;
+const float ROUGH_TOLERANCE = 0.1;
+const float HISTORY_WEIGHT_MAX = 16.0;
+
+void main() {
+    const ivec2 h = rf_tile_pixel(pc.tiles);
+    if (any(greaterThanEqual(h, pc.half_size))) return;
+
+    const vec4 guide = texelFetch(u_textures[pc.guide_index], h, 0);
+    if (guide.x == GI_DEPTH_SKY || !rf_guide_traced(guide.w)) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(0.0));
+        return;
+    }
+    const vec4 center = texelFetch(u_textures[pc.history_index], h, 0);
+    const float rough = rf_guide_roughness(guide.w);
+    float radius_f = max(RADIUS_MAX * clamp(rough / RF_ROUGH_MAX, 0.0, 1.0), RADIUS_MIN);
+    if (center.a < FRESH_FRAMES) radius_f += 1.0;
+    const int radius = int(radius_f + 0.5);
+    if (radius == 0) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, center);
+        return;
+    }
+
+    const float sigma = max(radius_f * 0.6, 0.5);
+    const float inv_sigma2 = 1.0 / (2.0 * sigma * sigma);
+    const vec3 n = gbuffer_decode_normal(guide.yz);
+    const mat4 inv_vp = pc.camera.inv_view_proj;
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 pos = gi_world_position(inv_vp, cam, rf_guide_pixel(h, guide.w, pc.full_size), guide.x, pc.full_size);
+
+    vec3 sum = vec3(0.0);
+    float wsum = 0.0;
+    float frames = 0.0;
+    for (int y = -radius; y <= radius; y++) {
+        for (int x = -radius; x <= radius; x++) {
+            const ivec2 t = h + ivec2(x, y);
+            if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.half_size))) continue;
+            const vec4 g = texelFetch(u_textures[pc.guide_index], t, 0);
+            if (g.x == GI_DEPTH_SKY || !rf_guide_traced(g.w)) continue;
+            if (abs(rf_guide_roughness(g.w) - rough) > ROUGH_TOLERANCE) continue;
+            const vec4 v = texelFetch(u_textures[pc.history_index], t, 0);
+            if (v.a <= 0.0) continue;
+            const vec3 tp = gi_world_position(inv_vp, cam, rf_guide_pixel(t, g.w, pc.full_size), g.x, pc.full_size);
+            const float wd = gi_plane_weight(pos, n, tp, guide.x, PLANE_TOLERANCE);
+            if (wd <= 0.0) continue;
+            const float wn = pow(max(dot(gbuffer_decode_normal(g.yz), n), 0.0), NORMAL_POWER);
+            const float w = exp(-float(x * x + y * y) * inv_sigma2) * wd * wn * min(v.a, HISTORY_WEIGHT_MAX);
+            sum += v.rgb * w;
+            frames += v.a * w;
+            wsum += w;
+        }
+    }
+
+    vec4 result = center;
+    if (wsum > 1e-6) result = vec4(sum / wsum, center.a > 0.0 ? center.a : frames / wsum);
+    imageStore(u_storage_rgba16f[pc.out_slot], h, result);
+}

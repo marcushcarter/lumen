@@ -12,6 +12,8 @@ struct ThumbnailRenderPath : SceneRenderPath
     void _register_features() override {
         SceneRenderPath::_register_features();
         features.erase(std::remove(features.begin(), features.end(), &rt_gi), features.end());
+        features.erase(std::remove(features.begin(), features.end(), &rt_reflection), features.end());
+        features.erase(std::remove(features.begin(), features.end(), &rt_gi_capture), features.end());
         features.push_back(&capture);
     }
 };

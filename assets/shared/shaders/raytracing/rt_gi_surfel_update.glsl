@@ -40,6 +40,7 @@ layout(push_constant, scalar) uniform Push {
     uint shadow_sampler_index;
     uint sampler_index;
     uint frame;
+    uint player_shadow_index;
 } pc;
 
 #include "raytracing/rt_trace.glsl"

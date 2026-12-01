@@ -43,12 +43,24 @@ bool cascade_visibility(vec3 p_world, vec3 p_n, out float r_lit) {
     return false;
 }
 
+float player_visibility(vec3 p_world, vec3 p_n) {
+    if (pc.player_shadow_index == SHADOW_MAP_NONE) return 1.0;
+    const vec4 params = pc.light.player_shadow_params;
+    const vec4 h = pc.light.player_shadow_view_proj * vec4(p_world + p_n * params.x, 1.0);
+    if (h.w <= 0.0) return 1.0;
+    const vec3 s = h.xyz / h.w;
+    const vec2 uv = s.xy * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || s.z <= 0.0 || s.z >= 1.0) return 1.0;
+    return texture(sampler2DShadow(u_textures[nonuniformEXT(pc.player_shadow_index)], u_shadow_samplers[nonuniformEXT(pc.shadow_sampler_index)]), vec3(uv, s.z - params.y));
+}
+
 vec3 sun_light_gi(vec3 p_position, vec3 p_normal, vec3 p_albedo) {
     const vec3 l = -pc.light.direction;
     const float n_dot_l = dot(p_normal, l);
     if (n_dot_l <= 0.0) return vec3(0.0);
     float lit;
     if (!cascade_visibility(p_position, p_normal, lit)) return sun_light(p_position, p_normal, p_albedo);
+    lit = min(lit, player_visibility(p_position, p_normal));
     if (lit <= 0.0) return vec3(0.0);
     if (terrain_present()) {
         const float bias = RAY_BIAS + RAY_BIAS_DISTANCE * distance(p_position, pc.camera.position.xyz);

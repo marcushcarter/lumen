@@ -1,0 +1,112 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "raytracing/rt_gi_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 1, rg16f) uniform writeonly image2D u_storage_rg16f[];
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    uint sample_index;
+    uint guide_index;
+    uint prev_guide_index;
+    uint prev_history_index;
+    uint prev_moments_index;
+    uint motion_index;
+    uint history_slot;
+    uint moments_slot;
+    uint flags;
+    ivec2 full_size;
+    ivec2 quarter_size;
+} pc;
+
+const uint FLAG_HISTORY = 1u << 0u;
+const float FRAMES_MAX = 16.0;
+const float MIN_WEIGHT = 0.05;
+const float MOMENT_ALPHA = 0.2;
+const float CLAMP_K = 1.5;
+const float CLAMP_REL = 0.05;
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(q, pc.quarter_size))) return;
+
+    const vec4 guide = texelFetch(u_textures[pc.guide_index], q, 0);
+    const vec4 s = texelFetch(u_textures[pc.sample_index], q, 0);
+    if (guide.x == GI_DEPTH_SKY || s.a < 0.0 || !gi_finite(s)) {
+        imageStore(u_storage_rgba16f[pc.history_slot], q, vec4(0.0));
+        imageStore(u_storage_rg16f[pc.moments_slot], q, vec4(0.0));
+        return;
+    }
+    const vec3 n = gbuffer_decode_normal(guide.yz);
+    const ivec2 pg = gi_guide_pixel(q, guide.w, pc.full_size);
+
+    vec4 history = vec4(0.0);
+    vec2 moments = vec2(0.0);
+    float weight = 0.0;
+    if ((pc.flags & FLAG_HISTORY) != 0u) {
+        const vec2 prev_uv = (vec2(pg) + 0.5) / vec2(pc.full_size) - texelFetch(u_textures[pc.motion_index], pg, 0).rg;
+        const vec2 hq = prev_uv * vec2(pc.full_size) * 0.25 - 0.5;
+        const ivec2 base = ivec2(floor(hq));
+        const vec2 f = hq - vec2(base);
+        const vec4 bilinear = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+        const ivec2 offsets[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
+        for (int i = 0; i < 4; i++) {
+            const ivec2 t = base + offsets[i];
+            if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.quarter_size))) continue;
+            const vec4 g = texelFetch(u_textures[pc.prev_guide_index], t, 0);
+            if (g.x == GI_DEPTH_SKY) continue;
+            if (abs(g.x - guide.x) > guide.x * GI_SAME_DEPTH || dot(gbuffer_decode_normal(g.yz), n) < GI_SAME_NORMAL) continue;
+            const vec4 h = texelFetch(u_textures[pc.prev_history_index], t, 0);
+            if (h.a <= 0.0 || !gi_finite(h)) continue;
+            history += h * bilinear[i];
+            moments += texelFetch(u_textures[pc.prev_moments_index], t, 0).rg * bilinear[i];
+            weight += bilinear[i];
+        }
+    }
+    const bool found = weight > MIN_WEIGHT;
+    if (found) {
+        history /= weight;
+        moments /= weight;
+        vec3 m1 = vec3(0.0);
+        vec3 m2 = vec3(0.0);
+        float count = 0.0;
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                const ivec2 t = q + ivec2(x, y);
+                if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.quarter_size))) continue;
+                const vec4 st = texelFetch(u_textures[pc.sample_index], t, 0);
+                if (st.a < 0.0 || !gi_finite(st)) continue;
+                m1 += st.rgb;
+                m2 += st.rgb * st.rgb;
+                count += 1.0;
+            }
+        }
+        if (count >= 2.0) {
+            m1 /= count;
+            m2 /= count;
+            const vec3 extent = CLAMP_K * sqrt(max(m2 - m1 * m1, vec3(0.0))) + m1 * CLAMP_REL;
+            history.rgb = clamp(history.rgb, m1 - extent, m1 + extent);
+        }
+    } else {
+        history = vec4(0.0);
+    }
+
+    const float frames = min(history.a + 1.0, FRAMES_MAX);
+    const float l = dot(s.rgb, GI_LUMA);
+    vec4 result = vec4(mix(history.rgb, s.rgb, 1.0 / frames), frames);
+    moments = found ? mix(moments, vec2(l, l * l), max(1.0 / frames, MOMENT_ALPHA)) : vec2(l, l * l);
+    if (!gi_finite(result)) result = vec4(0.0);
+    if (any(isnan(moments)) || any(isinf(moments))) moments = vec2(0.0);
+    imageStore(u_storage_rgba16f[pc.history_slot], q, result);
+    imageStore(u_storage_rg16f[pc.moments_slot], q, vec4(moments, 0.0, 0.0));
+}

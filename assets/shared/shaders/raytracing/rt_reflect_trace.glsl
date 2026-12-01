@@ -52,6 +52,7 @@ layout(push_constant, scalar) uniform Push {
     uint prev_color_index;
     uint frame;
     ivec2 full_size;
+    uint player_shadow_index;
 } pc;
 
 #include "raytracing/rt_trace.glsl"

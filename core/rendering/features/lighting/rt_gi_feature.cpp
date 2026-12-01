@@ -240,6 +240,7 @@ void RtGiFeature::_create_surfel_passes()
             if (b.graph->image_resource(name)) _read_compute(b, name);
         }
         if (b.graph->buffer_resource("SunReceivers")) b.read_buffer("SunReceivers", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        if (b.graph->image_resource("PlayerShadow")) _read_compute(b, "PlayerShadow");
         b.read_buffer("RtGiSurfelList", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | COMPUTE, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.write_buffer("RtGiSurfels", COMPUTE, STORAGE_RW);
     };
@@ -263,7 +264,10 @@ void RtGiFeature::_create_surfel_passes()
             uint32_t shadow_sampler_index;
             uint32_t sampler_index;
             uint32_t frame;
+            uint32_t player_shadow_index;
         } pc{};
+        auto* player_shadow = cl.graph->image("PlayerShadow");
+        pc.player_shadow_index = player_shadow ? player_shadow->bindless_sampled : UINT32_MAX;
         pc.scene = scene->device_address;
         pc.camera = camera->device_address;
         pc.light = light->device_address;
@@ -306,6 +310,7 @@ void RtGiFeature::_create_passes()
             if (b.graph->image_resource(name)) _read_compute(b, name);
         }
         if (b.graph->buffer_resource("SunReceivers")) b.read_buffer("SunReceivers", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        if (b.graph->image_resource("PlayerShadow")) _read_compute(b, "PlayerShadow");
         b.write_buffer("RtGiSurfels", COMPUTE, STORAGE_RW);
         b.write_buffer("RtGiSurfelList", COMPUTE, STORAGE_RW);
         _write_compute(b, "GI_RtGuide");
@@ -351,7 +356,10 @@ void RtGiFeature::_create_passes()
             uint32_t flags;
             int32_t full_size[2];
             uint32_t prev_color_index;
+            uint32_t player_shadow_index;
         } pc{};
+        auto* player_shadow = cl.graph->image("PlayerShadow");
+        pc.player_shadow_index = player_shadow ? player_shadow->bindless_sampled : UINT32_MAX;
         auto* prev_color_img = cl.graph->image("PrevSceneColor");
         pc.prev_color_index = color_ready && prev_color_img ? prev_color_img->bindless_sampled : UINT32_MAX;
         pc.fallback_slot = fallback->bindless_storage;

@@ -187,6 +187,7 @@ void RtReflectionFeature::_create_passes()
             if (b.graph->image_resource(name)) _read_compute(b, name);
         }
         if (b.graph->buffer_resource("SunReceivers")) b.read_buffer("SunReceivers", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        if (b.graph->image_resource("PlayerShadow")) _read_compute(b, "PlayerShadow");
         _read_rays(b);
         b.write_buffer("RtGiSurfels", COMPUTE, STORAGE_RW);
         b.write_buffer("RtGiSurfelList", COMPUTE, STORAGE_RW);
@@ -228,7 +229,10 @@ void RtReflectionFeature::_create_passes()
             uint32_t prev_color_index;
             uint32_t frame;
             int32_t full_size[2];
+            uint32_t player_shadow_index;
         } pc{};
+        auto* player_shadow = cl.graph->image("PlayerShadow");
+        pc.player_shadow_index = player_shadow ? player_shadow->bindless_sampled : UINT32_MAX;
         pc.scene = scene->device_address;
         pc.camera = camera->device_address;
         pc.light = light->device_address;

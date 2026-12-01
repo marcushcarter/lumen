@@ -4,6 +4,7 @@
 #include <core/base/error.h>
 #include <core/base/range_allocator.h>
 #include <core/assets/lmesh.h>
+#include <core/rendering/resources/mesh_sdf_pool.h>
 #include <core/rendering/resources/mesh_page_reader.h>
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -296,6 +297,7 @@ struct GeometryPool
     std::vector<Wanted> _wanted;
     MeshPageReader reader;
     StreamStats stream_stats;
+    MeshSdfPool sdf;
 
     drivers::DeviceDriverVulkan::Buffer stream_requests;
     std::vector<drivers::DeviceDriverVulkan::Buffer> request_readback;

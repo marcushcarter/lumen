@@ -1,0 +1,96 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+
+#include "common/geometry.glsl"
+#include "sdf/global_sdf.glsl"
+
+layout(local_size_x = 64) in;
+
+const uint JOB_MESH = 0u;
+const uint JOB_BOX = 1u;
+
+struct SdfJob {
+    vec4 world_to_local[3];
+    MeshSdfBuffer data;
+    uvec3 dims;
+    float voxel;
+    vec3 origin;
+    float scale;
+    ivec3 base;
+    uint level;
+    uvec3 count;
+    uint slot_base;
+    vec3 box_half;
+    uint kind;
+    uint item;
+    uint _pad;
+};
+
+layout(buffer_reference, scalar) readonly buffer SdfJobBuffer { SdfJob data[]; };
+
+layout(push_constant, scalar) uniform Push {
+    GlobalSdfBuffer sdf;
+    GlobalSdfInfo info;
+    SdfJobBuffer jobs;
+    GeometryBuffer geometry;
+} pc;
+
+const float MESH_STEPS_PER_VOXEL = 8.0;
+const float BOX_ROUNDING = 0.5;
+const float EXPAND_VOXELS = 0.5;
+
+float mesh_distance(uint p_voxel) {
+    return float(bitfieldExtract(int(p_voxel), 0, 8)) * (1.0 / MESH_STEPS_PER_VOXEL);
+}
+
+float mesh_sample(SdfJob p_job, vec3 p_local) {
+    const vec3 last = vec3(p_job.dims) - 1.0;
+    const vec3 g = (p_local - p_job.origin) / p_job.voxel;
+    const vec3 c = clamp(g, vec3(0.0), last);
+    const float outside = length(g - c) * p_job.voxel;
+    const uvec3 b = uvec3(min(floor(c), last - 1.0));
+    const vec3 f = c - vec3(b);
+    const float d000 = mesh_distance(mesh_sdf_voxel(p_job.data, p_job.dims, b));
+    const float d100 = mesh_distance(mesh_sdf_voxel(p_job.data, p_job.dims, b + uvec3(1, 0, 0)));
+    const float d010 = mesh_distance(mesh_sdf_voxel(p_job.data, p_job.dims, b + uvec3(0, 1, 0)));
+    const float d110 = mesh_distance(mesh_sdf_voxel(p_job.data, p_job.dims, b + uvec3(1, 1, 0)));
+    const float d001 = mesh_distance(mesh_sdf_voxel(p_job.data, p_job.dims, b + uvec3(0, 0, 1)));
+    const float d101 = mesh_distance(mesh_sdf_voxel(p_job.data, p_job.dims, b + uvec3(1, 0, 1)));
+    const float d011 = mesh_distance(mesh_sdf_voxel(p_job.data, p_job.dims, b + uvec3(0, 1, 1)));
+    const float d111 = mesh_distance(mesh_sdf_voxel(p_job.data, p_job.dims, b + uvec3(1, 1, 1)));
+    const float d = mix(mix(mix(d000, d100, f.x), mix(d010, d110, f.x), f.y), mix(mix(d001, d101, f.x), mix(d011, d111, f.x), f.y), f.z);
+    return d * p_job.voxel + outside;
+}
+
+float box_distance(vec3 p_local, vec3 p_half) {
+    const float r = min(p_half.x, min(p_half.y, p_half.z)) * BOX_ROUNDING;
+    const vec3 q = abs(p_local) - (p_half - r);
+    return length(max(q, vec3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0) - r;
+}
+
+void main() {
+    SdfJob job = pc.jobs.data[gl_WorkGroupID.x];
+    const uint total = job.count.x * job.count.y * job.count.z;
+    const float voxel = pc.info.level[job.level].w;
+    const float band = pc.info.band;
+    for (uint i = gl_LocalInvocationID.x; i < total; i += 64u) {
+        const uvec3 o = uvec3(i % job.count.x, (i / job.count.x) % job.count.y, i / (job.count.x * job.count.y));
+        const uvec3 v = uvec3(job.base) + o;
+        const vec4 world = vec4(gsdf_voxel_position(pc.info, job.level, v), 1.0);
+        const vec3 local = vec3(dot(job.world_to_local[0], world), dot(job.world_to_local[1], world), dot(job.world_to_local[2], world));
+        float d;
+        float source_voxel = 0.0;
+        if (job.kind == JOB_MESH) {
+            d = mesh_sample(job, local);
+            source_voxel = job.voxel * job.scale;
+        } else {
+            d = box_distance(local, job.box_half);
+        }
+        const float voxels = (d * job.scale - EXPAND_VOXELS * max(source_voxel, voxel)) / voxel;
+        if (voxels >= band) continue;
+        atomicMin(pc.sdf.data[gsdf_index(pc.info, job.level, v)], gsdf_encode(max(voxels, -band), job.item));
+    }
+}

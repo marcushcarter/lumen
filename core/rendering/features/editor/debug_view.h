@@ -31,6 +31,8 @@ enum class DebugViewInputs : uint32_t {
     GEOMETRY = 1u << 3,
     TERRAIN = 1u << 4,
     LIT = 1u << 5,
+    SDF = 1u << 6,
+    SDF_ALBEDO = 1u << 7,
 };
 
 constexpr DebugViewInputs operator|(DebugViewInputs a, DebugViewInputs b) { return (DebugViewInputs)((uint32_t)a | (uint32_t)b); }
@@ -79,6 +81,8 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "SSR Samples", &DV_CAT_GI, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "SSR Filtered", &DV_CAT_GI, "SS_RfFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "SSR History Length", &DV_CAT_GI, "SS_RfHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "SDF Traced (2 Bounces)", &DV_CAT_GI, "SDF_Reference", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::SDF },
+    { nullptr, "SDF Albedo", &DV_CAT_GI, "SDF_Reference", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::SDF_ALBEDO },
 
     { nullptr, "UV Checker", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::UV_CHECKER, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY | DebugViewInputs::TERRAIN },
     { nullptr, "Triangles", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TRIANGLES, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },

@@ -1,0 +1,201 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+
+#include "common/geometry.glsl"
+#include "common/camera.glsl"
+#include "common/direct_light.glsl"
+#include "common/color.glsl"
+#include "common/sky.glsl"
+#include "common/brdf.glsl"
+#include "common/tonemap.glsl"
+#include "sdf/global_sdf.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 1, rgba32f) uniform image2D u_storage_rgba32f[];
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer light;
+    GlobalSdfBuffer sdf;
+    GlobalSdfInfo info;
+    GeometryBuffer geometry;
+    uint history_slot;
+    uint out_slot;
+    uint sampler_index;
+    uint frame;
+    uint flags;
+    uint width;
+    uint height;
+} pc;
+
+const uint FLAG_RESET = 1u << 0u;
+const uint FLAG_ALBEDO = 1u << 1u;
+const uint BOUNCES = 2u;
+const float HISTORY_MAX = 4096.0;
+const float RAY_FAR = 4096.0;
+const float OFFSET_VOXELS = 1.5;
+const float RADIANCE_MAX = 64.0;
+const float SPECULAR_PROB_MIN = 0.1;
+const float SPECULAR_PROB_MAX = 0.9;
+const vec3 EMPTY_ALBEDO = vec3(0.5);
+const float PI = 3.14159265359;
+
+struct Vertex {
+    vec3 position;
+    vec3 normal;
+    vec3 base;
+    float roughness;
+    float metallic;
+    float offset;
+};
+
+uint hash(uint p_x) {
+    p_x ^= p_x >> 16u;
+    p_x *= 0x7feb352du;
+    p_x ^= p_x >> 15u;
+    p_x *= 0x846ca68bu;
+    p_x ^= p_x >> 16u;
+    return p_x;
+}
+
+float rand(inout uint r_seed) {
+    r_seed = hash(r_seed);
+    return float(r_seed >> 8u) * (1.0 / 16777216.0);
+}
+
+vec3 cosine_dir(vec3 p_n, float p_u, float p_v) {
+    const float r = sqrt(p_u);
+    const float phi = 2.0 * PI * p_v;
+    const vec3 up = abs(p_n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    const vec3 t = normalize(cross(up, p_n));
+    const vec3 b = cross(p_n, t);
+    return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + p_n * sqrt(max(1.0 - p_u, 0.0)));
+}
+
+void resolve_material(uint p_level, inout Vertex r_x) {
+    r_x.base = EMPTY_ALBEDO;
+    r_x.roughness = 1.0;
+    r_x.metallic = 0.0;
+    const uint item = gsdf_item_at(pc.sdf, pc.info, p_level, r_x.position);
+    if (item == GSDF_TERRAIN) {
+        r_x.base = GSDF_TERRAIN_ALBEDO;
+        return;
+    }
+    if (item >= pc.info.item_count) return;
+    SdfItem it = pc.info.items.data[item];
+    uint slot = 0u;
+    if (it.kind == GSDF_ITEM_MESH) {
+        const vec4 w = vec4(r_x.position, 1.0);
+        const vec3 local = vec3(dot(it.world_to_local[0], w), dot(it.world_to_local[1], w), dot(it.world_to_local[2], w));
+        const vec3 g = clamp(round((local - it.origin) / it.voxel), vec3(0.0), vec3(it.dims) - 1.0);
+        slot = mesh_sdf_voxel(it.data, it.dims, uvec3(g)) >> 8u;
+    }
+    const Material m = pc.geometry.materials.data[slot_material(geometry_slot_entry(pc.geometry, it.slot_base, slot))];
+    vec3 base = srgb_to_linear(unpackUnorm4x8(m.color).rgb) * srgb_to_linear(unpackUnorm4x8(it.tint).rgb);
+    if (m.base_tex != TEXTURE_NONE) base *= textureLod(sampler2D(u_textures[nonuniformEXT(m.base_tex)], u_samplers[pc.sampler_index]), vec2(0.5), 16.0).rgb;
+    r_x.base = base;
+    r_x.roughness = material_roughness(m);
+    r_x.metallic = material_metallic(m);
+}
+
+bool trace(vec3 p_origin, vec3 p_dir, out Vertex r_x) {
+    float t;
+    uint level;
+    if (!gsdf_trace(pc.sdf, pc.info, p_origin, p_dir, RAY_FAR, t, level)) return false;
+    r_x.position = p_origin + p_dir * t;
+    r_x.normal = gsdf_normal(pc.sdf, pc.info, level, r_x.position);
+    r_x.offset = pc.info.level[level].w * OFFSET_VOXELS;
+    resolve_material(level, r_x);
+    return true;
+}
+
+vec3 shade_sun(Vertex p_x, vec3 p_v) {
+    const vec3 l = -pc.light.direction;
+    const float n_dot_l = dot(p_x.normal, l);
+    if (n_dot_l <= 0.0) return vec3(0.0);
+    float t;
+    uint level;
+    if (gsdf_trace(pc.sdf, pc.info, p_x.position + p_x.normal * p_x.offset, l, RAY_FAR, t, level)) return vec3(0.0);
+    const vec3 diffuse = p_x.base * (1.0 - p_x.metallic);
+    const vec3 f0 = brdf_f0(p_x.base, p_x.metallic);
+    const vec3 spec = brdf_specular(p_x.normal, p_v, l, f0, brdf_alpha(p_x.roughness, pc.light.angular_radius));
+    return (diffuse / PI + spec) * pc.light.illuminance * n_dot_l;
+}
+
+bool sample_lobe(Vertex p_x, vec3 p_v, inout uint r_seed, out vec3 r_dir, out vec3 r_weight) {
+    const vec3 diffuse = p_x.base * (1.0 - p_x.metallic);
+    const vec3 f0 = brdf_f0(p_x.base, p_x.metallic);
+    const float n_dot_v = max(dot(p_x.normal, p_v), 1e-4);
+    const float spec_w = dot(brdf_fresnel(f0, n_dot_v), BRDF_LUMA);
+    const float diff_w = dot(diffuse, BRDF_LUMA);
+    float p_spec = spec_w / max(spec_w + diff_w, 1e-6);
+    if (diff_w > 0.0 && spec_w > 0.0) p_spec = clamp(p_spec, SPECULAR_PROB_MIN, SPECULAR_PROB_MAX);
+    if (rand(r_seed) < p_spec) {
+        const float alpha = brdf_alpha(p_x.roughness, 0.0);
+        const vec3 h = brdf_sample_half(p_x.normal, alpha, rand(r_seed), rand(r_seed));
+        r_dir = reflect(-p_v, h);
+        const float n_dot_l = dot(p_x.normal, r_dir);
+        if (n_dot_l <= 0.0) return false;
+        const float n_dot_h = max(dot(p_x.normal, h), 1e-4);
+        const float v_dot_h = max(dot(p_v, h), 0.0);
+        const float g = brdf_g1(n_dot_v, alpha) * brdf_g1(n_dot_l, alpha);
+        r_weight = brdf_fresnel(f0, v_dot_h) * g * v_dot_h / (n_dot_h * n_dot_v) / p_spec;
+        return true;
+    }
+    r_dir = cosine_dir(p_x.normal, rand(r_seed), rand(r_seed));
+    r_weight = diffuse / (1.0 - p_spec);
+    return true;
+}
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(pc.width) || p.y >= int(pc.height)) return;
+    uint seed = hash(uint(p.x) * 1973u + uint(p.y) * 9277u + pc.frame * 26699u);
+    const vec2 jitter = vec2(rand(seed), rand(seed));
+    const vec2 ndc = (vec2(p) + jitter) * (2.0 / vec2(pc.width, pc.height)) - 1.0;
+    const vec4 h = pc.camera.inv_view_proj * vec4(ndc, 0.5, 1.0);
+    const vec3 to_sun = -pc.light.direction;
+    const bool albedo_only = (pc.flags & FLAG_ALBEDO) != 0u;
+
+    const vec3 camera = pc.camera.position.xyz;
+    vec3 dir = normalize(h.xyz / h.w - camera);
+    vec3 color = vec3(0.0);
+    Vertex x;
+    if (!trace(camera, dir, x)) {
+        if (!albedo_only) color = sky_radiance(dir, to_sun, pc.light.angular_radius, true);
+    } else if (albedo_only) {
+        color = x.base;
+    } else {
+        vec3 v = -dir;
+        color = min(shade_sun(x, v), vec3(RADIANCE_MAX));
+        vec3 throughput = vec3(1.0);
+        for (uint bounce = 0u; bounce < BOUNCES; bounce++) {
+            vec3 weight;
+            if (!sample_lobe(x, v, seed, dir, weight)) break;
+            throughput *= weight;
+            if (dot(throughput, BRDF_LUMA) <= 1e-4) break;
+            const vec3 origin = x.position + x.normal * x.offset;
+            if (!trace(origin, dir, x)) {
+                color += min(throughput * sky_radiance(dir, to_sun, pc.light.angular_radius, false), vec3(RADIANCE_MAX));
+                break;
+            }
+            v = -dir;
+            color += min(throughput * shade_sun(x, v), vec3(RADIANCE_MAX));
+        }
+    }
+
+    vec4 history = (pc.flags & FLAG_RESET) != 0u ? vec4(0.0) : imageLoad(u_storage_rgba32f[pc.history_slot], p);
+    const float count = min(history.a + 1.0, HISTORY_MAX);
+    const vec3 accum = mix(history.rgb, color, 1.0 / count);
+    imageStore(u_storage_rgba32f[pc.history_slot], p, vec4(accum, count));
+    imageStore(u_storage_rgba16f[pc.out_slot], p, albedo_only ? vec4(accum, 1.0) : display_output(accum * pc.camera.pre_exposure, p));
+}

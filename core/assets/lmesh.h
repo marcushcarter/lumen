@@ -154,7 +154,36 @@ struct LMeshNode
 
 static_assert(sizeof(LMeshNode) == 48, "LMeshNode layout changed");
 
-enum class LMeshSectionType : uint32_t { RASTER_RESIDENT = 1, RASTER_PAGES = 2, COLLISION = 5, JOINT_BOXES = 6, SKELETON = 8, MATERIALS = 9 };
+enum class LMeshSectionType : uint32_t { RASTER_RESIDENT = 1, RASTER_PAGES = 2, COLLISION = 5, JOINT_BOXES = 6, SKELETON = 8, MATERIALS = 9, SDF = 10 };
+
+static constexpr uint32_t LMESH_SDF_TARGET_RES = 40;
+static constexpr uint32_t LMESH_SDF_MAX_RES = 64;
+static constexpr uint32_t LMESH_SDF_PAD = 2;
+static constexpr float LMESH_SDF_STEPS_PER_VOXEL = 8.0f;
+
+struct LMeshSdfHeader
+{
+    uvec3 dims;
+    float voxel;
+    vec3 origin;
+    uint32_t _pad;
+};
+
+static_assert(sizeof(LMeshSdfHeader) == 32, "LMeshSdfHeader layout changed");
+
+struct LMeshSdf
+{
+    LMeshSdfHeader header{};
+    std::vector<uint16_t> voxels;
+
+    bool empty() const { return voxels.empty(); }
+};
+
+struct LMeshSource;
+
+const char* lmesh_sdf_build(const LMeshSource& p_src, LMeshSdf& r_sdf);
+void lmesh_sdf_append(std::vector<uint8_t>& r_out, const LMeshSdf& p_sdf);
+const char* lmesh_sdf_parse(const uint8_t* p_data, size_t p_size, LMeshSdf& r_sdf);
 
 struct LMeshJointBox
 {
@@ -226,6 +255,7 @@ struct LMeshData
     std::vector<uint8_t> skeleton;
     std::vector<uint8_t> collision;
     std::vector<LMeshJointBox> joint_boxes;
+    LMeshSdf sdf;
 
     bool skinned() const { return (header.flags & (uint32_t)MeshFlags::SKINNED) != 0; }
     bool wide_slots() const { return (header.flags & (uint32_t)MeshFlags::WIDE_SLOTS) != 0; }

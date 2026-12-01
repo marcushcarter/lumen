@@ -21,7 +21,15 @@ struct EditorRenderPath : SceneRenderPath
     bool lit() const override {
         if (!debug.enabled) return true;
         const DebugView& d = DEBUG_VIEWS[debug.view < (uint32_t)DEBUG_VIEW_COUNT ? debug.view : 0];
+        if (d.inputs & (DebugViewInputs::SDF | DebugViewInputs::SDF_ALBEDO)) return false;
         return d.op == DebugViewOp::COPY || (d.inputs & DebugViewInputs::LIT);
+    }
+
+    uint32_t sdf_view() const override {
+        if (!debug.enabled) return 0;
+        const DebugView& d = DEBUG_VIEWS[debug.view < (uint32_t)DEBUG_VIEW_COUNT ? debug.view : 0];
+        if (d.inputs & DebugViewInputs::SDF) return 1;
+        return (d.inputs & DebugViewInputs::SDF_ALBEDO) ? 2 : 0;
     }
     void _register_features() override {
         SceneRenderPath::_register_features();

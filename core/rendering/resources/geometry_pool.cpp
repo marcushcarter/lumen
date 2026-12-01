@@ -84,6 +84,8 @@ Error GeometryPool::initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_fra
         LUMEN_ERR_FAIL_COND_V_MSG(!upload_pipe.pipeline, FAILED, "GeometryPool: upload pipeline creation failed.");
     }
 
+    if (sdf.initialize(*dd, frame_count) != OK) return FAILED;
+
     reader.start();
     _register_commands();
     return OK;
@@ -135,6 +137,7 @@ void GeometryPool::shutdown()
     console_unregister("geo.stream_stats");
     console_unregister("geo.stream_flush");
     free();
+    sdf.shutdown();
     reader.stop();
     for (Buffer& b : address_buffers) dd->buffer_free(b);
     address_buffers.clear();
@@ -155,6 +158,7 @@ void GeometryPool::begin_frame(uint64_t p_frame_number, uint32_t p_slot, VkDevic
     frame_number = p_frame_number;
     current_slot = p_slot;
     _collect(p_frame_number);
+    sdf.begin_frame(p_frame_number);
     _stream_tick();
 
     GeometryAddresses a{};
@@ -461,6 +465,7 @@ void GeometryPool::clear()
     reader.start();
 
     version++;
+    sdf.clear();
     meshes.clear();
     mesh_ranges.clear();
     mesh_guids.clear();
@@ -590,6 +595,7 @@ uint32_t GeometryPool::load(Guid p_guid, const std::filesystem::path& p_path)
     }
 
     const bool streamed = file_version == LMESH_VERSION && (!data.skinned() || !data.joint_boxes.empty());
+    LMeshSdf sdf_data = std::move(data.sdf);
     uint32_t result = INVALID_MESH;
     if (streamed) {
         result = _load_streamed(p_guid, p_path, data, id);
@@ -599,6 +605,7 @@ uint32_t GeometryPool::load(Guid p_guid, const std::filesystem::path& p_path)
     } else {
         result = _load_resident(p_guid, name, data, id);
     }
+    if (result != INVALID_MESH) sdf.load(result, sdf_data);
     return result;
 }
 
@@ -984,6 +991,7 @@ void GeometryPool::unload(Guid p_guid)
     const MeshRanges& r = mesh_ranges[id];
     for (uint32_t i = 0; i < r.page_count && r.page + i < page_owner.size(); i++) page_owner[r.page + i] = INVALID_MESH;
     _retired_meshes.push_back({ frame_number, id, r });
+    sdf.unload(id);
     meshes[id] = LMesh{};
     mesh_ranges[id] = MeshRanges{};
     mesh_guids[id] = Guid{};

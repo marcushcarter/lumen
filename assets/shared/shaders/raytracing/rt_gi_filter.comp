@@ -38,7 +38,35 @@ const float PLANE_TOLERANCE = 0.02;
 const float NORMAL_POWER = 16.0;
 const float HISTORY_WEIGHT_MAX = 16.0;
 
+const int APRON = FRESH_RADIUS;
+const int TILE = 8 + 2 * APRON;
+
+shared vec4 s_value[TILE * TILE];
+shared vec4 s_position[TILE * TILE];
+shared vec3 s_normal[TILE * TILE];
+shared vec2 s_moments[TILE * TILE];
+
+void load_tile() {
+    const ivec2 origin = ivec2(gl_WorkGroupID.xy) * 8 - APRON;
+    const mat4 inv_vp = pc.camera.inv_view_proj;
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 forward = gi_camera_forward(inv_vp, cam);
+    for (uint i = gl_LocalInvocationIndex; i < uint(TILE * TILE); i += 64u) {
+        const ivec2 t = origin + ivec2(int(i) % TILE, int(i) / TILE);
+        s_position[i] = vec4(0.0);
+        if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.quarter_size))) continue;
+        const vec4 g = texelFetch(u_textures[pc.guide_index], t, 0);
+        if (g.x == GI_DEPTH_SKY) continue;
+        s_value[i] = texelFetch(u_textures[pc.in_index], t, 0);
+        s_position[i] = vec4(gi_world_position_fwd(inv_vp, cam, forward, gi_guide_pixel(t, g.w, pc.full_size), g.x, pc.full_size), 1.0);
+        s_normal[i] = gbuffer_decode_normal(g.yz);
+        s_moments[i] = texelFetch(u_textures[pc.moments_index], t, 0).rg;
+    }
+}
+
 void main() {
+    load_tile();
+    barrier();
     const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(q, pc.quarter_size))) return;
 
@@ -55,9 +83,10 @@ void main() {
     float vw = 0.0;
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
-            const ivec2 t = clamp(q + ivec2(x, y), ivec2(0), pc.quarter_size - 1);
-            if (texelFetch(u_textures[pc.guide_index], t, 0).x == GI_DEPTH_SKY) continue;
-            const vec2 m = texelFetch(u_textures[pc.moments_index], t, 0).rg;
+            const ivec2 t = clamp(q + ivec2(x, y), ivec2(0), pc.quarter_size - 1) - (ivec2(gl_WorkGroupID.xy) * 8 - APRON);
+            const int ti = t.y * TILE + t.x;
+            if (s_position[ti].w == 0.0) continue;
+            const vec2 m = s_moments[ti];
             const float k = (x == 0 && y == 0) ? 4.0 : ((x == 0 || y == 0) ? 2.0 : 1.0);
             variance += max(m.y - m.x * m.x, 0.0) * k;
             vw += k;
@@ -70,26 +99,23 @@ void main() {
     const float luma_sigma = LUMA_SIGMA * deviation + LUMA_SIGMA_FLOOR;
     const float sigma = fresh ? FRESH_SIGMA : SIGMA;
     const float inv_sigma2 = 1.0 / (2.0 * sigma * sigma);
+    const ivec2 local = ivec2(gl_LocalInvocationID.xy) + APRON;
     const vec3 n = gbuffer_decode_normal(guide.yz);
-    const mat4 inv_vp = pc.camera.inv_view_proj;
-    const vec3 cam = pc.camera.position.xyz;
-    const vec3 pos = gi_world_position(inv_vp, cam, gi_guide_pixel(q, guide.w, pc.full_size), guide.x, pc.full_size);
+    const vec3 pos = s_position[local.y * TILE + local.x].xyz;
 
     vec3 sum = vec3(0.0);
     float wsum = 0.0;
     float frames = 0.0;
     for (int y = -radius; y <= radius; y++) {
         for (int x = -radius; x <= radius; x++) {
-            const ivec2 t = q + ivec2(x, y);
-            if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.quarter_size))) continue;
-            const vec4 g = texelFetch(u_textures[pc.guide_index], t, 0);
-            if (g.x == GI_DEPTH_SKY) continue;
-            const vec4 v = texelFetch(u_textures[pc.in_index], t, 0);
+            const int i = (local.y + y) * TILE + local.x + x;
+            const vec4 tp = s_position[i];
+            if (tp.w == 0.0) continue;
+            const vec4 v = s_value[i];
             if (v.a <= 0.0) continue;
-            const vec3 tp = gi_world_position(inv_vp, cam, gi_guide_pixel(t, g.w, pc.full_size), g.x, pc.full_size);
-            const float wd = gi_plane_weight(pos, n, tp, guide.x, PLANE_TOLERANCE);
+            const float wd = gi_plane_weight(pos, n, tp.xyz, guide.x, PLANE_TOLERANCE);
             if (wd <= 0.0) continue;
-            const float wn = pow(max(dot(gbuffer_decode_normal(g.yz), n), 0.0), NORMAL_POWER);
+            const float wn = pow(max(dot(s_normal[i], n), 0.0), NORMAL_POWER);
             float wl = 1.0;
             if (!fresh) {
                 const float tap_luma = dot(v.rgb, GI_LUMA);

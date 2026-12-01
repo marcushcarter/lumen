@@ -52,6 +52,9 @@ uint cell_hash(ivec2 p_h) {
     return x;
 }
 
+float g_depth[4];
+vec2 g_surface[4];
+
 bool pick_cell(ivec2 p_h, uint p_start, out uint r_cell, out ivec2 r_pixel, out float r_depth, out vec2 r_surface) {
     r_cell = 0u;
     r_pixel = ivec2(0);
@@ -59,14 +62,13 @@ bool pick_cell(ivec2 p_h, uint p_start, out uint r_cell, out ivec2 r_pixel, out 
     r_surface = vec2(1.0, 0.0);
     for (uint i = 0u; i < 4u; i++) {
         const uint cell = CELL_ORDER[(p_start + i) & 3u];
-        const ivec2 p = min(p_h * 2 + ivec2(cell & 1u, cell >> 1u), pc.full_size - 1);
-        const float d = texelFetch(u_textures[pc.depth_index], p, 0).r;
+        const float d = g_depth[cell];
         if (d == 0.0) continue;
-        const vec2 surface = texelFetch(u_textures[pc.surface_index], p, 0).rg;
+        const vec2 surface = g_surface[cell];
         const bool qualifies = rf_weight(surface.x, surface.y) > 0.0;
         if (r_depth == 0.0 || qualifies) {
             r_cell = cell;
-            r_pixel = p;
+            r_pixel = min(p_h * 2 + ivec2(cell & 1u, cell >> 1u), pc.full_size - 1);
             r_depth = d;
             r_surface = surface;
             if (qualifies) return true;
@@ -87,6 +89,11 @@ void main() {
     bool due = false;
     if (all(lessThan(h, pc.half_size))) {
         const uint hash = cell_hash(h);
+        for (uint cell = 0u; cell < 4u; cell++) {
+            const ivec2 p = min(h * 2 + ivec2(cell & 1u, cell >> 1u), pc.full_size - 1);
+            g_depth[cell] = texelFetch(u_textures[pc.depth_index], p, 0).r;
+            g_surface[cell] = g_depth[cell] != 0.0 ? texelFetch(u_textures[pc.surface_index], p, 0).rg : vec2(1.0, 0.0);
+        }
         uint pick;
         ivec2 pick_pixel;
         float pick_depth;

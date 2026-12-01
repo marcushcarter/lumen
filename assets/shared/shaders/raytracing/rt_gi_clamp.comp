@@ -33,7 +33,32 @@ const float PLANE_TOLERANCE = 0.03;
 const float FAST_FRAMES = 4.0;
 const float MIN_SAMPLES = 3.0;
 
+const int TILE = 8 + 2 * RADIUS;
+
+shared vec4 s_fast[TILE * TILE];
+shared vec4 s_position[TILE * TILE];
+shared vec3 s_normal[TILE * TILE];
+
+void load_tile() {
+    const ivec2 origin = ivec2(gl_WorkGroupID.xy) * 8 - RADIUS;
+    const mat4 inv_vp = pc.camera.inv_view_proj;
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 forward = gi_camera_forward(inv_vp, cam);
+    for (uint i = gl_LocalInvocationIndex; i < uint(TILE * TILE); i += 64u) {
+        const ivec2 t = origin + ivec2(int(i) % TILE, int(i) / TILE);
+        s_position[i] = vec4(0.0);
+        if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.quarter_size))) continue;
+        const vec4 g = texelFetch(u_textures[pc.guide_index], t, 0);
+        if (g.x == GI_DEPTH_SKY) continue;
+        s_fast[i] = texelFetch(u_textures[pc.fast_index], t, 0);
+        s_position[i] = vec4(gi_world_position_fwd(inv_vp, cam, forward, gi_guide_pixel(t, g.w, pc.full_size), g.x, pc.full_size), 1.0);
+        s_normal[i] = gbuffer_decode_normal(g.yz);
+    }
+}
+
 void main() {
+    load_tile();
+    barrier();
     const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(q, pc.quarter_size))) return;
 
@@ -43,10 +68,9 @@ void main() {
         imageStore(u_storage_rgba16f[pc.out_slot], q, slow);
         return;
     }
+    const ivec2 local = ivec2(gl_LocalInvocationID.xy) + RADIUS;
     const vec3 n = gbuffer_decode_normal(guide.yz);
-    const mat4 inv_vp = pc.camera.inv_view_proj;
-    const vec3 cam = pc.camera.position.xyz;
-    const vec3 pos = gi_world_position(inv_vp, cam, gi_guide_pixel(q, guide.w, pc.full_size), guide.x, pc.full_size);
+    const vec3 pos = s_position[local.y * TILE + local.x].xyz;
 
     vec3 m1 = vec3(0.0);
     vec3 m2 = vec3(0.0);
@@ -54,13 +78,11 @@ void main() {
     float taps = 0.0;
     for (int y = -RADIUS; y <= RADIUS; y++) {
         for (int x = -RADIUS; x <= RADIUS; x++) {
-            const ivec2 t = q + ivec2(x, y);
-            if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.quarter_size))) continue;
-            const vec4 g = texelFetch(u_textures[pc.guide_index], t, 0);
-            if (g.x == GI_DEPTH_SKY || dot(gbuffer_decode_normal(g.yz), n) < GI_SAME_NORMAL) continue;
-            const vec3 tp = gi_world_position(inv_vp, cam, gi_guide_pixel(t, g.w, pc.full_size), g.x, pc.full_size);
-            if (gi_plane_weight(pos, n, tp, guide.x, PLANE_TOLERANCE) <= 0.0) continue;
-            const vec4 f = texelFetch(u_textures[pc.fast_index], t, 0);
+            const int i = (local.y + y) * TILE + local.x + x;
+            const vec4 tp = s_position[i];
+            if (tp.w == 0.0 || dot(s_normal[i], n) < GI_SAME_NORMAL) continue;
+            if (gi_plane_weight(pos, n, tp.xyz, guide.x, PLANE_TOLERANCE) <= 0.0) continue;
+            const vec4 f = s_fast[i];
             if (f.a <= 0.0) continue;
             m1 += f.rgb * f.a;
             m2 += f.rgb * f.rgb * f.a;

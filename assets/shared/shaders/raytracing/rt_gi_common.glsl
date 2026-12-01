@@ -23,13 +23,20 @@ ivec2 gi_guide_pixel(ivec2 p_q, float p_w, ivec2 p_full) {
     return min(p_q * 4 + ivec2(cell & 3u, cell >> 2u), p_full - 1);
 }
 
-vec3 gi_world_position(mat4 p_inv_view_proj, vec3 p_camera, ivec2 p_pixel, float p_linear, ivec2 p_full) {
+vec3 gi_camera_forward(mat4 p_inv_view_proj, vec3 p_camera) {
+    const vec4 c = p_inv_view_proj * vec4(0.0, 0.0, 0.5, 1.0);
+    return normalize(c.xyz / c.w - p_camera);
+}
+
+vec3 gi_world_position_fwd(mat4 p_inv_view_proj, vec3 p_camera, vec3 p_forward, ivec2 p_pixel, float p_linear, ivec2 p_full) {
     const vec2 ndc = (vec2(p_pixel) + 0.5) * (2.0 / vec2(p_full)) - 1.0;
     const vec4 h = p_inv_view_proj * vec4(ndc, 0.5, 1.0);
-    const vec4 c = p_inv_view_proj * vec4(0.0, 0.0, 0.5, 1.0);
     const vec3 dir = normalize(h.xyz / h.w - p_camera);
-    const vec3 forward = normalize(c.xyz / c.w - p_camera);
-    return p_camera + dir * (p_linear / max(dot(dir, forward), 1e-4));
+    return p_camera + dir * (p_linear / max(dot(dir, p_forward), 1e-4));
+}
+
+vec3 gi_world_position(mat4 p_inv_view_proj, vec3 p_camera, ivec2 p_pixel, float p_linear, ivec2 p_full) {
+    return gi_world_position_fwd(p_inv_view_proj, p_camera, gi_camera_forward(p_inv_view_proj, p_camera), p_pixel, p_linear, p_full);
 }
 
 float gi_plane_weight(vec3 p_center, vec3 p_normal, vec3 p_tap, float p_linear, float p_tolerance) {

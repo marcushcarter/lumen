@@ -464,7 +464,6 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data)
     r_data.groups = p_src.groups;
     r_data.rig = p_src.rig;
     _compute_child_pages(r_data);
-    if (const char* why = lmesh_rt_build(p_src, r_data.rt)) return why;
     return lmesh_validate(r_data);
 }
 
@@ -821,19 +820,15 @@ bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshDat
     }
     const size_t joint_box_bytes = joint_boxes.size() * sizeof(LMeshJointBox);
 
-    std::vector<uint8_t> rt;
-    lmesh_rt_append(rt, p_data.rt, skinned);
-
     LMeshPayloadHeader header = p_data.header;
-    header.section_count = 7;
+    header.section_count = 6;
     header.group_child_page_count = (uint32_t)p_data.group_child_pages.size();
 
     const uint64_t sections_at = sizeof(LAssetHeader) + sizeof(LMeshPayloadHeader) + rig_bytes;
     const uint64_t resident_at = sections_at + header.section_count * sizeof(LMeshSection);
     const uint64_t blobs_at = resident_at + resident.size();
     const uint64_t joint_boxes_at = blobs_at + blobs.size();
-    const uint64_t rt_at = joint_boxes_at + joint_box_bytes;
-    const uint64_t skeleton_at = rt_at + rt.size();
+    const uint64_t skeleton_at = joint_boxes_at + joint_box_bytes;
     const uint64_t materials_at = skeleton_at + p_data.skeleton.size();
     const uint64_t collision_at = materials_at;
     const uint64_t total = collision_at + p_data.collision.size();
@@ -844,11 +839,10 @@ bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshDat
     for (LMeshPage& page : pages) page.offset += blobs_at;
     std::memcpy(resident.data() + pages_at, pages.data(), pages.size() * sizeof(LMeshPage));
 
-    const LMeshSection sections[7] = {
+    const LMeshSection sections[6] = {
         { LMeshSectionType::RASTER_RESIDENT, 0, resident_at, resident.size() },
         { LMeshSectionType::RASTER_PAGES, 0, blobs_at, blobs.size() },
         { LMeshSectionType::JOINT_BOXES, 0, joint_boxes_at, joint_box_bytes },
-        { LMeshSectionType::RAY_TRACING, 0, rt_at, rt.size() },
         { LMeshSectionType::SKELETON, 0, skeleton_at, p_data.skeleton.size() },
         { LMeshSectionType::MATERIALS, 0, materials_at, 0 },
         { LMeshSectionType::COLLISION, 0, collision_at, p_data.collision.size() },
@@ -870,11 +864,10 @@ bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshDat
         _append(out, p_data.rig.inverse_binds.data(), p_data.rig.inverse_binds.size());
         _append(out, rig_names.data(), rig_names.size());
     }
-    _append(out, sections, 7);
+    _append(out, sections, 6);
     _append(out, resident.data(), resident.size());
     _append(out, blobs.data(), blobs.size());
     _append(out, joint_boxes.data(), joint_boxes.size());
-    _append(out, rt.data(), rt.size());
     _append(out, p_data.skeleton.data(), p_data.skeleton.size());
     _append(out, p_data.collision.data(), p_data.collision.size());
     if (out.size() != total) return false;
@@ -931,19 +924,12 @@ static const char* _open_streamed(std::ifstream& r_file, uint64_t p_file_size, L
 
     const LMeshSection* resident = nullptr;
     const LMeshSection* joint_boxes = nullptr;
-    const LMeshSection* rt = nullptr;
     for (const LMeshSection& s : r_data.sections) {
         if (s.offset + s.size > p_file_size || s.offset + s.size < s.offset) return "section out of bounds";
         if (s.type == LMeshSectionType::RASTER_RESIDENT) resident = &s;
         if (s.type == LMeshSectionType::JOINT_BOXES) joint_boxes = &s;
-        if (s.type == LMeshSectionType::RAY_TRACING) rt = &s;
     }
     if (!resident) return "no raster section";
-    if (rt && rt->size) {
-        const std::vector<uint8_t> bytes = _read_range(r_file, rt->offset, rt->size);
-        if (bytes.size() != rt->size) return "truncated ray tracing section";
-        if (const char* why = lmesh_rt_parse(bytes.data(), bytes.size(), r_data.skinned(), r_data.rt)) return why;
-    }
     if (joint_boxes && joint_boxes->size) {
         if (joint_boxes->size % sizeof(LMeshJointBox) || joint_boxes->size / sizeof(LMeshJointBox) > MESH_MAX_JOINTS) return "bad joint boxes";
         const std::vector<uint8_t> boxes = _read_range(r_file, joint_boxes->offset, joint_boxes->size);

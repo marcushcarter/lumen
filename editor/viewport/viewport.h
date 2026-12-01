@@ -26,7 +26,8 @@ struct ViewportView
     ViewOverlay overlay = ViewOverlay::NONE;
     int debug_view = 0;
     bool culling_paused = false;
-    bool ray_tracing = true;
+    bool ssgi = true;
+    bool ssr = true;
     bool stats = false;
     ViewAction action = ViewAction::MOVE;
     SimTool sim_tool = SimTool::GRAB;

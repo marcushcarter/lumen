@@ -1,0 +1,89 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "common/sky.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+
+#include "lighting/ss_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    uint guide_index;
+    uint depth_index;
+    uint color_index;
+    uint motion_index;
+    uint sampler_index;
+    uint out_slot;
+    uint frame;
+    ivec2 full_size;
+    ivec2 half_size;
+} pc;
+
+const uint RAYS = 2u;
+const uint STEPS = 20u;
+const float STEP_EXPONENT = 2.0;
+const float THICKNESS = 0.08;
+const float RANGE_SCALE = 2.0;
+const float RANGE_MIN = 4.0;
+const float RANGE_MAX = 40.0;
+const float BIAS_BASE = 0.01;
+const float BIAS_SCALE = 0.002;
+const float RADIANCE_MAX = 16.0;
+
+bool hit_radiance(vec2 p_uv, out vec3 r_radiance) {
+    r_radiance = vec3(0.0);
+    if (pc.color_index == SS_NONE) return false;
+    const ivec2 p = min(ivec2(p_uv * vec2(pc.full_size)), pc.full_size - 1);
+    const vec2 prev_uv = p_uv - texelFetch(u_textures[pc.motion_index], p, 0).rg;
+    if (any(lessThan(prev_uv, vec2(0.0))) || any(greaterThan(prev_uv, vec2(1.0)))) return false;
+    r_radiance = ss_clamp_luminance(textureLod(sampler2D(u_textures[nonuniformEXT(pc.color_index)], u_samplers[pc.sampler_index]), prev_uv, 0.0).rgb, RADIANCE_MAX);
+    return true;
+}
+
+void main() {
+    const ivec2 h = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(h, pc.half_size))) return;
+    const vec4 guide = texelFetch(u_textures[pc.guide_index], h, 0);
+    if (guide.x == SS_DEPTH_SKY) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(0.0, 0.0, 0.0, SS_SKIPPED));
+        return;
+    }
+    const vec3 n = gbuffer_decode_normal(guide.yz);
+    const ivec2 pixel = ss_guide_pixel(h, guide.w, pc.full_size);
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), pixel, guide.x, pc.full_size);
+    const vec3 origin = pos + n * (BIAS_BASE + guide.x * BIAS_SCALE);
+    const float range = clamp(guide.x * RANGE_SCALE, RANGE_MIN, RANGE_MAX);
+    const vec2 u = ss_random(h, pc.frame, 1u);
+    const float jitter = ss_random(h, pc.frame, 2u).x;
+    vec3 sum = vec3(0.0);
+    float known = 0.0;
+    float hits = 0.0;
+    for (uint r = 0u; r < RAYS; r++) {
+        const vec2 ur = vec2((u.x + float(r)) / float(RAYS), fract(u.y + float(r) * 0.5));
+        const vec3 dir = ss_cosine_direction(n, ur);
+        vec2 uv;
+        const int result = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, pc.depth_index, pc.full_size, origin, dir, range, STEPS, STEP_EXPONENT, THICKNESS, fract(jitter + float(r) * 0.5), uv);
+        vec3 radiance;
+        if (result == SS_TRACE_HIT && hit_radiance(uv, radiance)) {
+            sum += radiance;
+            known += 1.0;
+            hits += 1.0;
+        } else {
+            sum += sky_ambient(dir);
+            known += 1.0;
+        }
+    }
+    if (known > 0.0) imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(sum / known, hits / known));
+    else imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(sky_ambient(n), SS_UNKNOWN));
+}

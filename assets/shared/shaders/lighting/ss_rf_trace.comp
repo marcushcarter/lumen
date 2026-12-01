@@ -1,0 +1,96 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/direct_light.glsl"
+#include "common/gbuffer.glsl"
+#include "common/sky.glsl"
+#include "common/brdf.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+
+#include "lighting/ss_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer direct_light;
+    uint guide_index;
+    uint depth_index;
+    uint surface_index;
+    uint color_index;
+    uint motion_index;
+    uint sampler_index;
+    uint out_slot;
+    uint frame;
+    ivec2 full_size;
+    ivec2 half_size;
+} pc;
+
+const uint STEPS = 32u;
+const float STEP_EXPONENT = 1.6;
+const float THICKNESS = 0.03;
+const float RANGE_SCALE = 1.5;
+const float RANGE_MIN = 8.0;
+const float RANGE_MAX = 80.0;
+const float BIAS_BASE = 0.005;
+const float BIAS_SCALE = 0.001;
+const float EDGE_FADE = 0.08;
+const float RADIANCE_MAX = 32.0;
+const float MISS_DISTANCE = 1000.0;
+
+vec3 sky_fallback(vec3 p_dir) {
+    return sky_radiance(p_dir, -pc.direct_light.direction, pc.direct_light.angular_radius, false);
+}
+
+void main() {
+    const ivec2 h = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(h, pc.half_size))) return;
+    const vec4 guide = texelFetch(u_textures[pc.guide_index], h, 0);
+    if (guide.x == SS_DEPTH_SKY) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(0.0, 0.0, 0.0, SS_SKIPPED));
+        return;
+    }
+    const ivec2 pixel = ss_guide_pixel(h, guide.w, pc.full_size);
+    const vec2 surface = texelFetch(u_textures[pc.surface_index], pixel, 0).rg;
+    if (ss_rf_weight(surface.x, surface.y) <= 0.0) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(0.0, 0.0, 0.0, SS_SKIPPED));
+        return;
+    }
+    const vec3 n = gbuffer_decode_normal(guide.yz);
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), pixel, guide.x, pc.full_size);
+    const vec3 v = normalize(cam - pos);
+    const vec2 u = ss_random(h, pc.frame, 3u);
+    const vec3 half_dir = brdf_sample_half(n, brdf_alpha(surface.x, 0.0), u.x, u.y);
+    vec3 dir = reflect(-v, half_dir);
+    if (dot(dir, n) <= 0.0) dir = reflect(-v, n);
+    const vec3 origin = pos + n * (BIAS_BASE + guide.x * BIAS_SCALE);
+    const float range = clamp(guide.x * RANGE_SCALE, RANGE_MIN, RANGE_MAX);
+    const float jitter = ss_random(h, pc.frame, 4u).x;
+    vec2 uv;
+    const int result = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, pc.depth_index, pc.full_size, origin, dir, range, STEPS, STEP_EXPONENT, THICKNESS, jitter, uv);
+    const vec3 sky = sky_fallback(dir);
+    if (result != SS_TRACE_HIT || pc.color_index == SS_NONE) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(sky, MISS_DISTANCE));
+        return;
+    }
+    const ivec2 hp = min(ivec2(uv * vec2(pc.full_size)), pc.full_size - 1);
+    const vec2 prev_uv = uv - texelFetch(u_textures[pc.motion_index], hp, 0).rg;
+    if (any(lessThan(prev_uv, vec2(0.0))) || any(greaterThan(prev_uv, vec2(1.0)))) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(sky, MISS_DISTANCE));
+        return;
+    }
+    const vec3 hit_color = ss_clamp_luminance(textureLod(sampler2D(u_textures[nonuniformEXT(pc.color_index)], u_samplers[pc.sampler_index]), prev_uv, 0.0).rgb, RADIANCE_MAX);
+    const float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    const float fade = smoothstep(0.0, EDGE_FADE, edge);
+    const float raw = texelFetch(u_textures[pc.depth_index], hp, 0).r;
+    const vec3 hit_pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), hp, ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z), pc.full_size);
+    imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(mix(sky, hit_color, fade), distance(pos, hit_pos)));
+}

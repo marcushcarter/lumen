@@ -81,7 +81,6 @@ struct FrameData
     bool sun_heightfield = false;
     bool plain_materials = false;
     bool lit = true;
-    bool ray_view = false;
     bool hiz_history_valid = false;
 
     uint32_t output_width = 0;

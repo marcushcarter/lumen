@@ -31,15 +31,14 @@ void LightingFeature::_create_lighting_pass()
             if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
         if (b.graph->buffer_resource("SunHeightfieldInfo")) b.read_buffer("SunHeightfieldInfo", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        if (b.graph->image_resource("GI_RtFinal") && b.graph->image_resource("GI_RtGuide")) {
-            b.read_image("GI_RtFinal", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-            b.read_image("GI_RtGuide", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        }
-        if (b.graph->image_resource("RF_Final") && b.graph->image_resource("RF_Guide")) {
-            b.read_image("RF_Final", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-            b.read_image("RF_Guide", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        if (b.graph->image_resource("SS_Guide") && (b.graph->image_resource("SS_GiFinal") || b.graph->image_resource("SS_RfFinal"))) {
+            b.read_image("SS_Guide", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            for (const char* name : { "SS_GiFinal", "SS_RfFinal" }) {
+                if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            }
         }
         b.write_image("SceneColor", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        if (b.graph->image_resource("SS_Bounce")) b.write_image("SS_Bounce", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     lighting_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto* depth = cl.graph->image("G_Depth");
@@ -68,19 +67,19 @@ void LightingFeature::_create_lighting_pass()
             uint32_t albedo_index;
             VkDeviceAddress heightfield_info_addr;
             uint32_t gi_index;
-            uint32_t gi_guide_index;
             uint32_t surface_index;
             uint32_t rf_index;
-            uint32_t rf_guide_index;
+            uint32_t ss_guide_index;
+            uint32_t bounce_slot;
         } pc{};
-        auto* gi = cl.graph->image("GI_RtFinal");
-        auto* gi_guide = cl.graph->image("GI_RtGuide");
-        pc.gi_index = gi && gi_guide ? gi->bindless_sampled : UINT32_MAX;
-        pc.gi_guide_index = gi && gi_guide ? gi_guide->bindless_sampled : UINT32_MAX;
-        auto* rf = cl.graph->image("RF_Final");
-        auto* rf_guide = cl.graph->image("RF_Guide");
-        pc.rf_index = rf && rf_guide ? rf->bindless_sampled : UINT32_MAX;
-        pc.rf_guide_index = rf && rf_guide ? rf_guide->bindless_sampled : UINT32_MAX;
+        auto* bounce = cl.graph->image("SS_Bounce");
+        pc.bounce_slot = bounce ? bounce->bindless_storage : UINT32_MAX;
+        auto* ss_guide = cl.graph->image("SS_Guide");
+        auto* gi = cl.graph->image("SS_GiFinal");
+        auto* rf = cl.graph->image("SS_RfFinal");
+        pc.ss_guide_index = ss_guide ? ss_guide->bindless_sampled : UINT32_MAX;
+        pc.gi_index = gi && ss_guide ? gi->bindless_sampled : UINT32_MAX;
+        pc.rf_index = rf && ss_guide ? rf->bindless_sampled : UINT32_MAX;
         auto* surface = cl.graph->image("G_Surface");
         pc.surface_index = surface ? surface->bindless_sampled : UINT32_MAX;
         auto* heightfield_info = cl.graph->buffer("SunHeightfieldInfo");

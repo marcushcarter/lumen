@@ -15,7 +15,6 @@
 #include "editor/debug_palette.glsl"
 #include "editor/debug_op.glsl"
 #include "common/tonemap.glsl"
-#include "raytracing/rt_gi_surfel_types.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -32,7 +31,6 @@ layout(push_constant) uniform Push {
     GeometryBuffer geometry;
     TransformBuffer transforms;
     TerrainBuffer terrain;
-    SurfelCacheBuffer surfel_cache;
     uint vis_index;
     uint depth_index;
     uint src_index;
@@ -42,66 +40,6 @@ layout(push_constant) uniform Push {
     uint height;
     float px_per_unit;
 } pc;
-
-#define SURFEL_READ_ONLY
-#include "raytracing/rt_gi_surfel.glsl"
-
-const float SURFEL_DOT = 0.45;
-const int SURFEL_BAR_HEIGHT = 6;
-const float SURFEL_ERROR_RED = 0.25;
-const float SURFEL_BAR_COUNT_MAX = 10000.0;
-const float SURFEL_DV_PI = 3.14159265359;
-const vec3 SURFEL_BACKGROUND = vec3(0.015);
-const vec3 SURFEL_UNSOLVED = vec3(0.12);
-
-vec3 surfel_view(ivec2 coord, ivec2 size) {
-    const float depth = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], coord, 0).r;
-    if (depth == 0.0) return vec3(0.0);
-    const vec4 h = pc.camera.inv_view_proj * vec4((vec2(coord) + 0.5) / vec2(size) * 2.0 - 1.0, depth, 1.0);
-    const vec3 world = h.xyz / h.w;
-    const vec3 normal = gbuffer_decode_normal(texelFetch(u_textures[nonuniformEXT(pc.src_index)], coord, 0).rg);
-    const float shade = 0.7 + 0.3 * abs(normal.y);
-    float cell;
-    uint level, axis;
-    const int c = surfel_cell_find(surfel_home_key(world, normal, cell, level, axis));
-    if (c < 0) return SURFEL_BACKGROUND;
-    SurfelCellBuffer cells = pc.surfel_cache.cells;
-    SurfelEntryBuffer entries = pc.surfel_cache.entries;
-    if (pc.op == OP_SURFELS) {
-        uint best = SURFEL_NONE;
-        float best_q = SURFEL_DOT * SURFEL_DOT;
-        for (uint s = 0u; s < SURFEL_CELL_SLOTS; s++) {
-            const uint id = cells.data[c].ids[s];
-            if (id == SURFEL_NONE) continue;
-            float q;
-            if (surfel_weight(id, world, normal, q) <= 0.0 || q >= best_q) continue;
-            best_q = q;
-            best = id;
-        }
-        return best == SURFEL_NONE ? SURFEL_BACKGROUND : hash_color(surfel_hash(best + 1u)) * shade;
-    }
-    vec3 mean = vec3(0.0);
-    float rel = 0.0;
-    float weight = 0.0;
-    bool covered = false;
-    for (uint s = 0u; s < SURFEL_CELL_SLOTS; s++) {
-        const uint id = cells.data[c].ids[s];
-        if (id == SURFEL_NONE) continue;
-        float q;
-        const float w = surfel_weight(id, world, normal, q);
-        if (w <= 0.0) continue;
-        covered = true;
-        if (entries.data[id].count < SURFEL_VALID) continue;
-        const vec3 m = entries.data[id].mean;
-        mean += m * w;
-        rel += surfel_rel_error(entries.data[id].variance, entries.data[id].count, m) * w;
-        weight += w;
-    }
-    if (!covered) return SURFEL_BACKGROUND;
-    if (weight <= 1e-4) return SURFEL_UNSOLVED * shade;
-    if (pc.op == OP_SURFEL_IRRADIANCE) return display_output(mean / weight * SURFEL_DV_PI * pc.camera.pre_exposure, coord).rgb;
-    return color_map_heat(clamp(rel / weight / SURFEL_ERROR_RED, 0.0, 1.0)) * shade;
-}
 
 bool sample_vis(ivec2 coord, out uvec2 v, out uvec2 ref) {
     float d = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], coord, 0).r;
@@ -332,34 +270,6 @@ void main() {
         const vec4 v = texelFetch(u_textures[nonuniformEXT(pc.src_index)], min(coord * src_size / size, src_size - 1), 0);
         if (pc.op == OP_GI_RADIANCE) color = display_output(v.rgb * pc.camera.pre_exposure, coord).rgb;
         else color = color_map_heat(clamp(v.a / 64.0, 0.0, 1.0));
-    } else if (pc.op == OP_SURFELS || pc.op == OP_SURFEL_IRRADIANCE || pc.op == OP_SURFEL_VARIANCE) {
-        if (!any(notEqual(uvec2(pc.surfel_cache), uvec2(0u)))) {
-            color = DEBUG_ERROR_COLOR;
-        } else if (coord.y >= size.y - SURFEL_BAR_HEIGHT * 3) {
-            const int row = (size.y - 1 - coord.y) / SURFEL_BAR_HEIGHT;
-            const float x = (float(coord.x) + 0.5) / float(size.x);
-            if (row == 0) {
-                const float used = 1.0 - float(max(pc.surfel_cache.free.top, 0)) / float(pc.surfel_cache.capacity);
-                color = x < used ? mix(vec3(0.1, 0.8, 0.2), vec3(0.9, 0.1, 0.1), smoothstep(0.6, 0.875, used)) : vec3(0.05);
-                if (abs(x - 0.875) * float(size.x) < 1.0) color = vec3(1.0);
-            } else {
-                const uint n = row == 1 ? pc.surfel_cache.stats.spawned : pc.surfel_cache.stats.evicted;
-                const float fill = log2(1.0 + float(n)) / log2(1.0 + SURFEL_BAR_COUNT_MAX);
-                color = x < fill ? (row == 1 ? vec3(0.2, 0.5, 1.0) : vec3(1.0, 0.35, 0.1)) : vec3(0.03);
-                for (float tick = 10.0; tick <= SURFEL_BAR_COUNT_MAX; tick *= 10.0) {
-                    if (abs(x - log2(1.0 + tick) / log2(1.0 + SURFEL_BAR_COUNT_MAX)) * float(size.x) < 1.0) color = vec3(0.6);
-                }
-            }
-        } else {
-            color = surfel_view(coord, size);
-        }
-    } else if (pc.op == OP_SURFEL_FALLBACK) {
-        color = vec3(0.0);
-        if (texelFetch(u_textures[nonuniformEXT(pc.depth_index)], coord, 0).r != 0.0) {
-            const ivec2 src_size = textureSize(u_textures[nonuniformEXT(pc.src_index)], 0);
-            const float v = texelFetch(u_textures[nonuniformEXT(pc.src_index)], min(coord * src_size / size, src_size - 1), 0).r;
-            color = color_map_heat(clamp(v, 0.0, 1.0));
-        }
     } else if (pc.op == OP_WATER_CONTEXT) {
         color = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], coord, 0).r != 0.0 ? OTHER_GEOMETRY : vec3(0);
     } else if (pc.op == OP_WORLD_NORMAL) {

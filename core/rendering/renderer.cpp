@@ -45,15 +45,11 @@ Error Renderer::_view_create_buffers(RenderView& r_view)
         r_view.joint_buffers[i] = dd->buffer_create({.size = (VkDeviceSize)MAX_SKIN_JOINTS * sizeof(JointMatrices),.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,.device_local = false,.host_visible = true,.pool = dd->bar_pool(),.name = "joints"});
     }
 
-    Error err = r_view.ray_tracing.initialize(*dd, geometry, frame_count);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
-
     return OK;
 }
 
 void Renderer::_view_destroy_buffers(RenderView& r_view)
 {
-    r_view.ray_tracing.shutdown();
     for (size_t i = 0; i < r_view.instance_buffers.size(); i++) {
         dd->buffer_free(r_view.instance_buffers[i]);
         dd->buffer_free(r_view.candidate_buffers[i]);
@@ -1041,7 +1037,6 @@ void Renderer::_view_reset(RenderView& r_view)
     r_view.frame.entity_cache.clear();
     r_view.frame.joint_clear();
     r_view.frame.static_insts.clear();
-    r_view.ray_tracing.reset();
     r_view.hiz_reset_pending = true;
     r_view.camera_cut_pending = true;
 }
@@ -1209,7 +1204,6 @@ RenderContext Renderer::make_context(RenderView& r_view)
     ctx.geometry = &geometry;
     ctx.terrain = &terrain;
     ctx.frame = &r_view.frame;
-    ctx.ray_tracing = &r_view.ray_tracing;
     ctx.materials = &materials;
     ctx.profiling = profiling;
     return ctx;

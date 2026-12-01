@@ -38,6 +38,13 @@ struct SdfItem {
 layout(buffer_reference, scalar) readonly buffer SdfItemBuffer { SdfItem data[]; };
 layout(buffer_reference, scalar) readonly buffer SdfUintBuffer { uint data[]; };
 
+struct SdfItemBounds {
+    vec4 min_expand;
+    vec4 max;
+};
+
+layout(buffer_reference, scalar) readonly buffer SdfItemBoundsBuffer { SdfItemBounds data[]; };
+
 layout(buffer_reference, scalar) readonly buffer GlobalSdfInfo {
     vec4 level[GSDF_MAX_LEVELS];
     uvec4 wrap[GSDF_MAX_LEVELS];
@@ -51,8 +58,7 @@ layout(buffer_reference, scalar) readonly buffer GlobalSdfInfo {
     vec4 near_origin;
     uint near_res;
     float near_margin;
-    uint _pad0;
-    uint _pad1;
+    SdfItemBoundsBuffer item_bounds;
 };
 
 uint mesh_sdf_voxel(MeshSdfBuffer p_data, uvec3 p_dims, uvec3 p_v) {

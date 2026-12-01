@@ -136,25 +136,22 @@ void GlobalSdfFeature::_gather_items()
 
     std::unordered_map<uint32_t, const PoseComponent*> poses;
     for (const FrameData::SkinJob& j : f.skin_jobs) poses[j.skin_id] = j.pose;
+    std::vector<Item> joints;
 
     const size_t dynamic = std::min(f.instances_scratch.size(), f.transforms_scratch.size());
     for (size_t i = 0; i < dynamic; i++) {
         const Instance& inst = f.instances_scratch[i];
         const mat4& model = f.transforms_scratch[i].curr_mtx;
-        const size_t first = items.size();
-        uint64_t signature = _mix(_mix(0xcbf29ce484222325ull, inst.mesh_id), inst.slot_base);
-        signature = _mix_bytes(signature, &model, sizeof(model));
-        if (inst.skin_id == SKIN_NONE) {
-            add_mesh(inst, model, false, vec3(0.0f), vec3(0.0f));
-        } else {
+        if (inst.skin_id != SKIN_NONE) {
             const auto it = poses.find(inst.skin_id);
             const std::vector<GeometryPool::JointBox>* boxes = geo.joint_boxes(inst.mesh_id);
             if (it != poses.end() && it->second && boxes) {
                 const std::vector<mat4>& skin = it->second->skin;
-                signature = _mix(signature, it->second->skin_revision);
                 for (size_t j = 0; j < boxes->size() && j < skin.size(); j++) {
                     const GeometryPool::JointBox& b = (*boxes)[j];
                     if (b.min.x > b.max.x) continue;
+                    const vec3 extent = (b.max - b.min) * (0.5f * JOINT_BOX_SCALE);
+                    if (std::max(extent.x, std::max(extent.y, extent.z)) < JOINT_BOX_MIN) continue;
                     const vec3 center = (b.min + b.max) * 0.5f;
                     const mat4 world = model * skin[j] * translate(mat4(1.0f), center);
                     Item box{};
@@ -165,10 +162,15 @@ void GlobalSdfFeature::_gather_items()
                     box.job.kind = JOB_BOX;
                     box.tint = inst.tint;
                     _box_world(world, -box.job.box_half, box.job.box_half, box.bounds_min, box.bounds_max);
-                    items.push_back(box);
+                    joints.push_back(box);
                 }
             }
+            continue;
         }
+        const size_t first = items.size();
+        uint64_t signature = _mix(_mix(0xcbf29ce484222325ull, inst.mesh_id), inst.slot_base);
+        signature = _mix_bytes(signature, &model, sizeof(model));
+        add_mesh(inst, model, false, vec3(0.0f), vec3(0.0f));
         if (items.size() == first) continue;
         Group g{};
         g.key = ((uint64_t)inst.entity_id << 32) | inst.mesh_id;
@@ -181,6 +183,7 @@ void GlobalSdfFeature::_gather_items()
         }
         groups.push_back(g);
     }
+    items.insert(items.end(), joints.begin(), joints.end());
 }
 
 void GlobalSdfFeature::_assign_items()
@@ -204,6 +207,8 @@ void GlobalSdfFeature::_assign_items()
         g.bounds_max = it.bounds_max;
         gpu_items.push_back(g);
     }
+    gpu_bounds.resize(gpu_items.size());
+    for (size_t i = 0; i < gpu_items.size(); i++) gpu_bounds[i] = { vec4(gpu_items[i].bounds_min, gpu_items[i].expand), vec4(gpu_items[i].bounds_max, 0.0f) };
 }
 
 void GlobalSdfFeature::_update_levels(bool p_full)
@@ -294,6 +299,7 @@ void GlobalSdfFeature::_build_jobs()
 
     for (uint32_t i = 0; i < (uint32_t)gpu_items.size(); i++) {
         const Item& it = items[i];
+        if (it.job.kind == JOB_BOX) continue;
         const vec3 size = it.bounds_max - it.bounds_min;
         const float longest = std::max(size.x, std::max(size.y, size.z));
         for (const Box& b : updates) {
@@ -392,9 +398,10 @@ Error GlobalSdfFeature::create_resources()
         job_buffers.push_back(host((VkDeviceSize)MAX_JOBS * sizeof(JobGpu), "global_sdf_jobs"));
         clear_job_buffers.push_back(host((VkDeviceSize)MAX_JOBS * sizeof(ClearJobGpu), "global_sdf_clear_jobs"));
         item_buffers.push_back(host((VkDeviceSize)MAX_ITEMS * sizeof(ItemGpu), "global_sdf_items"));
+        bounds_buffers.push_back(host((VkDeviceSize)MAX_ITEMS * sizeof(ItemBoundsGpu), "global_sdf_item_bounds"));
         near_offset_buffers.push_back(host((VkDeviceSize)(NEAR_RES * NEAR_RES * NEAR_RES + 1) * sizeof(uint32_t), "global_sdf_near_offsets"));
         near_item_buffers.push_back(host((VkDeviceSize)NEAR_MAX_ENTRIES * sizeof(uint32_t), "global_sdf_near_items"));
-        LUMEN_ERR_FAIL_COND_V(!info_buffers[i].mapped || !job_buffers[i].mapped || !clear_job_buffers[i].mapped || !item_buffers[i].mapped || !near_offset_buffers[i].mapped || !near_item_buffers[i].mapped, Error::FAILED);
+        LUMEN_ERR_FAIL_COND_V(!info_buffers[i].mapped || !job_buffers[i].mapped || !clear_job_buffers[i].mapped || !item_buffers[i].mapped || !bounds_buffers[i].mapped || !near_offset_buffers[i].mapped || !near_item_buffers[i].mapped, Error::FAILED);
     }
     _create_passes();
     return Error::OK;
@@ -414,7 +421,7 @@ void GlobalSdfFeature::destroy_resources()
         *p = {};
     }
     ctx->dd->buffer_free(sdf);
-    for (std::vector<drivers::DeviceDriverVulkan::Buffer>* list : { &info_buffers, &job_buffers, &clear_job_buffers, &item_buffers, &near_offset_buffers, &near_item_buffers }) {
+    for (std::vector<drivers::DeviceDriverVulkan::Buffer>* list : { &info_buffers, &job_buffers, &clear_job_buffers, &item_buffers, &bounds_buffers, &near_offset_buffers, &near_item_buffers }) {
         for (drivers::DeviceDriverVulkan::Buffer& b : *list) ctx->dd->buffer_free(b);
         list->clear();
     }
@@ -456,6 +463,8 @@ void GlobalSdfFeature::build(RenderGraph& g)
     info.items = item_buffers[slot].device_address;
     info.near_offsets = near_offset_buffers[slot].device_address;
     info.near_items = near_item_buffers[slot].device_address;
+    info.item_bounds = bounds_buffers[slot].device_address;
+    if (!gpu_bounds.empty()) std::memcpy(bounds_buffers[slot].mapped, gpu_bounds.data(), gpu_bounds.size() * sizeof(ItemBoundsGpu));
 
     std::memcpy(info_buffers[slot].mapped, &info, sizeof(info));
     if (!gpu_items.empty()) std::memcpy(item_buffers[slot].mapped, gpu_items.data(), gpu_items.size() * sizeof(ItemGpu));

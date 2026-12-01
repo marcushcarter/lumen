@@ -12,6 +12,8 @@
 
 namespace lumen {
 
+static constexpr uint32_t SDF_VIEW_GBUFFER = 3;
+
 struct StaticInstances
 {
     std::vector<Instance> instances;

@@ -19,6 +19,7 @@ struct GlobalSdfFeature : Feature
     static constexpr uint32_t MAX_ITEMS = 65534;
     static constexpr float BASE_VOXEL = 1.0f;
     static constexpr float JOINT_BOX_SCALE = 0.7f;
+    static constexpr float JOINT_BOX_MIN = 0.03f;
     static constexpr float BAND = 4.0f;
     static constexpr float SMALL_VOXELS = 0.5f;
     static constexpr float DIRTY_MARGIN_VOXELS = 1.0f;
@@ -42,9 +43,15 @@ struct GlobalSdfFeature : Feature
         vec4 near_origin;
         uint32_t near_res;
         float near_margin;
-        uint32_t _pad[2];
+        uint64_t item_bounds;
     };
     static_assert(sizeof(InfoGpu) == 328, "InfoGpu must match GlobalSdfInfo");
+
+    struct ItemBoundsGpu {
+        vec4 min_expand;
+        vec4 max;
+    };
+    static_assert(sizeof(ItemBoundsGpu) == 32, "ItemBoundsGpu must match SdfItemBounds");
 
     struct ItemGpu {
         vec4 world_to_local[3];
@@ -127,6 +134,8 @@ struct GlobalSdfFeature : Feature
     std::vector<drivers::DeviceDriverVulkan::Buffer> job_buffers;
     std::vector<drivers::DeviceDriverVulkan::Buffer> clear_job_buffers;
     std::vector<drivers::DeviceDriverVulkan::Buffer> item_buffers;
+    std::vector<drivers::DeviceDriverVulkan::Buffer> bounds_buffers;
+    std::vector<ItemBoundsGpu> gpu_bounds;
     std::vector<drivers::DeviceDriverVulkan::Buffer> near_offset_buffers;
     std::vector<drivers::DeviceDriverVulkan::Buffer> near_item_buffers;
     std::vector<Item> items;

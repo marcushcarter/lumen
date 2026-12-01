@@ -8,6 +8,7 @@
 namespace lumen {
 
 static constexpr VkPipelineStageFlags2 COMPUTE = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+static constexpr const char* SHADOW_IMAGES[] = { "SunCascade0", "SunCascade1", "PlayerShadow", "SunHeightfield0", "SunHeightfield1", "SunHeightfieldOld0", "SunHeightfieldOld1" };
 
 void SdfReferenceFeature::_create_trace_pass()
 {
@@ -23,6 +24,15 @@ void SdfReferenceFeature::_create_trace_pass()
         b.read_buffer("DirectLight", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("GlobalSdf", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        for (const char* name : { "G_Depth", "G_Normal", "G_Albedo", "G_Surface" }) {
+            if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        }
+        for (const char* name : SHADOW_IMAGES) {
+            if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        }
+        for (const char* name : { "SunHeightfieldInfo", "SunReceivers" }) {
+            if (b.graph->buffer_resource(name)) b.read_buffer(name, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        }
         if (b.graph->buffer_resource("Terrain") && b.graph->buffer_resource("TerrainHeights")) {
             b.read_buffer("Terrain", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
             b.read_buffer("TerrainHeights", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
@@ -46,6 +56,8 @@ void SdfReferenceFeature::_create_trace_pass()
             VkDeviceAddress info;
             VkDeviceAddress geometry;
             VkDeviceAddress terrain;
+            VkDeviceAddress heightfield;
+            VkDeviceAddress receivers;
             uint32_t history_slot;
             uint32_t out_slot;
             uint32_t sampler_index;
@@ -53,7 +65,33 @@ void SdfReferenceFeature::_create_trace_pass()
             uint32_t flags;
             uint32_t width;
             uint32_t height;
-        } pc{ camera->device_address, light->device_address, global->device_address, sdf->info_address(), geometry->device_address, terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0, hist->bindless_storage, out->bindless_storage, cl.dd->default_sampler.bindless_sampler, frame, flags, out->extent.width, out->extent.height };
+            uint32_t depth_index;
+            uint32_t normal_index;
+            uint32_t albedo_index;
+            uint32_t surface_index;
+            uint32_t player_shadow_index;
+            uint32_t shadow_sampler_index;
+            uint32_t cascade_index[2];
+            uint32_t point_sampler_index;
+        } pc{ camera->device_address, light->device_address, global->device_address, sdf->info_address(), geometry->device_address, terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0, 0, 0, hist->bindless_storage, out->bindless_storage, cl.dd->default_sampler.bindless_sampler, frame, flags, out->extent.width, out->extent.height, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, shadow_sampler.bindless_sampler, { UINT32_MAX, UINT32_MAX }, point_sampler.bindless_sampler };
+        if (auto* info = cl.graph->buffer("SunHeightfieldInfo")) pc.heightfield = info->device_address;
+        if (auto* receivers = cl.graph->buffer("SunReceivers")) pc.receivers = receivers->device_address;
+        if (auto* player = cl.graph->image("PlayerShadow")) pc.player_shadow_index = player->bindless_sampled;
+        for (uint32_t c = 0; c < 2; c++) {
+            if (auto* cascade = cl.graph->image(SHADOW_IMAGES[c])) pc.cascade_index[c] = cascade->bindless_sampled;
+        }
+        auto* depth = cl.graph->image("G_Depth");
+        auto* normal = cl.graph->image("G_Normal");
+        auto* albedo = cl.graph->image("G_Albedo");
+        auto* surface = cl.graph->image("G_Surface");
+        if (depth && normal && albedo) {
+            pc.depth_index = depth->bindless_sampled;
+            pc.normal_index = normal->bindless_sampled;
+            pc.albedo_index = albedo->bindless_sampled;
+            pc.surface_index = surface ? surface->bindless_sampled : UINT32_MAX;
+        } else {
+            pc.flags &= ~FLAG_GBUFFER;
+        }
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         cl.dd->command_bind_pipeline(cl.cmd, pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
@@ -93,6 +131,22 @@ void SdfReferenceFeature::_collect(uint64_t p_epoch, bool p_all)
 
 Error SdfReferenceFeature::create_resources()
 {
+    drivers::DeviceDriverVulkan::SamplerCreateInfo shadow_ci{};
+    shadow_ci.filter = VK_FILTER_LINEAR;
+    shadow_ci.mipmap_mode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    shadow_ci.address_mode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    shadow_ci.compare = true;
+    shadow_ci.compare_op = VK_COMPARE_OP_LESS_OR_EQUAL;
+    shadow_ci.name = "sdf_reference_shadow";
+    shadow_sampler = ctx->dd->sampler_create(shadow_ci);
+    LUMEN_ERR_FAIL_COND_V(!shadow_sampler.sampler, Error::FAILED);
+    drivers::DeviceDriverVulkan::SamplerCreateInfo point_ci{};
+    point_ci.filter = VK_FILTER_NEAREST;
+    point_ci.mipmap_mode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    point_ci.address_mode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    point_ci.name = "sdf_reference_point";
+    point_sampler = ctx->dd->sampler_create(point_ci);
+    LUMEN_ERR_FAIL_COND_V(!point_sampler.sampler, Error::FAILED);
     _create_trace_pass();
     return Error::OK;
 }
@@ -107,6 +161,10 @@ void SdfReferenceFeature::destroy_resources()
 {
     ctx->dd->pipeline_free(pipe);
     pipe = {};
+    ctx->dd->sampler_free(shadow_sampler);
+    ctx->dd->sampler_free(point_sampler);
+    shadow_sampler = {};
+    point_sampler = {};
     _collect(0, true);
     if (history.image) ctx->dd->image_free(history);
     history = {};
@@ -159,7 +217,7 @@ void SdfReferenceFeature::build(RenderGraph& g)
     const vec3 sun = f->direct_light.direction;
     const uint64_t signature = _scene_signature(*f);
     const bool moved = distance(f->camera.position, last_position) > MOVE_EPSILON || distance(f->camera.frustum_planes[4], last_planes[0]) > MOVE_EPSILON || distance(f->camera.frustum_planes[5], last_planes[1]) > MOVE_EPSILON || distance(sun, last_sun) > MOVE_EPSILON || signature != last_scene || f->sdf_view != last_mode;
-    flags = ((!history_valid || moved) ? FLAG_RESET : 0u) | (f->sdf_view == MODE_ALBEDO ? FLAG_ALBEDO : 0u);
+    flags = ((!history_valid || moved) ? FLAG_RESET : 0u) | (f->sdf_view == MODE_ALBEDO ? FLAG_ALBEDO : 0u) | (f->sdf_view == MODE_GBUFFER ? FLAG_GBUFFER : 0u);
     last_mode = f->sdf_view;
     last_position = f->camera.position;
     last_planes[0] = f->camera.frustum_planes[4];

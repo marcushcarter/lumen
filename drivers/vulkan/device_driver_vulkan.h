@@ -137,7 +137,7 @@ struct DeviceDriverVulkan
         VkImageUsageFlags usage = 0;
         VkImageAspectFlagBits aspect = VK_IMAGE_ASPECT_COLOR_BIT;
         VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
-        uint32_t mip_levels = 1, layers = 1;
+        uint32_t mip_levels = 1, layers = 1, depth = 1;
         enum class Sizing { VIEWPORT_RELATIVE, FIXED };
         Sizing sizing = Sizing::VIEWPORT_RELATIVE;
         float width_scale = 1.0f, height_scale = 1.0f;
@@ -158,7 +158,7 @@ struct DeviceDriverVulkan
         VkExtent2D extent = {};
         VkFormat format = VK_FORMAT_UNDEFINED;
         VkImageAspectFlagBits aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-        uint32_t mip_levels = 1, layers = 1;
+        uint32_t mip_levels = 1, layers = 1, depth = 1;
         VkMemoryRequirements mem_req = {};
         bool requires_dedicated = false;
         bool prefers_dedicated = false;
@@ -172,6 +172,7 @@ struct DeviceDriverVulkan
     void image_free(Image& r_image);
     void image_clear(Image& r_image, const VkClearColorValue& p_color);
     Image image_create_texture(const void* p_rgba, uint32_t p_width, uint32_t p_height, const char* p_name);
+    Image image_create_volume(const void* p_data, VkFormat p_format, uint32_t p_texel_bytes, uint32_t p_width, uint32_t p_height, uint32_t p_depth, const char* p_name);
     Image image_create_texture_compressed(VkFormat p_format, uint32_t p_width, uint32_t p_height, uint32_t p_mip_count, const void* p_blocks, VkDeviceSize p_blocks_size, const char* p_name);
 
     /*****************/

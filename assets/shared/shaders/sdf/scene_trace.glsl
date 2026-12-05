@@ -20,8 +20,6 @@ const float TERRAIN_OFFSET = 0.05;
 const float GLOBAL_OFFSET_VOXELS = 1.5;
 const float GLOBAL_SKIP_VOXELS = 0.5;
 const float CELL_EXIT_EPSILON = 0.001;
-const float ITEM_BOX_ROUNDING = 0.5;
-const float ITEM_STEPS_PER_VOXEL = 8.0;
 
 uint g_scene_skip_owner = SCENE_ITEM_NONE;
 const int NEAR_EXIT = 0;
@@ -40,43 +38,13 @@ vec3 item_local(uint p_index, vec3 p_world) {
     return vec3(dot(pc.info.items.data[p_index].world_to_local[0], w), dot(pc.info.items.data[p_index].world_to_local[1], w), dot(pc.info.items.data[p_index].world_to_local[2], w));
 }
 
-float mesh_voxel_distance(MeshSdfBuffer p_data, uvec3 p_dims, uvec3 p_v) {
-    return float(bitfieldExtract(int(mesh_sdf_voxel(p_data, p_dims, p_v)), 0, 8)) * (1.0 / ITEM_STEPS_PER_VOXEL);
-}
-
-float mesh_distance(MeshSdfBuffer p_data, uvec3 p_dims, float p_voxel, vec3 p_origin, vec3 p_local) {
-    const vec3 last = vec3(p_dims) - 1.0;
-    const vec3 g = (p_local - p_origin) / p_voxel;
-    const vec3 c = clamp(g, vec3(0.0), last);
-    const float outside = length(g - c) * p_voxel;
-    const uvec3 b = uvec3(min(floor(c), last - 1.0));
-    const vec3 f = c - vec3(b);
-    const float d000 = mesh_voxel_distance(p_data, p_dims, b);
-    const float d100 = mesh_voxel_distance(p_data, p_dims, b + uvec3(1, 0, 0));
-    const float d010 = mesh_voxel_distance(p_data, p_dims, b + uvec3(0, 1, 0));
-    const float d110 = mesh_voxel_distance(p_data, p_dims, b + uvec3(1, 1, 0));
-    const float d001 = mesh_voxel_distance(p_data, p_dims, b + uvec3(0, 0, 1));
-    const float d101 = mesh_voxel_distance(p_data, p_dims, b + uvec3(1, 0, 1));
-    const float d011 = mesh_voxel_distance(p_data, p_dims, b + uvec3(0, 1, 1));
-    const float d111 = mesh_voxel_distance(p_data, p_dims, b + uvec3(1, 1, 1));
-    const float d = mix(mix(mix(d000, d100, f.x), mix(d010, d110, f.x), f.y), mix(mix(d001, d101, f.x), mix(d011, d111, f.x), f.y), f.z);
-    return d * p_voxel + outside;
-}
-
-float box_distance(vec3 p_local, vec3 p_half) {
-    const float r = min(p_half.x, min(p_half.y, p_half.z)) * ITEM_BOX_ROUNDING;
-    const vec3 q = abs(p_local) - (p_half - r);
-    return length(max(q, vec3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0) - r;
-}
-
 float item_distance(uint p_index, vec3 p_world) {
     const vec3 local = item_local(p_index, p_world);
     const float scale = pc.info.items.data[p_index].scale;
     if (pc.info.items.data[p_index].kind == GSDF_ITEM_MESH) {
-        MeshSdfBuffer data = pc.info.items.data[p_index].data;
-        return mesh_distance(data, pc.info.items.data[p_index].dims, pc.info.items.data[p_index].voxel, pc.info.items.data[p_index].origin, local) * scale - pc.info.items.data[p_index].expand;
+        return gsdf_mesh_texture_distance(pc.info.items.data[p_index].texture, pc.info.sampler_index, pc.info.items.data[p_index].dims, pc.info.items.data[p_index].voxel, pc.info.items.data[p_index].origin, local) * scale - pc.info.items.data[p_index].expand;
     }
-    return box_distance(local, pc.info.items.data[p_index].box_half) * scale;
+    return gsdf_capsule_distance(local, pc.info.items.data[p_index].box_half) * scale;
 }
 
 float aabb_distance(vec3 p_world, vec3 p_min, vec3 p_max) {
@@ -103,9 +71,13 @@ float near_cell_exit(vec3 p_origin, vec3 p_dir, uvec3 p_cell) {
     return min(t.x, min(t.y, t.z));
 }
 
-float near_distance(vec3 p_world, uint p_begin, uint p_end, out uint r_item) {
-    float best = pc.info.near_margin;
-    r_item = SCENE_ITEM_NONE;
+float near_distance(vec3 p_world, uint p_begin, uint p_end, float p_terrain, out uint r_item) {
+    float best = p_terrain;
+    r_item = GSDF_TERRAIN;
+    if (best >= pc.info.near_margin) {
+        best = pc.info.near_margin;
+        r_item = SCENE_ITEM_NONE;
+    }
     for (uint i = p_begin; i < p_end; i++) {
         const uint index = pc.info.near_items.data[i];
         const vec4 lo = pc.info.item_bounds.data[index].min_expand;
@@ -117,11 +89,6 @@ float near_distance(vec3 p_world, uint p_begin, uint p_end, out uint r_item) {
             best = d;
             r_item = index;
         }
-    }
-    const float dt = sdf_terrain_distance(pc.terrain, p_world);
-    if (dt < best) {
-        best = dt;
-        r_item = GSDF_TERRAIN;
     }
     return best;
 }
@@ -151,7 +118,8 @@ int near_trace(vec3 p_origin, vec3 p_dir, float p_tmax, float p_near_max, uint p
         const uint index = near_cell_index(cell);
         const uint begin = pc.info.near_offsets.data[index];
         const uint end = pc.info.near_offsets.data[index + 1u];
-        if (begin == end && sdf_terrain_distance(pc.terrain, p) > pc.info.near_margin) {
+        const float terrain = sdf_terrain_distance(pc.terrain, p);
+        if (begin == end && terrain > pc.info.near_margin) {
             t = max(t + NEAR_MIN_STEP, near_cell_exit(p_origin, p_dir, cell) + CELL_EXIT_EPSILON);
             if (t > p_tmax) {
                 r_t = t;
@@ -160,7 +128,7 @@ int near_trace(vec3 p_origin, vec3 p_dir, float p_tmax, float p_near_max, uint p
             continue;
         }
         uint item;
-        const float d = near_distance(p, begin, end, item);
+        const float d = near_distance(p, begin, end, terrain, item);
         float eps = (NEAR_HIT + t * NEAR_HIT_SLOPE) * p_hit_scale + t * p_cone;
         if (d < NEAR_THICKEN_MAX && d >= eps && item < pc.info.item_count && pc.info.items.data[item].kind == GSDF_ITEM_MESH) eps = max(eps, pc.info.items.data[item].voxel * pc.info.items.data[item].scale * NEAR_THICKEN_VOXELS);
         if (d < eps && item != SCENE_ITEM_NONE) {
@@ -181,10 +149,10 @@ int near_trace(vec3 p_origin, vec3 p_dir, float p_tmax, float p_near_max, uint p
 vec3 near_normal(uint p_item, vec3 p_world) {
     if (p_item == GSDF_TERRAIN) return terrain_normal(pc.terrain, p_world);
     const float h = pc.info.items.data[p_item].kind == GSDF_ITEM_MESH ? max(pc.info.items.data[p_item].voxel * pc.info.items.data[p_item].scale * 0.5, 0.005) : 0.005;
-    const vec3 n = vec3(
-        item_distance(p_item, p_world + vec3(h, 0.0, 0.0)) - item_distance(p_item, p_world - vec3(h, 0.0, 0.0)),
-        item_distance(p_item, p_world + vec3(0.0, h, 0.0)) - item_distance(p_item, p_world - vec3(0.0, h, 0.0)),
-        item_distance(p_item, p_world + vec3(0.0, 0.0, h)) - item_distance(p_item, p_world - vec3(0.0, 0.0, h)));
+    const vec3 n = GSDF_TETRA0 * item_distance(p_item, p_world + GSDF_TETRA0 * h)
+                 + GSDF_TETRA1 * item_distance(p_item, p_world + GSDF_TETRA1 * h)
+                 + GSDF_TETRA2 * item_distance(p_item, p_world + GSDF_TETRA2 * h)
+                 + GSDF_TETRA3 * item_distance(p_item, p_world + GSDF_TETRA3 * h);
     const float len = length(n);
     return len > 1e-6 ? n / len : vec3(0.0, 1.0, 0.0);
 }
@@ -202,7 +170,9 @@ bool scene_trace_ex(vec3 p_origin, vec3 p_dir, float p_tmax, float p_near_max, u
     r_hit.offset = 0.0;
     float near_t;
     uint item;
-    const int near = near_trace(p_origin, p_dir, p_tmax, p_near_max, p_near_steps, 1.0, p_cone, near_t, item);
+    near_t = 0.0;
+    item = SCENE_ITEM_NONE;
+    const int near = p_near_max > 0.0 ? near_trace(p_origin, p_dir, p_tmax, p_near_max, p_near_steps, 1.0, p_cone, near_t, item) : NEAR_EXIT;
     if (near == NEAR_HIT_RESULT) {
         r_hit.position = p_origin + p_dir * near_t;
         r_hit.normal = near_normal(item, r_hit.position);

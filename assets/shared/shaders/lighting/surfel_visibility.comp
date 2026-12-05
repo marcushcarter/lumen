@@ -45,7 +45,7 @@ layout(push_constant, scalar) uniform Push {
 #include "sdf/scene_trace.glsl"
 
 const float PI = 3.14159265359;
-const float NEAR_RANGE = 1.5;
+const float NEAR_RANGE = 0.75;
 const float CONE = 0.015;
 const uint VIS_LEARN_SAMPLES = 64u;
 const float VIS_CHANCE = 0.125;

@@ -3,6 +3,11 @@
 
 #extension GL_EXT_buffer_reference : require
 #extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(set = 0, binding = 0) uniform texture3D u_gsdf_levels[];
+layout(set = 0, binding = 2) uniform sampler u_gsdf_samplers[];
 
 const uint GSDF_MAX_LEVELS = 8u;
 const float GSDF_QUANT = 1024.0;
@@ -10,7 +15,7 @@ const float GSDF_ZERO = 32768.0;
 const uint GSDF_TERRAIN = 0xFFFFu;
 const uint GSDF_EMPTY = 0xFFFEu;
 const uint GSDF_ITEM_MESH = 0u;
-const uint GSDF_ITEM_BOX = 1u;
+const uint GSDF_ITEM_CAPSULE = 1u;
 const vec3 GSDF_TERRAIN_ALBEDO = vec3(1.0);
 
 layout(buffer_reference, scalar) buffer GlobalSdfBuffer { uint data[]; };
@@ -28,7 +33,7 @@ struct SdfItem {
     float scale;
     float expand;
     vec3 box_half;
-    uint _pad0;
+    uint texture;
     vec3 bounds_min;
     uint _pad1;
     vec3 bounds_max;
@@ -59,6 +64,8 @@ layout(buffer_reference, scalar) readonly buffer GlobalSdfInfo {
     uint near_res;
     float near_margin;
     SdfItemBoundsBuffer item_bounds;
+    uint level_texture[GSDF_MAX_LEVELS];
+    uint sampler_index;
 };
 
 uint mesh_sdf_voxel(MeshSdfBuffer p_data, uvec3 p_dims, uvec3 p_v) {
@@ -94,38 +101,55 @@ bool gsdf_inside(GlobalSdfInfo p_info, uint p_level, vec3 p_world) {
     return all(greaterThanEqual(g, vec3(1.0))) && all(lessThanEqual(g, vec3(float(p_info.res) - 2.0)));
 }
 
+float gsdf_capsule_distance(vec3 p_local, vec3 p_half) {
+    const vec3 a = abs(p_local);
+    vec3 q;
+    float h;
+    float r;
+    if (p_half.x >= p_half.y && p_half.x >= p_half.z) {
+        r = 0.5 * (p_half.y + p_half.z);
+        h = max(p_half.x - r, 0.0);
+        q = vec3(max(a.x - h, 0.0), a.y, a.z);
+    } else if (p_half.y >= p_half.z) {
+        r = 0.5 * (p_half.x + p_half.z);
+        h = max(p_half.y - r, 0.0);
+        q = vec3(a.x, max(a.y - h, 0.0), a.z);
+    } else {
+        r = 0.5 * (p_half.x + p_half.y);
+        h = max(p_half.z - r, 0.0);
+        q = vec3(a.x, a.y, max(a.z - h, 0.0));
+    }
+    return length(q) - r;
+}
+
+float gsdf_mesh_texture_distance(uint p_texture, uint p_sampler, uvec3 p_dims, float p_voxel, vec3 p_origin, vec3 p_local) {
+    const vec3 g = (p_local - p_origin) / p_voxel;
+    const vec3 c = clamp(g, vec3(0.0), vec3(p_dims) - 1.0);
+    const float outside = length(g - c) * p_voxel;
+    const vec3 uvw = (c + 0.5) / vec3(p_dims);
+    const float d = textureLod(sampler3D(u_gsdf_levels[nonuniformEXT(p_texture)], u_gsdf_samplers[p_sampler]), uvw, 0.0).r * (127.0 / 8.0);
+    return d * p_voxel + outside;
+}
+
 float gsdf_sample_level(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, uint p_level, vec3 p_world) {
     const float voxel = p_info.level[p_level].w;
-    const vec3 g = clamp((p_world - p_info.level[p_level].xyz) / voxel, vec3(0.0), vec3(float(p_info.res) - 1.001));
-    const uvec3 b = uvec3(floor(g));
-    const vec3 f = g - vec3(b);
-    const float d000 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b)]);
-    const float d100 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b + uvec3(1, 0, 0))]);
-    const float d010 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b + uvec3(0, 1, 0))]);
-    const float d110 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b + uvec3(1, 1, 0))]);
-    const float d001 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b + uvec3(0, 0, 1))]);
-    const float d101 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b + uvec3(1, 0, 1))]);
-    const float d011 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b + uvec3(0, 1, 1))]);
-    const float d111 = gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, b + uvec3(1, 1, 1))]);
-    const float dx00 = mix(d000, d100, f.x);
-    const float dx10 = mix(d010, d110, f.x);
-    const float dx01 = mix(d001, d101, f.x);
-    const float dx11 = mix(d011, d111, f.x);
-    return mix(mix(dx00, dx10, f.y), mix(dx01, dx11, f.y), f.z) * voxel;
+    const float r = float(p_info.res);
+    const vec3 g = clamp((p_world - p_info.level[p_level].xyz) / voxel, vec3(0.0), vec3(r - 1.001));
+    const vec3 uvw = (g + vec3(p_info.wrap[p_level].xyz) + 0.5) / r;
+    return textureLod(sampler3D(u_gsdf_levels[nonuniformEXT(p_info.level_texture[p_level])], u_gsdf_samplers[p_info.sampler_index]), uvw, 0.0).r * voxel;
 }
 
 const float GSDF_NEAREST_SLACK = 0.87;
-const float GSDF_COARSE_VOXELS = 1.5;
 
 float gsdf_sample_safe(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, uint p_level, vec3 p_world) {
     const float voxel = p_info.level[p_level].w;
     const uvec3 v = uvec3(clamp(round((p_world - p_info.level[p_level].xyz) / voxel), vec3(0.0), vec3(float(p_info.res) - 1.0)));
-    return (gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, v)]) - GSDF_NEAREST_SLACK) * voxel;
+    const ivec3 s = ivec3((v + p_info.wrap[p_level].xyz) % p_info.res);
+    return (texelFetch(u_gsdf_levels[nonuniformEXT(p_info.level_texture[p_level])], s, 0).r - GSDF_NEAREST_SLACK) * voxel;
 }
 
 float gsdf_distance(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, uint p_level, vec3 p_world) {
-    const float coarse = gsdf_sample_safe(p_sdf, p_info, p_level, p_world);
-    return coarse > p_info.level[p_level].w * GSDF_COARSE_VOXELS ? coarse : gsdf_sample_level(p_sdf, p_info, p_level, p_world);
+    return gsdf_sample_level(p_sdf, p_info, p_level, p_world);
 }
 
 int gsdf_level_at(GlobalSdfInfo p_info, vec3 p_world) {
@@ -151,19 +175,40 @@ uint gsdf_item_at(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, uint p_level, vec
     return best;
 }
 
+const vec3 GSDF_TETRA0 = vec3(1.0, -1.0, -1.0);
+const vec3 GSDF_TETRA1 = vec3(-1.0, -1.0, 1.0);
+const vec3 GSDF_TETRA2 = vec3(-1.0, 1.0, -1.0);
+const vec3 GSDF_TETRA3 = vec3(1.0, 1.0, 1.0);
+
 vec3 gsdf_normal(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, uint p_level, vec3 p_world) {
     const float h = p_info.level[p_level].w * 0.5;
-    const vec3 n = vec3(
-        gsdf_sample_level(p_sdf, p_info, p_level, p_world + vec3(h, 0.0, 0.0)) - gsdf_sample_level(p_sdf, p_info, p_level, p_world - vec3(h, 0.0, 0.0)),
-        gsdf_sample_level(p_sdf, p_info, p_level, p_world + vec3(0.0, h, 0.0)) - gsdf_sample_level(p_sdf, p_info, p_level, p_world - vec3(0.0, h, 0.0)),
-        gsdf_sample_level(p_sdf, p_info, p_level, p_world + vec3(0.0, 0.0, h)) - gsdf_sample_level(p_sdf, p_info, p_level, p_world - vec3(0.0, 0.0, h)));
+    const vec3 n = GSDF_TETRA0 * gsdf_sample_level(p_sdf, p_info, p_level, p_world + GSDF_TETRA0 * h)
+                 + GSDF_TETRA1 * gsdf_sample_level(p_sdf, p_info, p_level, p_world + GSDF_TETRA1 * h)
+                 + GSDF_TETRA2 * gsdf_sample_level(p_sdf, p_info, p_level, p_world + GSDF_TETRA2 * h)
+                 + GSDF_TETRA3 * gsdf_sample_level(p_sdf, p_info, p_level, p_world + GSDF_TETRA3 * h);
     const float len = length(n);
     return len > 1e-6 ? n / len : vec3(0.0, 1.0, 0.0);
 }
 
 const uint GSDF_TRACE_STEPS = 384u;
-const float GSDF_HIT_VOXELS = 0.15;
+float g_gsdf_hit_voxels = 0.15;
 const float GSDF_MIN_STEP_VOXELS = 0.15;
+const float GSDF_SATURATED_VOXELS = 0.5;
+const float GSDF_COARSE_SAFETY_VOXELS = 0.25;
+
+float gsdf_skip_distance(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, uint p_level, vec3 p_world, float p_d) {
+    float best = p_d;
+    float saturated = (p_info.band - GSDF_SATURATED_VOXELS) * p_info.level[p_level].w;
+    for (uint l = p_level + 1u; l < p_info.level_count && best >= saturated; l++) {
+        if (!gsdf_inside(p_info, l, p_world)) break;
+        const float voxel = p_info.level[l].w;
+        const float d = gsdf_sample_level(p_sdf, p_info, l, p_world) - voxel * GSDF_COARSE_SAFETY_VOXELS;
+        best = max(best, d);
+        saturated = (p_info.band - GSDF_SATURATED_VOXELS) * voxel;
+        if (d < saturated) break;
+    }
+    return best;
+}
 
 bool gsdf_trace(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, vec3 p_origin, vec3 p_dir, float p_tmax, out float r_t, out uint r_level) {
     r_t = 0.0;
@@ -175,12 +220,12 @@ bool gsdf_trace(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, vec3 p_origin, vec3
         if (level < 0) return false;
         const float voxel = p_info.level[level].w;
         const float d = gsdf_distance(p_sdf, p_info, uint(level), p);
-        if (d < voxel * GSDF_HIT_VOXELS) {
+        if (d < voxel * g_gsdf_hit_voxels) {
             r_t = t;
             r_level = uint(level);
             return true;
         }
-        t += max(d, voxel * GSDF_MIN_STEP_VOXELS);
+        t += max(gsdf_skip_distance(p_sdf, p_info, uint(level), p, d), voxel * GSDF_MIN_STEP_VOXELS);
         if (t > p_tmax) return false;
     }
     return false;
@@ -200,13 +245,13 @@ bool gsdf_trace_cone(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, vec3 p_origin,
         if (uint(level) >= p_info.level_count) return false;
         const float voxel = p_info.level[level].w;
         const float d = gsdf_distance(p_sdf, p_info, uint(level), p);
-        const float eps = max(voxel * GSDF_HIT_VOXELS, t * p_cone);
+        const float eps = max(voxel * g_gsdf_hit_voxels, t * p_cone);
         if (d < eps) {
             r_t = t;
             r_level = uint(level);
             return true;
         }
-        t += max(d, max(voxel * GSDF_MIN_STEP_VOXELS, eps));
+        t += max(gsdf_skip_distance(p_sdf, p_info, uint(level), p, d), max(voxel * GSDF_MIN_STEP_VOXELS, eps));
         if (t > p_tmax) return false;
     }
     r_t = t;

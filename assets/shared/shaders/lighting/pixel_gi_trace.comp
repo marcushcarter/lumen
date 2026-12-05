@@ -159,6 +159,7 @@ void main() {
     const vec3 seed = surfel_seed(pixel, full, guide.x, pos, n);
     g_hit_default = seed;
     g_surfel_bounce = true;
+    g_gsdf_hit_voxels = GI_HIT_VOXELS;
     const vec3 dir = ss_cosine_direction(n, pixel_sequence(h, pc.frame >> 2u));
     const float offset = PIXEL_OFFSET + guide.x * PIXEL_OFFSET_DEPTH;
     const vec3 origin = pos + n * offset;

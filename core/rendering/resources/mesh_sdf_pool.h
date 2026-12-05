@@ -14,6 +14,7 @@ struct MeshSdfPool
 {
     struct Mesh {
         drivers::DeviceDriverVulkan::Buffer buffer;
+        drivers::DeviceDriverVulkan::Image texture;
         uvec3 dims = uvec3(0);
         float voxel = 0.0f;
         vec3 origin = vec3(0.0f);
@@ -24,6 +25,7 @@ struct MeshSdfPool
     struct Retired {
         uint64_t frame;
         drivers::DeviceDriverVulkan::Buffer buffer;
+        drivers::DeviceDriverVulkan::Image texture;
     };
 
     drivers::DeviceDriverVulkan* dd = nullptr;
@@ -41,7 +43,7 @@ struct MeshSdfPool
     void clear();
     void _collect(bool p_all);
 
-    const Mesh* get(uint32_t p_id) const { return p_id < meshes.size() && meshes[p_id].buffer.buffer ? &meshes[p_id] : nullptr; }
+    const Mesh* get(uint32_t p_id) const { return p_id < meshes.size() && meshes[p_id].buffer.buffer && meshes[p_id].texture.image ? &meshes[p_id] : nullptr; }
 };
 
 }

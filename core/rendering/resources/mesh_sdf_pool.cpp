@@ -1,4 +1,5 @@
 #include <core/rendering/resources/mesh_sdf_pool.h>
+#include <algorithm>
 
 namespace lumen {
 
@@ -29,6 +30,7 @@ void MeshSdfPool::_collect(bool p_all)
             continue;
         }
         dd->buffer_free(retired[i].buffer);
+        if (retired[i].texture.image) dd->image_free(retired[i].texture);
         retired[i] = retired.back();
         retired.pop_back();
     }
@@ -49,6 +51,9 @@ void MeshSdfPool::load(uint32_t p_id, const LMeshSdf& p_sdf)
         m = Mesh{};
         return;
     }
+    std::vector<int8_t> distances(p_sdf.voxels.size());
+    for (size_t i = 0; i < distances.size(); i++) distances[i] = (int8_t)std::max((int)(int8_t)(p_sdf.voxels[i] & 0xFFu), -127);
+    m.texture = dd->image_create_volume(distances.data(), VK_FORMAT_R8_SNORM, 1, p_sdf.header.dims.x, p_sdf.header.dims.y, p_sdf.header.dims.z, "mesh_sdf_texture");
     m.dims = p_sdf.header.dims;
     m.voxel = p_sdf.header.voxel;
     m.origin = p_sdf.header.origin;
@@ -60,7 +65,7 @@ void MeshSdfPool::load(uint32_t p_id, const LMeshSdf& p_sdf)
 void MeshSdfPool::unload(uint32_t p_id)
 {
     if (p_id >= meshes.size() || !meshes[p_id].buffer.buffer) return;
-    retired.push_back({ frame_number, meshes[p_id].buffer });
+    retired.push_back({ frame_number, meshes[p_id].buffer, meshes[p_id].texture });
     meshes[p_id] = Mesh{};
     version++;
 }

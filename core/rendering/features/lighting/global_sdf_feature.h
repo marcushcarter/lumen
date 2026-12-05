@@ -11,14 +11,14 @@ using namespace glm;
 
 struct GlobalSdfFeature : Feature
 {
-    static constexpr uint32_t LEVELS = 5;
+    static constexpr uint32_t LEVELS = 7;
     static constexpr uint32_t MAX_LEVELS = 8;
     static constexpr uint32_t RES = 64;
     static constexpr uint32_t CHUNK = 16;
     static constexpr uint32_t MAX_JOBS = 65535;
     static constexpr uint32_t MAX_ITEMS = 65534;
-    static constexpr float BASE_VOXEL = 0.5f;
-    static constexpr float JOINT_BOX_SCALE = 0.7f;
+    static constexpr float BASE_VOXEL = 0.125f;
+    static constexpr float JOINT_BOX_SCALE = 0.8f;
     static constexpr float JOINT_BOX_MIN = 0.03f;
     static constexpr float BAND = 4.0f;
     static constexpr float SMALL_VOXELS = 0.5f;
@@ -28,7 +28,13 @@ struct GlobalSdfFeature : Feature
     static constexpr uint32_t NEAR_MAX_ENTRIES = 1u << 20;
     static constexpr float MESH_EXPAND_VOXELS = 0.5f;
     static constexpr uint32_t JOB_MESH = 0;
-    static constexpr uint32_t JOB_BOX = 1;
+    static constexpr uint32_t JOB_CAPSULE = 1;
+    static constexpr float SKIN_FULL_RATE_DISTANCE = 10.0f;
+    static constexpr float SKIN_MID_RATE_DISTANCE = 40.0f;
+    static constexpr uint32_t SKIN_MID_RATE = 4;
+    static constexpr uint32_t SKIN_FAR_RATE = 16;
+    static constexpr float SKIN_SINGLE_DISTANCE = 30.0f;
+    static constexpr float SKIN_QUANTUM = 0.125f;
 
     struct InfoGpu {
         vec4 level[MAX_LEVELS];
@@ -44,8 +50,18 @@ struct GlobalSdfFeature : Feature
         uint32_t near_res;
         float near_margin;
         uint64_t item_bounds;
+        uint32_t level_texture[MAX_LEVELS];
+        uint32_t sampler_index;
     };
-    static_assert(sizeof(InfoGpu) == 328, "InfoGpu must match GlobalSdfInfo");
+    static_assert(sizeof(InfoGpu) == 368, "InfoGpu must match GlobalSdfInfo");
+    static constexpr const char* LEVEL_NAMES[MAX_LEVELS] = { "GlobalSdfLevel0", "GlobalSdfLevel1", "GlobalSdfLevel2", "GlobalSdfLevel3", "GlobalSdfLevel4", "GlobalSdfLevel5", "GlobalSdfLevel6", "GlobalSdfLevel7" };
+
+    static void read_levels(RenderGraph::Builder& b)
+    {
+        for (uint32_t l = 0; l < LEVELS; l++) {
+            if (b.graph->image_resource(LEVEL_NAMES[l])) b.read_image(LEVEL_NAMES[l], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        }
+    }
 
     struct ItemBoundsGpu {
         vec4 min_expand;
@@ -65,7 +81,7 @@ struct GlobalSdfFeature : Feature
         float scale;
         float expand;
         vec3 box_half;
-        uint32_t _pad0;
+        uint32_t texture;
         vec3 bounds_min;
         uint32_t _pad1;
         vec3 bounds_max;
@@ -87,7 +103,7 @@ struct GlobalSdfFeature : Feature
         vec3 box_half;
         uint32_t kind;
         uint32_t item;
-        uint32_t _pad;
+        uint32_t texture;
     };
     static_assert(sizeof(JobGpu) == 144, "JobGpu must match SdfJob");
 
@@ -112,12 +128,19 @@ struct GlobalSdfFeature : Feature
         uint64_t signature;
         vec3 bounds_min;
         vec3 bounds_max;
+        uint32_t count;
     };
 
     struct Tracked {
         uint64_t signature;
         vec3 bounds_min;
         vec3 bounds_max;
+    };
+
+    struct SkinCache {
+        std::vector<Item> items;
+        uint64_t last_frame;
+        bool single;
     };
 
     struct Box {
@@ -128,8 +151,12 @@ struct GlobalSdfFeature : Feature
 
     RenderGraph::Pass clear_pass;
     RenderGraph::Pass stamp_pass;
+    RenderGraph::Pass pack_pass;
     drivers::DeviceDriverVulkan::Pipeline clear_pipe;
     drivers::DeviceDriverVulkan::Pipeline stamp_pipe;
+    drivers::DeviceDriverVulkan::Pipeline pack_pipe;
+    drivers::DeviceDriverVulkan::Image level_textures[LEVELS];
+    drivers::DeviceDriverVulkan::Sampler linear_sampler;
     drivers::DeviceDriverVulkan::Buffer sdf;
     std::vector<drivers::DeviceDriverVulkan::Buffer> info_buffers;
     std::vector<drivers::DeviceDriverVulkan::Buffer> job_buffers;
@@ -149,6 +176,8 @@ struct GlobalSdfFeature : Feature
     std::vector<uint32_t> near_offsets;
     std::vector<uint32_t> near_entries;
     std::unordered_map<uint64_t, Tracked> tracked;
+    std::unordered_map<uint64_t, SkinCache> skin_cache;
+    uint64_t frame_counter = 0;
     ivec3 level_origin[LEVELS] = {};
     InfoGpu info{};
     uint32_t slot = 0;

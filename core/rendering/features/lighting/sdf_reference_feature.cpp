@@ -24,6 +24,7 @@ void SdfReferenceFeature::_create_trace_pass()
         b.read_buffer("DirectLight", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("GlobalSdf", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        GlobalSdfFeature::read_levels(b);
         for (const char* name : { "G_Depth", "G_Normal", "G_Albedo", "G_Surface" }) {
             if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }

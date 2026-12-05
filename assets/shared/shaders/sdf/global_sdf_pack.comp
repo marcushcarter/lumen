@@ -1,0 +1,38 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+
+#include "sdf/global_sdf.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 1, r16f) uniform writeonly image3D u_storage_r16f_3d[];
+
+struct ClearJob {
+    ivec3 base;
+    uint level;
+    uvec3 count;
+    uint _pad;
+};
+
+layout(buffer_reference, scalar) readonly buffer ClearJobBuffer { ClearJob data[]; };
+
+layout(push_constant, scalar) uniform Push {
+    GlobalSdfBuffer sdf;
+    GlobalSdfInfo info;
+    ClearJobBuffer jobs;
+    uint storage[GSDF_MAX_LEVELS];
+} pc;
+
+void main() {
+    const ClearJob job = pc.jobs.data[gl_WorkGroupID.x];
+    const uint total = job.count.x * job.count.y * job.count.z;
+    const uint r = pc.info.res;
+    const uvec3 wrap = pc.info.wrap[job.level].xyz;
+    for (uint i = gl_LocalInvocationID.x; i < total; i += 64u) {
+        const uvec3 v = uvec3(job.base) + uvec3(i % job.count.x, (i / job.count.x) % job.count.y, i / (job.count.x * job.count.y));
+        const float d = gsdf_decode(pc.sdf.data[gsdf_index(pc.info, job.level, v)]);
+        imageStore(u_storage_r16f_3d[nonuniformEXT(pc.storage[job.level])], ivec3((v + wrap) % r), vec4(d));
+    }
+}

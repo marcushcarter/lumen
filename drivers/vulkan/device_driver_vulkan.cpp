@@ -930,12 +930,13 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::_image_create(const ImageCreateInf
     image.aspect= p_ci.aspect;
     image.mip_levels = p_ci.mip_levels;
     image.layers = p_ci.layers;
+    image.depth = p_ci.depth;
 
     VkImageCreateInfo image_ci{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
     image_ci.flags = 0;
-    image_ci.imageType = VK_IMAGE_TYPE_2D;
+    image_ci.imageType = p_ci.depth > 1 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
     image_ci.format = p_ci.format;
-    image_ci.extent = { p_extent.width, p_extent.height, 1 };
+    image_ci.extent = { p_extent.width, p_extent.height, p_ci.depth };
     image_ci.mipLevels = p_ci.mip_levels;
     image_ci.arrayLayers = p_ci.layers;
     image_ci.samples = p_ci.samples;
@@ -979,7 +980,7 @@ Error DeviceDriverVulkan::_image_create_view(Image& r_image)
 
     VkImageViewCreateInfo view_ci{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
     view_ci.image = r_image.image;
-    view_ci.viewType = r_image.layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    view_ci.viewType = r_image.depth > 1 ? VK_IMAGE_VIEW_TYPE_3D : (r_image.layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D);
     view_ci.format = r_image.format;
     view_ci.subresourceRange.aspectMask = r_image.aspect;
     view_ci.subresourceRange.baseMipLevel = 0;
@@ -997,7 +998,7 @@ VkImageView DeviceDriverVulkan::_image_create_mip_view(const Image& p_image, uin
 {
     VkImageViewCreateInfo ci{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
     ci.image = p_image.image;
-    ci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    ci.viewType = p_image.depth > 1 ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
     ci.format = p_image.format;
     ci.subresourceRange = { (VkImageAspectFlags)p_image.aspect, p_mip, 1, 0, 1 };
     VkImageView view = VK_NULL_HANDLE;
@@ -1151,13 +1152,19 @@ void DeviceDriverVulkan::image_clear(Image& r_image, const VkClearColorValue& p_
 
 DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_texture(const void* p_rgba, uint32_t p_width, uint32_t p_height, const char* p_name)
 {
+    return image_create_volume(p_rgba, VK_FORMAT_R8G8B8A8_UNORM, 4, p_width, p_height, 1, p_name);
+}
+
+DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_volume(const void* p_data, VkFormat p_format, uint32_t p_texel_bytes, uint32_t p_width, uint32_t p_height, uint32_t p_depth, const char* p_name)
+{
     using enum Error;
 
     ImageCreateInfo ci{};
-    ci.format = VK_FORMAT_R8G8B8A8_UNORM;
+    ci.format = p_format;
     ci.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     ci.mip_levels = 1;
     ci.layers = 1;
+    ci.depth = p_depth;
     ci.samples = VK_SAMPLE_COUNT_1_BIT;
     ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     ci.pool = image_texture_pool;
@@ -1166,7 +1173,7 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_texture(const void* p
     Image image = image_create_dedicated(ci, { p_width, p_height });
     LUMEN_ERR_FAIL_COND_V(image.image == VK_NULL_HANDLE, {});
 
-    const VkDeviceSize bytes = (VkDeviceSize)p_width * p_height * 4;
+    const VkDeviceSize bytes = (VkDeviceSize)p_width * p_height * p_depth * p_texel_bytes;
 
     BufferCreateInfo staging_ci{};
     staging_ci.size = bytes;
@@ -1177,7 +1184,7 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_texture(const void* p
     staging_ci.name = "texture_staging";
     Buffer staging = buffer_create(staging_ci);
     LUMEN_ERR_FAIL_COND_V(!staging.buffer, {});
-    buffer_update(staging, p_rgba, bytes, 0);
+    buffer_update(staging, p_data, bytes, 0);
     buffer_flush(staging, 0, bytes);
 
     CommandPool pool = command_pool_create(cd->graphics_queue_family, VK_COMMAND_BUFFER_LEVEL_PRIMARY);
@@ -1202,7 +1209,7 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_texture(const void* p
 
     VkBufferImageCopy region{};
     region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-    region.imageExtent = { p_width, p_height, 1 };
+    region.imageExtent = { p_width, p_height, p_depth };
     vkCmdCopyBufferToImage(cmd, staging.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
     barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);

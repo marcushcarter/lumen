@@ -98,6 +98,27 @@ void GlobalSdfFeature::_create_passes()
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
         cl.dispatch("Global SDF stamp", (uint32_t)jobs.size());
     };
+
+    pack_pass.name = "GlobalSdfPack";
+    pack_pass.category = PASS_CATEGORY_GI;
+    pack_pass.setup = [](RenderGraph::Builder& b) {
+        b.read_buffer("GlobalSdf", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        for (uint32_t l = 0; l < LEVELS; l++) b.write_image(LEVEL_NAMES[l], VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    };
+    pack_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* buffer = cl.graph->buffer("GlobalSdf");
+        if (!buffer || clear_jobs.empty() || slot >= clear_job_buffers.size()) return;
+        struct Push {
+            VkDeviceAddress sdf;
+            VkDeviceAddress info;
+            VkDeviceAddress jobs;
+            uint32_t storage[MAX_LEVELS];
+        } pc{ buffer->device_address, info_address(), clear_job_buffers[slot].device_address, {} };
+        for (uint32_t l = 0; l < LEVELS; l++) pc.storage[l] = level_textures[l].bindless_storage;
+        cl.dd->command_bind_pipeline(cl.cmd, pack_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("Global SDF pack", (uint32_t)clear_jobs.size());
+    };
 }
 
 void GlobalSdfFeature::_gather_items()
@@ -113,6 +134,7 @@ void GlobalSdfFeature::_gather_items()
         Item it{};
         _rows(inverse(p_model), it.job.world_to_local);
         it.job.data = m->buffer.device_address;
+        it.job.texture = m->texture.bindless_sampled;
         it.job.dims = m->dims;
         it.job.voxel = m->voxel;
         it.job.origin = m->origin;
@@ -137,6 +159,30 @@ void GlobalSdfFeature::_gather_items()
     std::unordered_map<uint32_t, const PoseComponent*> poses;
     for (const FrameData::SkinJob& j : f.skin_jobs) poses[j.skin_id] = j.pose;
     std::vector<Item> joints;
+    std::vector<Group> skin_groups;
+    std::unordered_map<uint64_t, SkinCache> next_cache;
+    const vec3 camera = vec3(f.camera.position);
+
+    auto skin_capsules = [&](const Instance& p_inst, const mat4& p_model, const PoseComponent* p_pose, const std::vector<GeometryPool::JointBox>& p_boxes, std::vector<Item>& r_out) {
+        const std::vector<mat4>& skin = p_pose->skin;
+        for (size_t j = 0; j < p_boxes.size() && j < skin.size(); j++) {
+            const GeometryPool::JointBox& b = p_boxes[j];
+            if (b.min.x > b.max.x) continue;
+            const vec3 half = (b.max - b.min) * (0.5f * JOINT_BOX_SCALE);
+            if (std::max(half.x, std::max(half.y, half.z)) < JOINT_BOX_MIN) continue;
+            const mat4 world = p_model * skin[j] * translate(mat4(1.0f), (b.min + b.max) * 0.5f);
+            Item c{};
+            _rows(inverse(world), c.job.world_to_local);
+            c.job.scale = _min_scale(world);
+            c.job.slot_base = p_inst.slot_base;
+            c.job.box_half = glm::max(half, vec3(1e-3f));
+            c.job.kind = JOB_CAPSULE;
+            c.tint = p_inst.tint;
+            c.owner = p_inst.entity_id;
+            _box_world(world, -c.job.box_half, c.job.box_half, c.bounds_min, c.bounds_max);
+            r_out.push_back(c);
+        }
+    };
 
     const size_t dynamic = std::min(f.instances_scratch.size(), f.transforms_scratch.size());
     for (size_t i = 0; i < dynamic; i++) {
@@ -145,27 +191,54 @@ void GlobalSdfFeature::_gather_items()
         if (inst.skin_id != SKIN_NONE) {
             const auto it = poses.find(inst.skin_id);
             const std::vector<GeometryPool::JointBox>* boxes = geo.joint_boxes(inst.mesh_id);
-            if (it != poses.end() && it->second && boxes) {
-                const std::vector<mat4>& skin = it->second->skin;
-                for (size_t j = 0; j < boxes->size() && j < skin.size(); j++) {
-                    const GeometryPool::JointBox& b = (*boxes)[j];
-                    if (b.min.x > b.max.x) continue;
-                    const vec3 extent = (b.max - b.min) * (0.5f * JOINT_BOX_SCALE);
-                    if (std::max(extent.x, std::max(extent.y, extent.z)) < JOINT_BOX_MIN) continue;
-                    const vec3 center = (b.min + b.max) * 0.5f;
-                    const mat4 world = model * skin[j] * translate(mat4(1.0f), center);
-                    Item box{};
-                    _rows(inverse(world), box.job.world_to_local);
-                    box.job.scale = _min_scale(world);
-                    box.job.slot_base = inst.slot_base;
-                    box.job.box_half = glm::max((b.max - b.min) * (0.5f * JOINT_BOX_SCALE), vec3(1e-3f));
-                    box.job.kind = JOB_BOX;
-                    box.tint = inst.tint;
-                    box.owner = inst.entity_id;
-                    _box_world(world, -box.job.box_half, box.job.box_half, box.bounds_min, box.bounds_max);
-                    joints.push_back(box);
+            if (it == poses.end() || !it->second || !boxes) continue;
+            const uint64_t key = _mix(((uint64_t)inst.entity_id << 32) | inst.mesh_id, 0x5ca1ab1eull);
+            const float dist = length(vec3(model[3]) - camera);
+            const bool single = dist > SKIN_SINGLE_DISTANCE;
+            const uint32_t rate = dist < SKIN_FULL_RATE_DISTANCE ? 1u : dist < SKIN_MID_RATE_DISTANCE ? SKIN_MID_RATE : SKIN_FAR_RATE;
+            const auto cached = skin_cache.find(key);
+            const bool due = cached == skin_cache.end() || cached->second.single != single || (frame_counter + (key >> 7)) % rate == 0;
+            SkinCache entry;
+            if (due) {
+                std::vector<Item> capsules;
+                skin_capsules(inst, model, it->second, *boxes, capsules);
+                if (capsules.empty()) continue;
+                if (single) {
+                    vec3 lo(FLT_MAX), hi(-FLT_MAX);
+                    for (const Item& c : capsules) {
+                        lo = glm::min(lo, c.bounds_min);
+                        hi = glm::max(hi, c.bounds_max);
+                    }
+                    Item c = capsules[0];
+                    const vec3 half = (hi - lo) * 0.5f;
+                    const float r = std::min(half.x, half.z);
+                    c.job.box_half = vec3(r, std::max(half.y, r), r);
+                    _rows(translate(mat4(1.0f), -(lo + hi) * 0.5f), c.job.world_to_local);
+                    c.job.scale = 1.0f;
+                    _box_world(mat4(1.0f), (lo + hi) * 0.5f - c.job.box_half, (lo + hi) * 0.5f + c.job.box_half, c.bounds_min, c.bounds_max);
+                    capsules.assign(1, c);
                 }
+                entry = { std::move(capsules), frame_counter, single };
+            } else {
+                entry = std::move(cached->second);
             }
+            Group g{};
+            g.key = key;
+            g.signature = _mix(0xcbf29ce484222325ull, entry.items.size());
+            g.count = (uint32_t)entry.items.size();
+            g.bounds_min = vec3(FLT_MAX);
+            g.bounds_max = vec3(-FLT_MAX);
+            for (const Item& c : entry.items) {
+                const ivec3 qlo = ivec3(glm::floor(c.bounds_min / SKIN_QUANTUM));
+                const ivec3 qhi = ivec3(glm::floor(c.bounds_max / SKIN_QUANTUM));
+                g.signature = _mix_bytes(g.signature, &qlo, sizeof(qlo));
+                g.signature = _mix_bytes(g.signature, &qhi, sizeof(qhi));
+                g.bounds_min = glm::min(g.bounds_min, c.bounds_min);
+                g.bounds_max = glm::max(g.bounds_max, c.bounds_max);
+            }
+            joints.insert(joints.end(), entry.items.begin(), entry.items.end());
+            skin_groups.push_back(g);
+            next_cache[key] = std::move(entry);
             continue;
         }
         const size_t first = items.size();
@@ -176,6 +249,7 @@ void GlobalSdfFeature::_gather_items()
         Group g{};
         g.key = ((uint64_t)inst.entity_id << 32) | inst.mesh_id;
         g.signature = _mix(signature, items.size() - first);
+        g.count = (uint32_t)(items.size() - first);
         g.bounds_min = vec3(FLT_MAX);
         g.bounds_max = vec3(-FLT_MAX);
         for (size_t k = first; k < items.size(); k++) {
@@ -185,6 +259,9 @@ void GlobalSdfFeature::_gather_items()
         groups.push_back(g);
     }
     items.insert(items.end(), joints.begin(), joints.end());
+    groups.insert(groups.end(), skin_groups.begin(), skin_groups.end());
+    skin_cache = std::move(next_cache);
+    frame_counter++;
 }
 
 void GlobalSdfFeature::_assign_items()
@@ -204,6 +281,7 @@ void GlobalSdfFeature::_assign_items()
         g.scale = it.job.scale;
         g.expand = it.job.kind == JOB_MESH ? MESH_EXPAND_VOXELS * it.job.voxel * it.job.scale : 0.0f;
         g.box_half = it.job.box_half;
+        g.texture = it.job.texture;
         g.bounds_min = it.bounds_min;
         g.bounds_max = it.bounds_max;
         gpu_items.push_back(g);
@@ -247,8 +325,11 @@ void GlobalSdfFeature::_update_levels(bool p_full)
 
 void GlobalSdfFeature::_dirty_world(const vec3& p_min, const vec3& p_max)
 {
+    const vec3 size = p_max - p_min;
+    const float longest = std::max(size.x, std::max(size.y, size.z));
     for (uint32_t l = 0; l < LEVELS; l++) {
         const float voxel = info.level[l].w;
+        if (l > 0 && longest < voxel * SMALL_VOXELS) continue;
         const vec3 origin = vec3(info.level[l]);
         const float margin = (BAND + DIRTY_MARGIN_VOXELS) * voxel;
         Box b{ l, ivec3(0), ivec3(0) };
@@ -304,7 +385,6 @@ void GlobalSdfFeature::_build_jobs()
 
     for (uint32_t i = 0; i < (uint32_t)gpu_items.size(); i++) {
         const Item& it = items[i];
-        if (it.job.kind == JOB_BOX) continue;
         const vec3 size = it.bounds_max - it.bounds_min;
         const float longest = std::max(size.x, std::max(size.y, size.z));
         for (const Box& b : updates) {
@@ -395,6 +475,25 @@ Error GlobalSdfFeature::create_resources()
     const uint32_t frames = std::max(ctx->graph->frame_count, 1u);
     sdf = ctx->dd->buffer_create({ .size = (VkDeviceSize)LEVELS * RES * RES * RES * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = true, .name = "global_sdf" });
     LUMEN_ERR_FAIL_COND_V(!sdf.buffer, Error::FAILED);
+    for (uint32_t l = 0; l < LEVELS; l++) {
+        drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
+        ci.name = "global_sdf_level";
+        ci.format = VK_FORMAT_R16_SFLOAT;
+        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        ci.sizing = drivers::DeviceDriverVulkan::ImageCreateInfo::Sizing::FIXED;
+        ci.fixed_width = RES;
+        ci.fixed_height = RES;
+        ci.depth = RES;
+        level_textures[l] = ctx->dd->image_create_dedicated(ci, { RES, RES });
+        LUMEN_ERR_FAIL_COND_V(!level_textures[l].image, Error::FAILED);
+    }
+    drivers::DeviceDriverVulkan::SamplerCreateInfo sampler_ci{};
+    sampler_ci.filter = VK_FILTER_LINEAR;
+    sampler_ci.mipmap_mode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sampler_ci.address_mode = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sampler_ci.name = "global_sdf_linear";
+    linear_sampler = ctx->dd->sampler_create(sampler_ci);
+    LUMEN_ERR_FAIL_COND_V(!linear_sampler.sampler, Error::FAILED);
     auto host = [&](VkDeviceSize p_size, const char* p_name) {
         return ctx->dd->buffer_create({ .size = p_size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .name = p_name });
     };
@@ -416,21 +515,29 @@ Error GlobalSdfFeature::create_pipelines()
 {
     clear_pipe = _compute_pipeline(L"SHADERS_SDF_GLOBAL_SDF_CLEAR_COMP", "sdf/global_sdf_clear.comp");
     stamp_pipe = _compute_pipeline(L"SHADERS_SDF_GLOBAL_SDF_STAMP_COMP", "sdf/global_sdf_stamp.comp");
+    pack_pipe = _compute_pipeline(L"SHADERS_SDF_GLOBAL_SDF_PACK_COMP", "sdf/global_sdf_pack.comp");
     return Error::OK;
 }
 
 void GlobalSdfFeature::destroy_resources()
 {
-    for (drivers::DeviceDriverVulkan::Pipeline* p : { &clear_pipe, &stamp_pipe }) {
+    for (drivers::DeviceDriverVulkan::Pipeline* p : { &clear_pipe, &stamp_pipe, &pack_pipe }) {
         ctx->dd->pipeline_free(*p);
         *p = {};
     }
     ctx->dd->buffer_free(sdf);
+    for (drivers::DeviceDriverVulkan::Image& img : level_textures) {
+        if (img.image) ctx->dd->image_free(img);
+        img = {};
+    }
+    ctx->dd->sampler_free(linear_sampler);
+    linear_sampler = {};
     for (std::vector<drivers::DeviceDriverVulkan::Buffer>* list : { &info_buffers, &job_buffers, &clear_job_buffers, &item_buffers, &bounds_buffers, &near_offset_buffers, &near_item_buffers }) {
         for (drivers::DeviceDriverVulkan::Buffer& b : *list) ctx->dd->buffer_free(b);
         list->clear();
     }
     tracked.clear();
+    skin_cache.clear();
     valid = false;
     active = false;
 }
@@ -450,7 +557,7 @@ void GlobalSdfFeature::build(RenderGraph& g)
     const bool terrain = g.buffer_resource("Terrain") && g.buffer_resource("TerrainHeights");
     const bool full = !valid || f->static_insts.version != last_static_version || ctx->geometry->sdf.version != last_sdf_version || terrain != last_terrain;
     uint64_t order = 0xcbf29ce484222325ull;
-    for (const Group& gr : groups) order = _mix(order, gr.key);
+    for (const Group& gr : groups) order = _mix(_mix(order, gr.key), gr.count);
     const bool reordered = order != last_group_order;
     last_static_version = f->static_insts.version;
     last_sdf_version = ctx->geometry->sdf.version;
@@ -469,6 +576,8 @@ void GlobalSdfFeature::build(RenderGraph& g)
     info.near_offsets = near_offset_buffers[slot].device_address;
     info.near_items = near_item_buffers[slot].device_address;
     info.item_bounds = bounds_buffers[slot].device_address;
+    for (uint32_t l = 0; l < LEVELS; l++) info.level_texture[l] = level_textures[l].bindless_sampled;
+    info.sampler_index = linear_sampler.bindless_sampler;
     if (!gpu_bounds.empty()) std::memcpy(bounds_buffers[slot].mapped, gpu_bounds.data(), gpu_bounds.size() * sizeof(ItemBoundsGpu));
 
     std::memcpy(info_buffers[slot].mapped, &info, sizeof(info));
@@ -479,8 +588,10 @@ void GlobalSdfFeature::build(RenderGraph& g)
     if (!near_entries.empty()) std::memcpy(near_item_buffers[slot].mapped, near_entries.data(), near_entries.size() * sizeof(uint32_t));
 
     g.import_buffer("GlobalSdf", &sdf, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    for (uint32_t l = 0; l < LEVELS; l++) g.import_image(LEVEL_NAMES[l], &level_textures[l], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
     if (!clear_jobs.empty()) g.add(&clear_pass);
     if (!jobs.empty()) g.add(&stamp_pass);
+    if (!clear_jobs.empty()) g.add(&pack_pass);
     valid = true;
     active = true;
 }

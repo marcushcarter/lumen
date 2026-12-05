@@ -30,11 +30,6 @@ struct TracePush {
     uint32_t shadow_sampler_index;
     uint32_t cascade_index[2];
     uint32_t point_sampler_index;
-    uint32_t guide_index;
-    uint32_t depth_index;
-    uint32_t normal_index;
-    uint32_t out_slot;
-    uint32_t surface_index;
 };
 static_assert(sizeof(TracePush) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
 
@@ -59,24 +54,51 @@ static void _read_image(RenderGraph::Builder& b, const char* p_name)
     b.read_image(p_name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
+static bool _trace_push(const GiFeature& p_gi, RenderGraph::CommandList& cl, TracePush& r_pc)
+{
+    auto* camera = cl.graph->buffer("Camera");
+    auto* light = cl.graph->buffer("DirectLight");
+    auto* geometry = cl.graph->buffer("Geometry");
+    auto* global = cl.graph->buffer("GlobalSdf");
+    auto* terrain = cl.graph->buffer("Terrain");
+    if (!camera || !light || !geometry || !global || !p_gi.sdf) return false;
+    r_pc.camera = camera->device_address;
+    r_pc.light = light->device_address;
+    r_pc.sdf = global->device_address;
+    r_pc.info = p_gi.sdf->info_address();
+    r_pc.geometry = geometry->device_address;
+    r_pc.terrain = terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0;
+    if (auto* info = cl.graph->buffer("SunHeightfieldInfo")) r_pc.heightfield = info->device_address;
+    if (auto* receivers = cl.graph->buffer("SunReceivers")) r_pc.receivers = receivers->device_address;
+    r_pc.cache = p_gi._header_address();
+    r_pc.sampler_index = cl.dd->default_sampler.bindless_sampler;
+    r_pc.frame = p_gi.frame;
+    r_pc.player_shadow_index = UINT32_MAX;
+    if (auto* player = cl.graph->image("PlayerShadow")) r_pc.player_shadow_index = player->bindless_sampled;
+    r_pc.shadow_sampler_index = p_gi.shadow_sampler.bindless_sampler;
+    for (uint32_t c = 0; c < 2; c++) {
+        auto* cascade = cl.graph->image(SHADOW_IMAGES[c]);
+        r_pc.cascade_index[c] = cascade ? cascade->bindless_sampled : UINT32_MAX;
+    }
+    r_pc.point_sampler_index = p_gi.point_sampler.bindless_sampler;
+    return true;
+}
+
 void GiFeature::_create_passes()
 {
     clear_pass.name = "RadianceCacheClear";
     clear_pass.category = PASS_CATEGORY_GI;
     clear_pass.setup = [](RenderGraph::Builder& b) {
         b.write_buffer("RadianceCache", VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        b.write_buffer("RadianceCells", VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     };
     clear_pass.execute = [this](RenderGraph::CommandList& cl) {
         cl.fill_buffer("Radiance cache clear", cache, 0);
+        cl.fill_buffer("Radiance cells clear", cells, 0);
         cleared = true;
     };
 
-    trace_pass.name = "PixelGiTrace";
-    trace_pass.category = PASS_CATEGORY_GI;
-    trace_pass.setup = [](RenderGraph::Builder& b) {
-        b.create_image("GI_Sample", _half("GI_Sample"));
-        for (const char* name : { "SS_Guide", "G_Depth", "G_Normal" }) _read_image(b, name);
-        if (b.graph->image_resource("G_Surface")) _read_image(b, "G_Surface");
+    auto trace_reads = [](RenderGraph::Builder& b) {
         b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("DirectLight", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
@@ -93,49 +115,53 @@ void GiFeature::_create_passes()
             b.read_buffer("TerrainHeights", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         }
         b.read_buffer("RadianceCacheHeader", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    };
+
+    cell_trace_pass.name = "RadianceCacheTrace";
+    cell_trace_pass.category = PASS_CATEGORY_GI;
+    cell_trace_pass.setup = [trace_reads](RenderGraph::Builder& b) {
+        trace_reads(b);
+        b.read_buffer("RadianceCells", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | COMPUTE, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.write_buffer("RadianceCache", COMPUTE, STORAGE_RW);
+    };
+    cell_trace_pass.execute = [this](RenderGraph::CommandList& cl) {
+        TracePush pc{};
+        if (!_trace_push(*this, cl, pc)) return;
+        cl.dd->command_bind_pipeline(cl.cmd, cell_trace_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch_indirect("Radiance cache trace", cells, 0);
+    };
+
+    gather_pass.name = "PixelGiGather";
+    gather_pass.category = PASS_CATEGORY_GI;
+    gather_pass.setup = [](RenderGraph::Builder& b) {
+        b.create_image("GI_Sample", _half("GI_Sample"));
+        for (const char* name : { "SS_Guide", "G_Depth" }) _read_image(b, name);
+        if (b.graph->image_resource("G_Surface")) _read_image(b, "G_Surface");
+        b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+        b.read_buffer("RadianceCacheHeader", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.write_buffer("RadianceCache", COMPUTE, STORAGE_RW);
         b.write_image("GI_Sample", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
-    trace_pass.execute = [this](RenderGraph::CommandList& cl) {
+    gather_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto* guide = cl.graph->image("SS_Guide");
         auto* depth = cl.graph->image("G_Depth");
-        auto* normal = cl.graph->image("G_Normal");
         auto* out = cl.graph->image("GI_Sample");
         auto* camera = cl.graph->buffer("Camera");
-        auto* light = cl.graph->buffer("DirectLight");
-        auto* geometry = cl.graph->buffer("Geometry");
-        auto* global = cl.graph->buffer("GlobalSdf");
-        auto* terrain = cl.graph->buffer("Terrain");
-        if (!guide || !depth || !normal || !out || !camera || !light || !geometry || !global || !sdf) return;
-        TracePush pc{};
-        pc.camera = camera->device_address;
-        pc.light = light->device_address;
-        pc.sdf = global->device_address;
-        pc.info = sdf->info_address();
-        pc.geometry = geometry->device_address;
-        pc.terrain = terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0;
-        if (auto* info = cl.graph->buffer("SunHeightfieldInfo")) pc.heightfield = info->device_address;
-        if (auto* receivers = cl.graph->buffer("SunReceivers")) pc.receivers = receivers->device_address;
-        pc.cache = _header_address();
-        pc.sampler_index = cl.dd->default_sampler.bindless_sampler;
-        pc.frame = frame;
-        pc.player_shadow_index = UINT32_MAX;
-        if (auto* player = cl.graph->image("PlayerShadow")) pc.player_shadow_index = player->bindless_sampled;
-        pc.shadow_sampler_index = shadow_sampler.bindless_sampler;
-        for (uint32_t c = 0; c < 2; c++) {
-            auto* cascade = cl.graph->image(SHADOW_IMAGES[c]);
-            pc.cascade_index[c] = cascade ? cascade->bindless_sampled : UINT32_MAX;
-        }
-        pc.point_sampler_index = point_sampler.bindless_sampler;
-        pc.guide_index = guide->bindless_sampled;
-        pc.depth_index = depth->bindless_sampled;
-        pc.normal_index = normal->bindless_sampled;
-        pc.out_slot = out->bindless_storage;
-        pc.surface_index = UINT32_MAX;
+        if (!guide || !depth || !out || !camera) return;
+        struct Push {
+            VkDeviceAddress camera;
+            VkDeviceAddress cache;
+            uint32_t frame;
+            uint32_t guide_index;
+            uint32_t depth_index;
+            uint32_t out_slot;
+            uint32_t surface_index;
+        } pc{ camera->device_address, _header_address(), frame, guide->bindless_sampled, depth->bindless_sampled, out->bindless_storage, UINT32_MAX };
         if (auto* surface = cl.graph->image("G_Surface")) pc.surface_index = surface->bindless_sampled;
-        cl.dd->command_bind_pipeline(cl.cmd, trace_pipe);
+        cl.dd->command_bind_pipeline(cl.cmd, gather_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch("Pixel GI trace", _groups(guide->extent.width, 8), _groups(guide->extent.height, 8));
+        cl.dispatch("Pixel GI gather", _groups(guide->extent.width, 8), _groups(guide->extent.height, 8));
     };
 
     resolve_pass.name = "RadianceCacheResolve";
@@ -143,12 +169,26 @@ void GiFeature::_create_passes()
     resolve_pass.setup = [](RenderGraph::Builder& b) {
         b.read_buffer("RadianceCacheHeader", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.write_buffer("RadianceCache", COMPUTE, STORAGE_RW);
+        b.write_buffer("RadianceCells", COMPUTE, STORAGE_RW);
     };
     resolve_pass.execute = [this](RenderGraph::CommandList& cl) {
         VkDeviceAddress header = _header_address();
         cl.dd->command_bind_pipeline(cl.cmd, resolve_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(header), &header);
         cl.dispatch("Radiance cache resolve", _groups(CACHE_CAPACITY, 64));
+    };
+
+    args_pass.name = "RadianceCacheArgs";
+    args_pass.category = PASS_CATEGORY_GI;
+    args_pass.setup = [](RenderGraph::Builder& b) {
+        b.read_buffer("RadianceCacheHeader", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.write_buffer("RadianceCells", COMPUTE, STORAGE_RW);
+    };
+    args_pass.execute = [this](RenderGraph::CommandList& cl) {
+        VkDeviceAddress header = _header_address();
+        cl.dd->command_bind_pipeline(cl.cmd, args_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(header), &header);
+        cl.dispatch("Radiance cache args", 1);
     };
 
     debug_pass.name = "RadianceCacheDebug";
@@ -334,9 +374,12 @@ Error GiFeature::create_resources()
     const VkDeviceSize checksums = (VkDeviceSize)CACHE_CAPACITY * sizeof(uint32_t);
     accum_offset = checksums;
     entries_offset = accum_offset + (VkDeviceSize)CACHE_CAPACITY * sizeof(uvec4);
-    const VkDeviceSize total = entries_offset + (VkDeviceSize)CACHE_CAPACITY * 32;
+    anchors_offset = entries_offset + (VkDeviceSize)CACHE_CAPACITY * 32;
+    const VkDeviceSize total = anchors_offset + (VkDeviceSize)CACHE_CAPACITY * sizeof(vec4);
     cache = ctx->dd->buffer_create({ .size = total, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = true, .name = "radiance_cache" });
     LUMEN_ERR_FAIL_COND_V(!cache.buffer, Error::FAILED);
+    cells = ctx->dd->buffer_create({ .size = CELL_LIST_OFFSET + (VkDeviceSize)CACHE_CAPACITY * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, .device_local = true, .name = "radiance_cells" });
+    LUMEN_ERR_FAIL_COND_V(!cells.buffer, Error::FAILED);
     const uint32_t frames = std::max(ctx->graph->frame_count, 1u);
     for (uint32_t i = 0; i < frames; i++) {
         headers.push_back(ctx->dd->buffer_create({ .size = sizeof(CacheGpu), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .name = "radiance_cache_header" }));
@@ -365,8 +408,10 @@ Error GiFeature::create_resources()
 
 Error GiFeature::create_pipelines()
 {
-    trace_pipe = _compute_pipeline(L"SHADERS_LIGHTING_PIXEL_GI_TRACE_COMP", "lighting/pixel_gi_trace.comp");
+    cell_trace_pipe = _compute_pipeline(L"SHADERS_LIGHTING_RADIANCE_CACHE_TRACE_COMP", "lighting/radiance_cache_trace.comp");
+    gather_pipe = _compute_pipeline(L"SHADERS_LIGHTING_PIXEL_GI_GATHER_COMP", "lighting/pixel_gi_gather.comp");
     resolve_pipe = _compute_pipeline(L"SHADERS_LIGHTING_RADIANCE_CACHE_RESOLVE_COMP", "lighting/radiance_cache_resolve.comp");
+    args_pipe = _compute_pipeline(L"SHADERS_LIGHTING_RADIANCE_CACHE_ARGS_COMP", "lighting/radiance_cache_args.comp");
     temporal_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SS_TEMPORAL_COMP", "lighting/ss_temporal.comp");
     filter_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SS_FILTER_COMP", "lighting/ss_filter.comp");
     stabilize_pipe = _compute_pipeline(L"SHADERS_LIGHTING_PIXEL_GI_STABILIZE_COMP", "lighting/pixel_gi_stabilize.comp");
@@ -376,7 +421,7 @@ Error GiFeature::create_pipelines()
 
 void GiFeature::destroy_resources()
 {
-    for (drivers::DeviceDriverVulkan::Pipeline* p : { &trace_pipe, &resolve_pipe, &temporal_pipe, &filter_pipe, &stabilize_pipe, &debug_pipe }) {
+    for (drivers::DeviceDriverVulkan::Pipeline* p : { &cell_trace_pipe, &gather_pipe, &resolve_pipe, &args_pipe, &temporal_pipe, &filter_pipe, &stabilize_pipe, &debug_pipe }) {
         ctx->dd->pipeline_free(*p);
         *p = {};
     }
@@ -386,6 +431,8 @@ void GiFeature::destroy_resources()
     point_sampler = {};
     if (cache.buffer) ctx->dd->buffer_free(cache);
     cache = {};
+    if (cells.buffer) ctx->dd->buffer_free(cells);
+    cells = {};
     for (drivers::DeviceDriverVulkan::Buffer& b : headers) ctx->dd->buffer_free(b);
     headers.clear();
     _collect(0, true);
@@ -400,13 +447,13 @@ void GiFeature::destroy_resources()
 void GiFeature::build(RenderGraph& g)
 {
     FrameData* f = ctx->frame;
-    const bool ready = enabled && f && f->lit && sdf && sdf->active && screen_space && screen_space->active && cache.buffer && !headers.empty()
+    const bool ready = enabled && f && f->lit && sdf && sdf->active && screen_space && screen_space->active && cache.buffer && cells.buffer && !headers.empty()
         && g.image_resource("SS_Guide") && g.image_resource("SS_GuidePrev") && g.image_resource("G_Motion") && g.image_resource("G_Depth") && g.image_resource("G_Normal");
     if (!ready) {
         gi_written = false;
         return;
     }
-    for (drivers::DeviceDriverVulkan::Pipeline* p : { &trace_pipe, &resolve_pipe, &temporal_pipe, &filter_pipe, &stabilize_pipe, &debug_pipe }) {
+    for (drivers::DeviceDriverVulkan::Pipeline* p : { &cell_trace_pipe, &gather_pipe, &resolve_pipe, &args_pipe, &temporal_pipe, &filter_pipe, &stabilize_pipe, &debug_pipe }) {
         if (!p->pipeline) {
             gi_written = false;
             return;
@@ -426,6 +473,9 @@ void GiFeature::build(RenderGraph& g)
     h.checksums = cache.device_address;
     h.accum = cache.device_address + accum_offset;
     h.entries = cache.device_address + entries_offset;
+    h.anchors = cache.device_address + anchors_offset;
+    h.cells = cells.device_address;
+    h.cell_budget = CELL_RAY_BUDGET;
     h.camera = vec4(vec3(f->camera.position), 0.0f);
     h.mask = CACHE_CAPACITY - 1;
     h.frame = frame;
@@ -444,10 +494,13 @@ void GiFeature::build(RenderGraph& g)
         g.import_image(STABLE_NAMES[i], &gi_stable[gi_parity ^ i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
     }
     g.import_buffer("RadianceCache", &cache, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT, true);
+    g.import_buffer("RadianceCells", &cells, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT, true);
     g.import_buffer("RadianceCacheHeader", &headers[slot], COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
     if (!cleared) g.add(&clear_pass);
-    g.add(&trace_pass);
+    g.add(&cell_trace_pass);
+    g.add(&gather_pass);
     g.add(&resolve_pass);
+    g.add(&args_pass);
     g.add(&temporal_pass);
     g.add(&filter_pass[0]);
     g.add(&filter_pass[1]);

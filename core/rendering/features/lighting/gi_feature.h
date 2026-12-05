@@ -18,32 +18,41 @@ struct GiFeature : Feature
     static constexpr float CACHE_BASE_CELL = 0.25f;
     static constexpr float CACHE_LOD_SCALE = 0.03f;
     static constexpr uint32_t CACHE_STALE_FRAMES = 240;
+    static constexpr uint32_t CELL_RAY_BUDGET = 49152;
+    static constexpr uint32_t CELL_GROUP = 64;
+    static constexpr VkDeviceSize CELL_LIST_OFFSET = 32;
 
     struct CacheGpu {
         uint64_t checksums;
         uint64_t accum;
         uint64_t entries;
+        uint64_t anchors;
+        uint64_t cells;
         vec4 camera;
         uint32_t mask;
         uint32_t frame;
         uint32_t stale_frames;
-        uint32_t _pad0;
+        uint32_t cell_budget;
         float base_cell;
         float lod_scale;
         float _pad1;
         float _pad2;
     };
-    static_assert(sizeof(CacheGpu) == 72, "CacheGpu must match RadianceCache");
+    static_assert(sizeof(CacheGpu) == 88, "CacheGpu must match RadianceCache");
 
     RenderGraph::Pass clear_pass;
-    RenderGraph::Pass trace_pass;
+    RenderGraph::Pass cell_trace_pass;
+    RenderGraph::Pass gather_pass;
     RenderGraph::Pass resolve_pass;
+    RenderGraph::Pass args_pass;
     RenderGraph::Pass temporal_pass;
     RenderGraph::Pass filter_pass[3];
     RenderGraph::Pass stabilize_pass;
     RenderGraph::Pass debug_pass;
-    drivers::DeviceDriverVulkan::Pipeline trace_pipe;
+    drivers::DeviceDriverVulkan::Pipeline cell_trace_pipe;
+    drivers::DeviceDriverVulkan::Pipeline gather_pipe;
     drivers::DeviceDriverVulkan::Pipeline resolve_pipe;
+    drivers::DeviceDriverVulkan::Pipeline args_pipe;
     drivers::DeviceDriverVulkan::Pipeline temporal_pipe;
     drivers::DeviceDriverVulkan::Pipeline filter_pipe;
     drivers::DeviceDriverVulkan::Pipeline stabilize_pipe;
@@ -54,9 +63,11 @@ struct GiFeature : Feature
     drivers::DeviceDriverVulkan::Sampler shadow_sampler;
     drivers::DeviceDriverVulkan::Sampler point_sampler;
     drivers::DeviceDriverVulkan::Buffer cache;
+    drivers::DeviceDriverVulkan::Buffer cells;
     std::vector<drivers::DeviceDriverVulkan::Buffer> headers;
     VkDeviceSize accum_offset = 0;
     VkDeviceSize entries_offset = 0;
+    VkDeviceSize anchors_offset = 0;
     const GlobalSdfFeature* sdf = nullptr;
     const ScreenSpaceFeature* screen_space = nullptr;
     uint32_t gi_parity = 0;

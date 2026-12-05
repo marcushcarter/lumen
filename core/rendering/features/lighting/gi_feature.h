@@ -15,9 +15,9 @@ struct ScreenSpaceFeature;
 struct GiFeature : Feature
 {
     static constexpr uint32_t CACHE_CAPACITY = 1u << 19;
-    static constexpr float CACHE_BASE_CELL = 0.125f;
-    static constexpr float CACHE_LOD_SCALE = 0.02f;
-    static constexpr uint32_t CACHE_STALE_FRAMES = 600;
+    static constexpr float CACHE_BASE_CELL = 0.25f;
+    static constexpr float CACHE_LOD_SCALE = 0.03f;
+    static constexpr uint32_t CACHE_STALE_FRAMES = 240;
 
     struct CacheGpu {
         uint64_t checksums;

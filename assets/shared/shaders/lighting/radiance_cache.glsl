@@ -117,18 +117,37 @@ vec3 rc_jitter(RadianceCache p_c, vec3 p_world, vec3 p_n, vec2 p_rand) {
     return p_world + (t * (p_rand.x - 0.5) + b * (p_rand.y - 0.5)) * size;
 }
 
+bool rc_fetch(RadianceCache p_c, vec3 p_world, vec3 p_n, uint p_level, bool p_fast, out vec3 r_radiance) {
+    uint h;
+    uint check;
+    rc_key(p_c, p_world, p_n, p_level, h, check);
+    const uint s = rc_find(p_c, h, check);
+    RcEntryBuffer entries = p_c.entries;
+    if (s == RC_NONE || entries.data[s].samples <= 0.0) return false;
+    r_radiance = p_fast ? entries.data[s].fast : entries.data[s].slow;
+    return true;
+}
+
 bool rc_lookup(RadianceCache p_c, vec3 p_world, vec3 p_n, bool p_fast, out vec3 r_radiance) {
     r_radiance = vec3(0.0);
     const uint level = rc_level(p_c, p_world);
-    RcEntryBuffer entries = p_c.entries;
+    const vec3 up = abs(p_n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    const vec3 t = normalize(cross(up, p_n));
+    const vec3 b = cross(p_n, t);
     for (uint l = level; l < level + RC_FEED_LEVELS; l++) {
-        uint h;
-        uint check;
-        rc_key(p_c, p_world, p_n, l, h, check);
-        const uint s = rc_find(p_c, h, check);
-        if (s == RC_NONE || entries.data[s].samples <= 0.0) continue;
-        r_radiance = p_fast ? entries.data[s].fast : entries.data[s].slow;
-        return true;
+        if (rc_fetch(p_c, p_world, p_n, l, p_fast, r_radiance)) return true;
+        const float size = rc_cell_size(p_c, l);
+        vec3 sum = vec3(0.0);
+        float count = 0.0;
+        vec3 v;
+        if (rc_fetch(p_c, p_world + t * size, p_n, l, p_fast, v)) { sum += v; count += 1.0; }
+        if (rc_fetch(p_c, p_world - t * size, p_n, l, p_fast, v)) { sum += v; count += 1.0; }
+        if (rc_fetch(p_c, p_world + b * size, p_n, l, p_fast, v)) { sum += v; count += 1.0; }
+        if (rc_fetch(p_c, p_world - b * size, p_n, l, p_fast, v)) { sum += v; count += 1.0; }
+        if (count > 0.0) {
+            r_radiance = sum / count;
+            return true;
+        }
     }
     return false;
 }

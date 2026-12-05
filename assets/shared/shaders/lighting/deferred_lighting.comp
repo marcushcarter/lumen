@@ -22,7 +22,7 @@ layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
 layout(set = 0, binding = 2) uniform sampler u_samplers[];
 
 #include "lighting/heightfield_info.glsl"
-#include "lighting/surfel_common.glsl"
+#include "lighting/radiance_cache.glsl"
 
 layout(push_constant, scalar) uniform Push {
     CameraBuffer camera;
@@ -39,11 +39,10 @@ layout(push_constant, scalar) uniform Push {
     uint point_sampler_index;
     uint albedo_index;
     HeightfieldInfo heightfield;
-    SurfelHeader surfels;
+    RadianceCache cache;
     uint surface_index;
     uint rf_index;
     uint ss_guide_index;
-    uint surfel_gi_index;
     uint gi_index;
 } pc;
 
@@ -54,7 +53,6 @@ const float METAL_SKIP = 0.99;
 const float GI_NORMAL_POWER = 8.0;
 const float RF_NORMAL_POWER = 16.0;
 const float SS_MIN_WEIGHT = 1e-3;
-const float SURFEL_UPSAMPLE_MIN = 0.05;
 const float GI_SETTLED_FRAMES = 8.0;
 const float GI_MIN_CONFIDENCE = 0.05;
 
@@ -102,44 +100,6 @@ bool ss_upsample(uint p_index, ivec2 p_pixel, float p_depth, vec3 p_world, vec3 
         return true;
     }
     return false;
-}
-
-float surfel_upsample(ivec2 p_pixel, float p_depth, vec3 p_world, vec3 p_n, out vec3 r_value, out vec3 r_nearest, out bool r_has_nearest) {
-    r_value = vec3(0.0);
-    const ivec2 size = textureSize(u_textures[nonuniformEXT(pc.surfel_gi_index)], 0);
-    const ivec2 full = ivec2(pc.width, pc.height);
-    const vec2 hp = (vec2(p_pixel) + 0.5) * 0.125 - 0.5;
-    const ivec2 base = ivec2(floor(hp));
-    const vec2 f = hp - vec2(base);
-    const vec4 bilinear = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
-    const ivec2 offsets[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
-    float wsum = 0.0;
-    vec3 nearest = vec3(0.0);
-    float nearest_diff = 3.4e38;
-    for (int i = 0; i < 4; i++) {
-        const ivec2 t = clamp(base + offsets[i], ivec2(0), size - 1);
-        const vec4 tap = texelFetch(u_textures[nonuniformEXT(pc.surfel_gi_index)], t, 0);
-        if (tap.a < 0.5) continue;
-        const uint cell = uint(tap.a - 0.5);
-        const ivec2 q = min(t * 8 + ivec2(cell & 7u, cell >> 3u), full - 1);
-        const float qd = texelFetch(u_textures[pc.depth_index], q, 0).r;
-        const vec2 ndc = (vec2(q) + 0.5) * (2.0 / vec2(full)) - 1.0;
-        const vec4 qh = pc.camera.inv_view_proj * vec4(ndc, qd, 1.0);
-        const float diff = abs(dot(p_n, qh.xyz / qh.w - p_world));
-        const float wd = max(1.0 - diff / (p_depth * SS_PLANE_TOLERANCE), 0.0);
-        const float nd = max(dot(gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], q, 0).rg), p_n), 0.0);
-        const float w = bilinear[i] * wd * pow(nd, GI_NORMAL_POWER);
-        r_value += tap.rgb * w;
-        wsum += w;
-        if (diff < nearest_diff) {
-            nearest_diff = diff;
-            nearest = tap.rgb;
-        }
-    }
-    r_nearest = nearest;
-    r_has_nearest = nearest_diff < 3.4e38;
-    if (wsum > 0.0) r_value /= wsum;
-    return wsum;
 }
 
 const float PI = 3.14159265359;
@@ -196,19 +156,13 @@ void main() {
     vec3 reflected = vec3(0.0);
     const bool has_rf = rf > 0.0 && ss_upsample(pc.rf_index, p, linear_depth, world, n, true, reflected);
     vec3 irradiance = sky_ambient(n);
-    if (!all(equal(uvec2(pc.surfels), uvec2(0u))) && (metallic < METAL_SKIP || !has_rf || rf < 1.0)) {
-        vec3 resolved = vec3(0.0);
-        vec3 nearest = vec3(0.0);
-        bool has_nearest = false;
+    if (!all(equal(uvec2(pc.cache), uvec2(0u))) && (metallic < METAL_SKIP || !has_rf || rf < 1.0)) {
         vec3 traced = vec3(0.0);
-        const float matched = pc.gi_index != SS_NONE && ss_upsample(pc.gi_index, p, linear_depth, world, n, false, traced) ? 2.0 : (pc.surfel_gi_index != SS_NONE ? surfel_upsample(p, linear_depth, world, n, resolved, nearest, has_nearest) : 0.0);
-        if (matched > 1.5) {
+        if (pc.gi_index != SS_NONE && ss_upsample(pc.gi_index, p, linear_depth, world, n, false, traced)) {
             irradiance = traced;
-        } else if (matched > SURFEL_UPSAMPLE_MIN) {
-            irradiance = resolved;
         } else {
-            float weight;
-            irradiance = surfel_lighting(pc.surfels, world, n, has_nearest ? nearest : irradiance, weight);
+            vec3 cached;
+            if (rc_lookup(pc.cache, world, n, false, cached)) irradiance = cached;
         }
     }
     const vec3 specular_light = has_rf ? mix(irradiance, reflected, rf) : irradiance;

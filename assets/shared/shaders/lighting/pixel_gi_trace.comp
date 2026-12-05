@@ -16,7 +16,7 @@
 #include "sdf/sdf_terrain.glsl"
 #include "lighting/heightfield_info.glsl"
 #include "lighting/sun_receiver_common.glsl"
-#include "lighting/surfel_common.glsl"
+#include "lighting/radiance_cache.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -35,7 +35,7 @@ layout(push_constant, scalar) uniform Push {
     TerrainBuffer terrain;
     HeightfieldInfo heightfield;
     SunReceiverBuffer receivers;
-    SurfelHeader surfels;
+    RadianceCache cache;
     uint sampler_index;
     uint frame;
     uint player_shadow_index;
@@ -43,7 +43,6 @@ layout(push_constant, scalar) uniform Push {
     uint cascade_index[2];
     uint point_sampler_index;
     uint guide_index;
-    uint irradiance_index;
     uint depth_index;
     uint normal_index;
     uint out_slot;
@@ -54,83 +53,26 @@ layout(push_constant, scalar) uniform Push {
 #include "sdf/scene_trace.glsl"
 #include "lighting/sun_shadow_sample.glsl"
 #include "sdf/scene_shade.glsl"
-#include "lighting/surfel_hit.glsl"
+#include "lighting/gi_hit.glsl"
 
 const uint TRACE_ORDER[4] = uint[4](0u, 3u, 1u, 2u);
 const float PIXEL_OFFSET = 0.03;
 const float PIXEL_OFFSET_DEPTH = 0.002;
+const float GLOBAL_START_VOXELS = 1.5;
 const float PIXEL_SELF_HIT = 1.5;
 const float MISS_DISTANCE = 1000.0;
-const float SEED_PLANE = 0.03;
-const float SEED_NORMAL_POWER = 8.0;
 const float METAL_SKIP = 0.99;
 const vec2 R2 = vec2(0.7548776662, 0.5698402910);
-const float FEED_CHANCE = 0.125;
-
-void feed_surfel(vec3 p_pos, vec3 p_n, vec3 p_radiance, uint p_seed) {
-    uint cascade;
-    uint cell;
-    if (!surfel_cell_at(pc.surfels, p_pos, cascade, cell)) return;
-    uint begin;
-    uint end;
-    surfel_cell_range(pc.surfels, cell, begin, end);
-    SurfelUintBuffer items = pc.surfels.cell_items;
-    SurfelWorldBuffer world = pc.surfels.world;
-    float total = 0.0;
-    uint chosen = SURFEL_NONE;
-    for (uint i = begin; i < end; i++) {
-        const uint s = items.data[i];
-        const float w = surfel_weight_visible(pc.surfels, s, world.data[s], p_pos, p_n);
-        if (w <= 0.0) continue;
-        total += w;
-        if (float(surfel_hash(p_seed ^ (s * 0x9E3779B1u)) & 0xFFFFu) * (1.0 / 65536.0) * total < w) chosen = s;
-    }
-    if (chosen == SURFEL_NONE) return;
-    const uvec3 q = uvec3(max(p_radiance, vec3(0.0)) * SURFEL_ACCUM_SCALE + 0.5);
-    SurfelAccumBuffer accum = pc.surfels.accum;
-    atomicAdd(accum.data[chosen].x, q.x);
-    atomicAdd(accum.data[chosen].y, q.y);
-    atomicAdd(accum.data[chosen].z, q.z);
-    atomicAdd(accum.data[chosen].w, 1u);
-}
 
 vec2 pixel_sequence(ivec2 p_h, uint p_index) {
     const vec2 offset = vec2(ss_ign(vec2(p_h)), ss_ign(vec2(p_h.yx) + vec2(13.0, 7.0)));
     return fract(offset + R2 * float(p_index & 255u));
 }
 
-vec3 surfel_seed(ivec2 p_pixel, ivec2 p_full, float p_linear, vec3 p_pos, vec3 p_n) {
-    const ivec2 size = textureSize(u_textures[pc.irradiance_index], 0);
-    const vec2 hp = (vec2(p_pixel) + 0.5) * 0.125 - 0.5;
-    const ivec2 base = ivec2(floor(hp));
-    const vec2 f = hp - vec2(base);
-    const vec4 bilinear = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
-    const ivec2 offsets[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
-    vec3 sum = vec3(0.0);
-    float wsum = 0.0;
-    vec3 nearest = sky_ambient(p_n);
-    float nearest_diff = 3.4e38;
-    for (int i = 0; i < 4; i++) {
-        const ivec2 t = clamp(base + offsets[i], ivec2(0), size - 1);
-        const vec4 tap = texelFetch(u_textures[pc.irradiance_index], t, 0);
-        if (tap.a < 0.5) continue;
-        const uint cell = uint(tap.a - 0.5);
-        const ivec2 q = min(t * 8 + ivec2(cell & 7u, cell >> 3u), p_full - 1);
-        const float qd = texelFetch(u_textures[pc.depth_index], q, 0).r;
-        const vec2 ndc = (vec2(q) + 0.5) * (2.0 / vec2(p_full)) - 1.0;
-        const vec4 qh = pc.camera.inv_view_proj * vec4(ndc, qd, 1.0);
-        const float diff = abs(dot(p_n, qh.xyz / qh.w - p_pos));
-        const float wd = max(1.0 - diff / (p_linear * SEED_PLANE), 0.0);
-        const float nd = max(dot(gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], q, 0).rg), p_n), 0.0);
-        const float w = bilinear[i] * wd * pow(nd, SEED_NORMAL_POWER);
-        sum += tap.rgb * w;
-        wsum += w;
-        if (diff < nearest_diff) {
-            nearest_diff = diff;
-            nearest = tap.rgb;
-        }
-    }
-    return wsum > 1e-4 ? sum / wsum : nearest;
+vec3 cache_seed(ivec2 p_h, vec3 p_pos, vec3 p_n) {
+    const vec2 r = vec2(ss_ign(vec2(p_h) + vec2(float(pc.frame & 63u) * 5.588238)), ss_ign(vec2(p_h.yx) + vec2(float(pc.frame & 63u) * 3.141592)));
+    vec3 radiance;
+    return rc_lookup(pc.cache, rc_jitter(pc.cache, p_pos, p_n, r), p_n, false, radiance) ? radiance : vec3(0.0);
 }
 
 void main() {
@@ -153,31 +95,48 @@ void main() {
     const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), pixel, guide.x, full);
     const uint cell = uint(h.x & 1) | (uint(h.y & 1) << 1u);
     if (cell != TRACE_ORDER[pc.frame & 3u]) {
-        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(surfel_seed(pixel, full, guide.x, pos, n), SS_UNKNOWN));
+        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(cache_seed(h, pos, n), SS_UNKNOWN));
         return;
     }
-    const vec3 seed = surfel_seed(pixel, full, guide.x, pos, n);
+    const vec3 seed = cache_seed(h, pos, n);
     g_hit_default = seed;
-    g_surfel_bounce = true;
+    g_rc_rand = pixel_sequence(h.yx, pc.frame);
     g_gsdf_hit_voxels = GI_HIT_VOXELS;
     const vec3 dir = ss_cosine_direction(n, pixel_sequence(h, pc.frame >> 2u));
-    const float offset = PIXEL_OFFSET + guide.x * PIXEL_OFFSET_DEPTH;
-    const vec3 origin = pos + n * offset;
+    float offset = PIXEL_OFFSET + guide.x * PIXEL_OFFSET_DEPTH;
+    const int level = gsdf_level_at(pc.info, pos);
+    if (level > 0) offset = max(offset, pc.info.level[level].w * GLOBAL_START_VOXELS);
+    vec3 origin = pos + n * offset;
     Vertex x;
-    vec3 radiance;
+    vec3 radiance = vec3(0.0);
     float dist = MISS_DISTANCE;
-    if (trace_vertex(origin, dir, RANGE, NEAR_RANGE, NEAR_STEP_CAP, GLOBAL_STEP_CAP, CONE, x)) {
+    for (uint attempt = 0u; attempt < 2u; attempt++) {
+        g_trace_exhausted = false;
+        if (!trace_vertex(origin, dir, RANGE, NEAR_RANGE, NEAR_STEP_CAP, GLOBAL_STEP_CAP, CONE, x)) {
+            radiance = sky_radiance(dir, -pc.direct_light.direction, pc.direct_light.angular_radius, false);
+            dist = MISS_DISTANCE;
+            break;
+        }
         dist = distance(x.position, origin);
-        if (g_trace_exhausted || dot(x.normal, dir) > 0.0 || dist < x.offset * PIXEL_SELF_HIT) {
+        if (!g_trace_exhausted && dist < x.offset * PIXEL_SELF_HIT) {
+            if (attempt == 0u) {
+                origin = pos + n * (offset + x.offset * PIXEL_SELF_HIT);
+                continue;
+            }
             imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(seed, SS_UNKNOWN));
             return;
         }
+        if (g_trace_exhausted || dot(x.normal, dir) > 0.0) {
+            if (!rc_lookup(pc.cache, x.position, -dir, false, radiance)) {
+                imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(seed, SS_UNKNOWN));
+                return;
+            }
+            break;
+        }
         radiance = hit_radiance(x);
-    } else {
-        radiance = sky_radiance(dir, -pc.direct_light.direction, pc.direct_light.angular_radius, false);
+        break;
     }
     radiance = ss_clamp_luminance(radiance, RADIANCE_MAX);
-    const uint feed = surfel_hash(uint(h.x) * 73856093u ^ uint(h.y) * 19349663u ^ pc.frame * 83492791u);
-    if (float(feed & 0xFFFFu) * (1.0 / 65536.0) < FEED_CHANCE) feed_surfel(pos, n, radiance, feed);
+    rc_feed(pc.cache, pos, n, radiance);
     imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(radiance, dist));
 }

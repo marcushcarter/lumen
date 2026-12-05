@@ -1,0 +1,81 @@
+#pragma once
+#include <core/rendering/features/feature.h>
+#include <drivers/vulkan/device_driver_vulkan.h>
+#include <glm/glm.hpp>
+#include <utility>
+#include <vector>
+
+namespace lumen {
+
+using namespace glm;
+
+struct GlobalSdfFeature;
+struct ScreenSpaceFeature;
+
+struct GiFeature : Feature
+{
+    static constexpr uint32_t CACHE_CAPACITY = 1u << 19;
+    static constexpr float CACHE_BASE_CELL = 0.125f;
+    static constexpr float CACHE_LOD_SCALE = 0.02f;
+    static constexpr uint32_t CACHE_STALE_FRAMES = 600;
+
+    struct CacheGpu {
+        uint64_t checksums;
+        uint64_t accum;
+        uint64_t entries;
+        vec4 camera;
+        uint32_t mask;
+        uint32_t frame;
+        uint32_t stale_frames;
+        uint32_t _pad0;
+        float base_cell;
+        float lod_scale;
+        float _pad1;
+        float _pad2;
+    };
+    static_assert(sizeof(CacheGpu) == 72, "CacheGpu must match RadianceCache");
+
+    RenderGraph::Pass clear_pass;
+    RenderGraph::Pass trace_pass;
+    RenderGraph::Pass resolve_pass;
+    RenderGraph::Pass temporal_pass;
+    RenderGraph::Pass filter_pass[3];
+    RenderGraph::Pass stabilize_pass;
+    RenderGraph::Pass debug_pass;
+    drivers::DeviceDriverVulkan::Pipeline trace_pipe;
+    drivers::DeviceDriverVulkan::Pipeline resolve_pipe;
+    drivers::DeviceDriverVulkan::Pipeline temporal_pipe;
+    drivers::DeviceDriverVulkan::Pipeline filter_pipe;
+    drivers::DeviceDriverVulkan::Pipeline stabilize_pipe;
+    drivers::DeviceDriverVulkan::Pipeline debug_pipe;
+    drivers::DeviceDriverVulkan::Image gi_history[2];
+    drivers::DeviceDriverVulkan::Image gi_stable[2];
+    std::vector<std::pair<uint64_t, drivers::DeviceDriverVulkan::Image>> retired;
+    drivers::DeviceDriverVulkan::Sampler shadow_sampler;
+    drivers::DeviceDriverVulkan::Sampler point_sampler;
+    drivers::DeviceDriverVulkan::Buffer cache;
+    std::vector<drivers::DeviceDriverVulkan::Buffer> headers;
+    VkDeviceSize accum_offset = 0;
+    VkDeviceSize entries_offset = 0;
+    const GlobalSdfFeature* sdf = nullptr;
+    const ScreenSpaceFeature* screen_space = nullptr;
+    uint32_t gi_parity = 0;
+    bool gi_written = false;
+    bool gi_valid = false;
+    bool cleared = false;
+    uint32_t slot = 0;
+    uint32_t frame = 0;
+    uint32_t view = 0;
+
+    void _create_passes();
+    void _histories_fit(RenderGraph& g);
+    void _collect(uint64_t p_epoch, bool p_all);
+    VkDeviceAddress _header_address() const { return slot < headers.size() ? headers[slot].device_address : 0; }
+
+    Error create_resources() override;
+    Error create_pipelines() override;
+    void destroy_resources() override;
+    void build(RenderGraph& g) override;
+};
+
+}

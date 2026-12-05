@@ -1,5 +1,5 @@
-#ifndef SURFEL_HIT_GLSL
-#define SURFEL_HIT_GLSL
+#ifndef GI_HIT_GLSL
+#define GI_HIT_GLSL
 
 const float PI = 3.14159265359;
 const float RANGE = 96.0;
@@ -22,6 +22,7 @@ const float BOUNCE_FEEDBACK = 0.9;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
 vec3 g_hit_default = vec3(0.0);
+vec2 g_rc_rand = vec2(0.5);
 
 bool sun_occluded(Vertex p_x, vec3 p_l) {
     if (pc.info.level_count == 0u) return false;
@@ -40,8 +41,9 @@ vec3 hit_radiance(Vertex p_x) {
         if (!bounce_shadow_map(p_x.position, p_x.normal, lit)) lit = sun_occluded(p_x, l) ? 0.0 : 1.0;
         if (lit > 0.0) lit = min(lit, heightfield_shadow(p_x.position, p_x.normal));
     }
-    float weight;
-    const vec3 bounce = surfel_lighting(pc.surfels, p_x.position, p_x.normal, g_hit_default, weight) * BOUNCE_FEEDBACK;
+    vec3 bounce;
+    if (!rc_lookup(pc.cache, rc_jitter(pc.cache, p_x.position, p_x.normal, g_rc_rand), p_x.normal, true, bounce)) bounce = g_hit_default;
+    bounce *= BOUNCE_FEEDBACK;
     return diffuse * (pc.direct_light.illuminance * (max(n_dot_l, 0.0) * lit / PI) + bounce);
 }
 

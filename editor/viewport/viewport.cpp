@@ -571,7 +571,7 @@ void Viewport::_draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size)
         ctx.render_path->geometry.collect_stats = view.stats;
         ctx.renderer->terrain.freeze = view.culling_paused;
         ctx.render_path->debug.view = (uint32_t)std::clamp(view.debug_view, 0, DEBUG_VIEW_COUNT - 1);
-        ctx.render_path->surfels.enabled = view.gi;
+        ctx.render_path->gi.enabled = view.gi;
         ctx.render_path->screen_space.rf_enabled = view.ssr;
         ctx.render_path->screen_space.gi_guide = view.gi;
     }

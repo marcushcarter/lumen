@@ -1,0 +1,59 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "common/tonemap.glsl"
+#include "lighting/radiance_cache.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    RadianceCache cache;
+    uint depth_index;
+    uint normal_index;
+    uint out_slot;
+    uint width;
+    uint height;
+    uint mode;
+    uint surface_index;
+} pc;
+
+const uint MODE_RADIANCE = 1u;
+const vec3 MISS_COLOR = vec3(0.6, 0.0, 0.6);
+const vec3 METAL_COLOR = vec3(0.08);
+const float METAL_SKIP = 0.99;
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(pc.width) || p.y >= int(pc.height)) return;
+    const float depth = texelFetch(u_textures[pc.depth_index], p, 0).r;
+    if (depth == 0.0) {
+        imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+    const vec2 ndc = (vec2(p) + 0.5) * (2.0 / vec2(pc.width, pc.height)) - 1.0;
+    const vec4 h = pc.camera.inv_view_proj * vec4(ndc, depth, 1.0);
+    const vec3 pos = h.xyz / h.w;
+    const vec3 n = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], p, 0).rg);
+    vec3 color = MISS_COLOR;
+    if (pc.surface_index != 0xFFFFFFFFu && texelFetch(u_textures[pc.surface_index], p, 0).g >= METAL_SKIP) {
+        color = METAL_COLOR;
+    } else if (pc.mode == MODE_RADIANCE) {
+        vec3 radiance;
+        if (rc_lookup(pc.cache, pos, n, false, radiance)) color = display_output(radiance * pc.camera.pre_exposure, p).rgb;
+    } else {
+        uint hsh;
+        uint check;
+        rc_key(pc.cache, pos, n, rc_level(pc.cache, pos), hsh, check);
+        if (rc_find(pc.cache, hsh, check) != RC_NONE) color = vec3(float(check & 0xFFu), float((check >> 8u) & 0xFFu), float((check >> 16u) & 0xFFu)) * (1.0 / 255.0);
+    }
+    imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(color, 1.0));
+}

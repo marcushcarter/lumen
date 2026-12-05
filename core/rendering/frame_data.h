@@ -84,7 +84,7 @@ struct FrameData
     bool plain_materials = false;
     bool lit = true;
     uint32_t sdf_view = 0;
-    uint32_t surfel_view = 0;
+    uint32_t cache_view = 0;
     bool hiz_history_valid = false;
 
     uint32_t output_width = 0;

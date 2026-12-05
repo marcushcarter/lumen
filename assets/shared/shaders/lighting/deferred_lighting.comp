@@ -44,6 +44,7 @@ layout(push_constant, scalar) uniform Push {
     uint rf_index;
     uint ss_guide_index;
     uint gi_index;
+    uint emissive_index;
 } pc;
 
 #include "lighting/ss_common.glsl"
@@ -126,10 +127,21 @@ void main() {
     }
 
     vec3 n = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], p, 0).rg);
-    const vec3 albedo = srgb_to_linear(texelFetch(u_textures[pc.albedo_index], p, 0).rgb);
-    const vec2 surface = pc.surface_index != SS_NONE ? texelFetch(u_textures[pc.surface_index], p, 0).rg : vec2(0.5, 0.0);
+    const vec4 albedo_ao = texelFetch(u_textures[pc.albedo_index], p, 0);
+    const vec3 albedo = srgb_to_linear(albedo_ao.rgb);
+    const float ao = albedo_ao.a;
+    const vec4 surface = pc.surface_index != SS_NONE ? texelFetch(u_textures[pc.surface_index], p, 0) : vec4(0.5, 0.0, 0.0, 0.0);
     const float roughness = surface.x;
     const float metallic = surface.y;
+    const uint bits = gbuffer_unpack_bits(surface.w);
+    vec3 emissive = vec3(0.0);
+    if ((bits & GB_FLAG_EMISSIVE) != 0u && pc.emissive_index != SS_NONE) emissive = gbuffer_unpack_rgb9e5(texelFetch(u_utextures[nonuniformEXT(pc.emissive_index)], p, 0).x);
+
+    if ((bits & GB_MODEL_UNLIT) != 0u) {
+        imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(min((albedo + emissive) * pc.camera.pre_exposure, vec3(HDR_MAX)), 1.0));
+        return;
+    }
+
     const vec3 diffuse = albedo * (1.0 - metallic);
     const vec3 f0 = brdf_f0(albedo, metallic);
 
@@ -166,7 +178,7 @@ void main() {
         }
     }
     const vec3 specular_light = has_rf ? mix(irradiance, reflected, rf) : irradiance;
-    const vec3 ambient = diffuse * irradiance + brdf_env(f0, roughness, n_dot_v) * specular_light;
-    vec3 color = (direct + ambient) * pc.camera.pre_exposure;
+    const vec3 ambient = (diffuse * irradiance + brdf_env(f0, roughness, n_dot_v) * specular_light) * ao;
+    vec3 color = (direct + ambient + emissive) * pc.camera.pre_exposure;
     imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(min(color, vec3(HDR_MAX)), 1.0));
 }

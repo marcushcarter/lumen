@@ -103,9 +103,15 @@ struct Transform
 
 static constexpr uint32_t TEXTURE_NONE = 0xFFFFFFFFu;
 static constexpr uint32_t MATERIAL_DEFAULT = 0u;
-static constexpr uint32_t MATERIAL_ALPHA_SHIFT = 8u;
-static constexpr uint32_t MATERIAL_FLAG_TWO_SIDED = 1u << 10;
-static constexpr uint32_t MATERIAL_MASK_CHANNEL_SHIFT = 11u;
+static constexpr uint32_t MATERIAL_MODEL_MASK = 0xFu;
+static constexpr uint32_t MATERIAL_ALPHA_SHIFT = 4u;
+static constexpr uint32_t MATERIAL_FLAG_TWO_SIDED = 1u << 6;
+static constexpr uint32_t MATERIAL_MASK_CHANNEL_SHIFT = 7u;
+static constexpr uint32_t MATERIAL_ROUGHNESS_CHANNEL_SHIFT = 9u;
+static constexpr uint32_t MATERIAL_METALLIC_CHANNEL_SHIFT = 11u;
+static constexpr uint32_t MATERIAL_AO_CHANNEL_SHIFT = 13u;
+static constexpr uint32_t MATERIAL_FLAG_UV = 1u << 15;
+static constexpr uint32_t MATERIAL_FLAG_EMISSIVE = 1u << 16;
 
 static constexpr uint32_t RASTER_BIN_OPAQUE = 0u;
 static constexpr uint32_t RASTER_BIN_TWO_SIDED = 1u;
@@ -129,20 +135,31 @@ inline uint32_t shading_tile_count(uint32_t p_width, uint32_t p_height)
 
 struct GPUMaterial
 {
+    uint32_t flags;
     uint32_t mask_tex;
     float alpha_cutoff;
-    uint32_t flags;
     uint32_t color;
     uint32_t base_tex;
     uint32_t normal_tex;
     uint32_t surface;
+    uint32_t roughness_tex;
+    uint32_t metallic_tex;
+    uint32_t ao_tex;
+    uint32_t emissive_tex;
+    uint32_t emissive_color;
+    float emissive_intensity;
+    float normal_scale;
 };
-static_assert(sizeof(GPUMaterial) == 28, "GPUMaterial layout changed");
+static_assert(sizeof(GPUMaterial) == 56, "GPUMaterial layout changed");
 
-inline uint32_t material_surface(float p_roughness, float p_metallic)
+inline uint32_t material_unorm8(float p_v)
 {
-    const auto unorm8 = [](float p_v) { return (uint32_t)(glm::clamp(p_v, 0.0f, 1.0f) * 255.0f + 0.5f); };
-    return unorm8(p_roughness) | (unorm8(p_metallic) << 8);
+    return (uint32_t)(glm::clamp(p_v, 0.0f, 1.0f) * 255.0f + 0.5f);
+}
+
+inline uint32_t material_surface(float p_roughness, float p_metallic, float p_ao_strength)
+{
+    return material_unorm8(p_roughness) | (material_unorm8(p_metallic) << 8) | (material_unorm8(p_ao_strength) << 16);
 }
 
 struct IndirectDispatch { uint32_t x, y, z; };

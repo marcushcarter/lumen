@@ -13,12 +13,14 @@ struct Vertex {
     float roughness;
     float metallic;
     float offset;
+    vec3 emissive;
 };
 
 void resolve_material(uint p_item, inout Vertex r_x) {
     r_x.base = EMPTY_ALBEDO;
     r_x.roughness = 1.0;
     r_x.metallic = 0.0;
+    r_x.emissive = vec3(0.0);
     if (p_item == GSDF_TERRAIN) {
         r_x.base = GSDF_TERRAIN_ALBEDO;
         return;
@@ -36,6 +38,14 @@ void resolve_material(uint p_item, inout Vertex r_x) {
     r_x.base = base;
     r_x.roughness = material_roughness(m);
     r_x.metallic = material_metallic(m);
+    if (material_has(m, MATERIAL_FLAG_EMISSIVE)) {
+        r_x.emissive = srgb_to_linear(unpackUnorm4x8(m.emissive_color).rgb) * m.emissive_intensity;
+        if (m.emissive_tex != TEXTURE_NONE) r_x.emissive *= textureLod(sampler2D(u_textures[nonuniformEXT(m.emissive_tex)], u_samplers[pc.sampler_index]), vec2(0.5), 16.0).rgb;
+    }
+    if (material_model(m) == MODEL_UNLIT) {
+        r_x.emissive += base;
+        r_x.base = vec3(0.0);
+    }
 }
 
 bool trace_vertex(vec3 p_origin, vec3 p_dir, float p_tmax, float p_near_max, uint p_near_steps, uint p_global_steps, float p_cone, out Vertex r_x) {

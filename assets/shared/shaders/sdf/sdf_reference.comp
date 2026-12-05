@@ -42,8 +42,7 @@ layout(push_constant, scalar) uniform Push {
     uint sampler_index;
     uint frame;
     uint flags;
-    uint width;
-    uint height;
+    uint size;
     uint depth_index;
     uint normal_index;
     uint albedo_index;
@@ -52,6 +51,7 @@ layout(push_constant, scalar) uniform Push {
     uint shadow_sampler_index;
     uint cascade_index[2];
     uint point_sampler_index;
+    uint emissive_index;
 } pc;
 
 #include "sdf/scene_trace.glsl"
@@ -149,11 +149,12 @@ bool sample_lobe(Vertex p_x, vec3 p_v, inout uint r_seed, out vec3 r_dir, out ve
 
 void main() {
     const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-    if (p.x >= int(pc.width) || p.y >= int(pc.height)) return;
+    const uvec2 size = uvec2(pc.size & 0xFFFFu, pc.size >> 16u);
+    if (p.x >= int(size.x) || p.y >= int(size.y)) return;
     uint seed = hash(uint(p.x) * 1973u + uint(p.y) * 9277u + pc.frame * 26699u);
     const bool gbuffer = (pc.flags & FLAG_GBUFFER) != 0u;
     const vec2 jitter = gbuffer ? vec2(0.5) : vec2(rand(seed), rand(seed));
-    const vec2 ndc = (vec2(p) + jitter) * (2.0 / vec2(pc.width, pc.height)) - 1.0;
+    const vec2 ndc = (vec2(p) + jitter) * (2.0 / vec2(size)) - 1.0;
     const vec4 h = pc.camera.inv_view_proj * vec4(ndc, 0.5, 1.0);
     const vec3 to_sun = -pc.direct_light.direction;
     const bool albedo_only = (pc.flags & FLAG_ALBEDO) != 0u;
@@ -173,9 +174,11 @@ void main() {
             x.position = wh.xyz / wh.w;
             x.normal = gbuffer_decode_normal(texelFetch(u_textures[nonuniformEXT(pc.normal_index)], p, 0).rg);
             x.base = srgb_to_linear(texelFetch(u_textures[nonuniformEXT(pc.albedo_index)], p, 0).rgb);
-            const vec2 surface = pc.surface_index != TEXTURE_INDEX_NONE ? texelFetch(u_textures[nonuniformEXT(pc.surface_index)], p, 0).rg : vec2(0.5, 0.0);
+            const vec4 surface = pc.surface_index != TEXTURE_INDEX_NONE ? texelFetch(u_textures[nonuniformEXT(pc.surface_index)], p, 0) : vec4(0.5, 0.0, 0.0, 0.0);
             x.roughness = surface.x;
             x.metallic = surface.y;
+            x.emissive = vec3(0.0);
+            if (pc.emissive_index != TEXTURE_INDEX_NONE && (gbuffer_unpack_bits(surface.w) & GB_FLAG_EMISSIVE) != 0u) x.emissive = gbuffer_unpack_rgb9e5(texelFetch(u_utextures[nonuniformEXT(pc.emissive_index)], p, 0).x);
             x.offset = GBUFFER_OFFSET + distance(camera, x.position) * GBUFFER_OFFSET_DISTANCE;
         }
     } else {
@@ -187,7 +190,7 @@ void main() {
         color = x.base;
     } else {
         vec3 v = -dir;
-        color = min(shade_sun(x, v, gbuffer ? SUN_PIXEL : SUN_SDF, p, ndc, primary_depth), vec3(RADIANCE_MAX));
+        color = min(shade_sun(x, v, gbuffer ? SUN_PIXEL : SUN_SDF, p, ndc, primary_depth) + x.emissive, vec3(RADIANCE_MAX));
         vec3 throughput = vec3(1.0);
         for (uint bounce = 0u; bounce < BOUNCES; bounce++) {
             vec3 weight;
@@ -201,7 +204,7 @@ void main() {
                 break;
             }
             v = -dir;
-            color += min(throughput * shade_sun(x, v, gbuffer ? SUN_BOUNCE : SUN_SDF, p, ndc, 0.0), vec3(RADIANCE_MAX));
+            color += min(throughput * (shade_sun(x, v, gbuffer ? SUN_BOUNCE : SUN_SDF, p, ndc, 0.0) + x.emissive), vec3(RADIANCE_MAX));
         }
     }
 

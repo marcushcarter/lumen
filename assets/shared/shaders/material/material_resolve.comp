@@ -27,6 +27,7 @@ layout(set = 0, binding = 2) uniform sampler u_samplers[];
 layout(set = 0, binding = 1, rg16) uniform writeonly image2D u_storage_rg16[];
 layout(set = 0, binding = 1, rg16f) uniform writeonly image2D u_storage_rg16f[];
 layout(set = 0, binding = 1, rgba8) uniform writeonly image2D u_storage_rgba8[];
+layout(set = 0, binding = 1, r32ui) uniform writeonly uimage2D u_storage_r32ui[];
 
 layout(buffer_reference, scalar) readonly buffer ClusterRefsBuffer { uint count; uint _pad; uvec2 data[]; };
 
@@ -49,6 +50,7 @@ layout(push_constant) uniform Push {
     uint albedo_slot;
     uint sampler_index;
     uint surface_slot;
+    uint emissive_slot;
 } pc;
 
 const uint RESOLVE_WRITE_MOTION = 1u << 0;
@@ -64,7 +66,39 @@ struct Surface {
     vec3 albedo;
     float roughness;
     float metallic;
+    float ao;
+    uint bits;
+    vec3 emissive;
 };
+
+void surface_defaults(out Surface r_s, float p_roughness) {
+    r_s.normal = vec3(0.0, 1.0, 0.0);
+    r_s.motion = vec2(0.0);
+    r_s.albedo = vec3(1.0);
+    r_s.roughness = p_roughness;
+    r_s.metallic = 0.0;
+    r_s.ao = 1.0;
+    r_s.bits = 0u;
+    r_s.emissive = vec3(0.0);
+}
+
+vec4 sample_grad(uint p_tex, vec2 p_uv, vec2 p_dx, vec2 p_dy) {
+    return textureGrad(sampler2D(u_textures[nonuniformEXT(p_tex)], u_samplers[pc.sampler_index]), p_uv, p_dx, p_dy);
+}
+
+float sample_channel(uint p_tex, uint p_channel, vec2 p_uv, vec2 p_dx, vec2 p_dy, inout uint r_cached_tex, inout vec4 r_cached) {
+    if (p_tex != r_cached_tex) {
+        r_cached = sample_grad(p_tex, p_uv, p_dx, p_dy);
+        r_cached_tex = p_tex;
+    }
+    return r_cached[p_channel];
+}
+
+vec3 apply_normal_map(uint p_tex, float p_scale, vec2 p_uv, vec2 p_dx, vec2 p_dy, vec3 p_t, vec3 p_b, vec3 p_n) {
+    const vec2 e = sample_grad(p_tex, p_uv, p_dx, p_dy).rg * 2.0 - 1.0;
+    const vec3 tn = vec3(e * p_scale, sqrt(max(1.0 - dot(e, e), 0.0)));
+    return normalize(p_t * tn.x + p_b * tn.y + p_n * tn.z);
+}
 
 struct Object {
     vec3 m0;
@@ -135,11 +169,8 @@ vec3 cached_normal(uint p_index) {
 }
 
 bool resolve_terrain(uint p_vis, ivec2 p_coord, vec2 p_ndc, bool p_motion, out Surface r_s) {
-    r_s.normal = vec3(0.0, 1.0, 0.0);
-    r_s.motion = vec2(0.0);
+    surface_defaults(r_s, TERRAIN_ROUGHNESS);
     r_s.albedo = TERRAIN_ALBEDO;
-    r_s.roughness = TERRAIN_ROUGHNESS;
-    r_s.metallic = 0.0;
     if (all(equal(uvec2(pc.terrain), uvec2(0u)))) return false;
     const float depth = texelFetch(u_textures[pc.depth_index], p_coord, 0).r;
     const vec4 h = pc.camera.inv_view_proj * vec4(p_ndc, depth, 1.0);
@@ -153,10 +184,7 @@ bool resolve_terrain(uint p_vis, ivec2 p_coord, vec2 p_ndc, bool p_motion, out S
 }
 
 bool resolve_surface(uint p_vis, vec2 p_ndc, vec3 p_dir, vec3 p_dir_dx, vec3 p_dir_dy, bool p_motion, out Surface r_s) {
-    r_s.normal = vec3(0.0, 1.0, 0.0);
-    r_s.motion = vec2(0.0);
-    r_s.roughness = DEFAULT_ROUGHNESS;
-    r_s.metallic = 0.0;
+    surface_defaults(r_s, DEFAULT_ROUGHNESS);
 
     const uint ref_index = vis_cluster_ref(p_vis);
     const uvec2 ref = pc.cluster_refs.data[ref_index];
@@ -249,8 +277,11 @@ bool resolve_surface(uint p_vis, vec2 p_ndc, vec3 p_dir, vec3 p_dir_dx, vec3 p_d
     }
 
     r_s.albedo *= srgb_to_linear(unpackUnorm4x8(m.color).rgb);
-    vec3 side_n = flip ? -n : n;
-    if (m.base_tex != TEXTURE_NONE || m.normal_tex != TEXTURE_NONE) {
+    const vec3 vertex_n = flip ? -n : n;
+    vec3 side_n = vertex_n;
+    if (material_has(m, MATERIAL_FLAG_EMISSIVE)) r_s.emissive = srgb_to_linear(unpackUnorm4x8(m.emissive_color).rgb) * m.emissive_intensity;
+
+    if (material_has(m, MATERIAL_FLAG_UV)) {
         const vec2 uv0 = stream_uv(pc.geometry, streams, lv.x, o.uv_min, o.uv_extent);
         const vec2 uv1 = stream_uv(pc.geometry, streams, lv.y, o.uv_min, o.uv_extent);
         const vec2 uv2 = stream_uv(pc.geometry, streams, lv.z, o.uv_min, o.uv_extent);
@@ -261,12 +292,16 @@ bool resolve_surface(uint p_vis, vec2 p_ndc, vec3 p_dir, vec3 p_dir_dx, vec3 p_d
         if (ray_barycentrics(p_dir_dx, p0, p1, p2, bx)) uv_dx = uv0 * bx.x + uv1 * bx.y + uv2 * bx.z - uv;
         if (ray_barycentrics(p_dir_dy, p0, p1, p2, by)) uv_dy = uv0 * by.x + uv1 * by.y + uv2 * by.z - uv;
 
-        if (m.base_tex != TEXTURE_NONE) {
-            r_s.albedo *= textureGrad(sampler2D(u_textures[nonuniformEXT(m.base_tex)], u_samplers[pc.sampler_index]), uv, uv_dx, uv_dy).rgb;
-        }
+        if (m.base_tex != TEXTURE_NONE) r_s.albedo *= sample_grad(m.base_tex, uv, uv_dx, uv_dy).rgb;
+
+        uint cached_tex = TEXTURE_NONE;
+        vec4 cached = vec4(1.0);
+        if (m.roughness_tex != TEXTURE_NONE) r_s.roughness *= sample_channel(m.roughness_tex, material_roughness_channel(m), uv, uv_dx, uv_dy, cached_tex, cached);
+        if (m.metallic_tex != TEXTURE_NONE) r_s.metallic *= sample_channel(m.metallic_tex, material_metallic_channel(m), uv, uv_dx, uv_dy, cached_tex, cached);
+        if (m.ao_tex != TEXTURE_NONE) r_s.ao = mix(1.0, sample_channel(m.ao_tex, material_ao_channel(m), uv, uv_dx, uv_dy, cached_tex, cached), material_ao_strength(m));
+        if (m.emissive_tex != TEXTURE_NONE) r_s.emissive *= sample_grad(m.emissive_tex, uv, uv_dx, uv_dy).rgb;
+
         if (m.normal_tex != TEXTURE_NONE) {
-            const vec2 e = textureGrad(sampler2D(u_textures[nonuniformEXT(m.normal_tex)], u_samplers[pc.sampler_index]), uv, uv_dx, uv_dy).rg * 2.0 - 1.0;
-            const vec3 tn = vec3(e, sqrt(max(1.0 - dot(e, e), 0.0)));
             const vec3 e1 = p1 - p0;
             const vec3 e2 = p2 - p0;
             const vec2 d1 = uv1 - uv0;
@@ -281,13 +316,14 @@ bool resolve_surface(uint p_vis, vec2 p_ndc, vec3 p_dir, vec3 p_dir_dx, vec3 p_d
                 if (tl > 1e-20) {
                     t *= inversesqrt(tl);
                     const vec3 c = cross(n, t);
-                    const vec3 bn = dot(c, up) < 0.0 ? -c : c;
-                    side_n = normalize(t * tn.x + bn * tn.y + side_n * tn.z);
+                    side_n = apply_normal_map(m.normal_tex, m.normal_scale, uv, uv_dx, uv_dy, t, dot(c, up) < 0.0 ? -c : c, vertex_n);
                 }
             }
         }
     }
     r_s.normal = side_n;
+    if (material_model(m) == MODEL_UNLIT) r_s.bits = GB_MODEL_UNLIT;
+    if (max(r_s.emissive.r, max(r_s.emissive.g, r_s.emissive.b)) > 0.0) r_s.bits |= GB_FLAG_EMISSIVE;
     return true;
 }
 
@@ -328,8 +364,9 @@ bool resolve_pixel(ivec2 coord) {
     else resolve_surface(v, ndc, h.xyz / h.w - cam, hx.xyz / hx.w - cam, hy.xyz / hy.w - cam, write_motion, s);
 
     imageStore(u_storage_rg16[pc.normal_slot], coord, vec4(gbuffer_encode_normal(s.normal), 0.0, 0.0));
-    imageStore(u_storage_rgba8[pc.albedo_slot], coord, vec4(linear_to_srgb(s.albedo), 1.0));
-    imageStore(u_storage_rgba8[pc.surface_slot], coord, vec4(s.roughness, s.metallic, 0.0, 1.0));
+    imageStore(u_storage_rgba8[pc.albedo_slot], coord, vec4(linear_to_srgb(s.albedo), s.ao));
+    imageStore(u_storage_rgba8[pc.surface_slot], coord, vec4(s.roughness, s.metallic, 0.0, gbuffer_pack_bits(s.bits)));
+    if ((s.bits & GB_FLAG_EMISSIVE) != 0u) imageStore(u_storage_r32ui[pc.emissive_slot], coord, uvec4(gbuffer_pack_rgb9e5(s.emissive)));
     if (write_motion) imageStore(u_storage_rg16f[pc.motion_slot], coord, vec4(s.motion, 0.0, 0.0));
     return true;
 }

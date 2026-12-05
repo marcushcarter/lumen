@@ -44,7 +44,7 @@ vec3 hit_radiance(Vertex p_x) {
     vec3 bounce;
     if (!rc_lookup(pc.cache, rc_jitter(pc.cache, p_x.position, p_x.normal, g_rc_rand), p_x.normal, true, bounce)) bounce = g_hit_default;
     bounce *= BOUNCE_FEEDBACK;
-    return diffuse * (pc.direct_light.illuminance * (max(n_dot_l, 0.0) * lit / PI) + bounce);
+    return diffuse * (pc.direct_light.illuminance * (max(n_dot_l, 0.0) * lit / PI) + bounce) + p_x.emissive;
 }
 
 #endif

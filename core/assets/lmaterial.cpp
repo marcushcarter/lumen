@@ -26,25 +26,90 @@ AlphaMode alpha_mode_from_name(const std::string& p_name, AlphaMode p_fallback)
     return p_fallback;
 }
 
-static std::string _guid_text(Guid p_guid)
+const char* shading_model_name(ShadingModel p_model)
 {
-    return !p_guid.valid() ? std::string{} : p_guid.to_string();
+    switch (p_model) {
+        case ShadingModel::DEFAULT_LIT: return "Default Lit";
+        case ShadingModel::UNLIT: return "Unlit";
+        case ShadingModel::COUNT: break;
+    }
+    return "Default Lit";
 }
 
-static Guid _read_guid(toml::node_view<const toml::node> p_node)
+ShadingModel shading_model_from_name(const std::string& p_name, ShadingModel p_fallback)
 {
-    return Guid::from_string(p_node.value_or(std::string{}));
+    for (uint8_t i = 0; i < (uint8_t)ShadingModel::COUNT; ++i) {
+        if (p_name == shading_model_name((ShadingModel)i)) return (ShadingModel)i;
+    }
+    return p_fallback;
 }
 
-static Guid _read_texture(toml::node_view<const toml::node> p_node)
+namespace {
+
+struct Reader
 {
-    if (p_node.as_table()) return _read_guid(p_node["texture"]);
-    return _read_guid(p_node);
+    toml::node_view<const toml::node> section;
+
+    void operator()(const char* p_key, float& r_v) { r_v = (float)section[p_key].value_or((double)r_v); }
+    void operator()(const char* p_key, bool& r_v) { r_v = section[p_key].value_or(r_v); }
+    void operator()(const char* p_key, Guid& r_v)
+    {
+        auto n = section[p_key];
+        if (n.as_table()) n = n["texture"];
+        r_v = Guid::from_string(n.value_or(std::string{}));
+    }
+    void operator()(const char* p_key, glm::vec3& r_v)
+    {
+        if (const toml::array* c = section[p_key].as_array(); c && c->size() == 3) {
+            for (size_t i = 0; i < 3; ++i) r_v[(int)i] = (float)(*c)[i].value_or((double)r_v[(int)i]);
+        }
+    }
+    void operator()(const char* p_key, TextureChannel& r_v) { r_v = texture_channel_from_name(section[p_key].value_or(std::string{}), r_v); }
+    void operator()(const char* p_key, AlphaMode& r_v) { r_v = alpha_mode_from_name(section[p_key].value_or(std::string{}), r_v); }
+    void operator()(const char* p_key, ShadingModel& r_v) { r_v = shading_model_from_name(section[p_key].value_or(std::string{}), r_v); }
+};
+
+struct Writer
+{
+    toml::table& out;
+
+    void operator()(const char* p_key, float p_v) { out.insert_or_assign(p_key, (double)p_v); }
+    void operator()(const char* p_key, bool p_v) { out.insert_or_assign(p_key, p_v); }
+    void operator()(const char* p_key, Guid p_v) { out.insert_or_assign(p_key, p_v.valid() ? p_v.to_string() : std::string{}); }
+    void operator()(const char* p_key, const glm::vec3& p_v) { out.insert_or_assign(p_key, toml::array{ (double)p_v.x, (double)p_v.y, (double)p_v.z }); }
+    void operator()(const char* p_key, TextureChannel p_v) { out.insert_or_assign(p_key, texture_channel_name(p_v)); }
+    void operator()(const char* p_key, AlphaMode p_v) { out.insert_or_assign(p_key, alpha_mode_name(p_v)); }
+    void operator()(const char* p_key, ShadingModel p_v) { out.insert_or_assign(p_key, shading_model_name(p_v)); }
+};
+
+template <typename P, typename V>
+void _fields(P& m, V&& v)
+{
+    v("shading_model", m.shading_model);
+    v("alpha_mode", m.alpha_mode);
+    v("two_sided", m.two_sided);
+    v("mask_texture", m.mask_texture);
+    v("mask_channel", m.mask_channel);
+    v("alpha_cutoff", m.alpha_cutoff);
+
+    v("color", m.color);
+    v("base_color_texture", m.base_color_texture);
+    v("normal_texture", m.normal_texture);
+    v("normal_scale", m.normal_scale);
+    v("roughness", m.roughness);
+    v("roughness_texture", m.roughness_texture);
+    v("roughness_channel", m.roughness_channel);
+    v("metallic", m.metallic);
+    v("metallic_texture", m.metallic_texture);
+    v("metallic_channel", m.metallic_channel);
+    v("emissive_color", m.emissive_color);
+    v("emissive_texture", m.emissive_texture);
+    v("emissive_intensity", m.emissive_intensity);
+    v("ao_texture", m.ao_texture);
+    v("ao_channel", m.ao_channel);
+    v("ao_strength", m.ao_strength);
 }
 
-static float _read_float(toml::node_view<const toml::node> p_node, float p_fallback)
-{
-    return (float)p_node.value_or((double)p_fallback);
 }
 
 Error LMaterial::load(const std::filesystem::path& p_path)
@@ -58,23 +123,9 @@ Error LMaterial::load(const std::filesystem::path& p_path)
     auto asset = t["asset"];
     if (asset_type_from_u32((uint32_t)asset["type"].value_or<int64_t>(0)) != AssetType::MATERIAL) return FAILED;
 
-    const LMaterial def{};
-    *this = def;
-    guid = _read_guid(asset["guid"]);
-
-    auto m = t[asset_type_section(AssetType::MATERIAL)];
-    if (const toml::array* c = m["color"].as_array(); c && c->size() == 3) {
-        for (size_t i = 0; i < 3; ++i) color[(int)i] = (float)(*c)[i].value_or((double)def.color[(int)i]);
-    }
-    base_color_texture = _read_texture(m["base_color_texture"]);
-    normal_texture = _read_texture(m["normal_texture"]);
-    alpha_mode = alpha_mode_from_name(m["alpha_mode"].value_or(std::string{}), def.alpha_mode);
-    two_sided = m["two_sided"].value_or(def.two_sided);
-    alpha_cutoff = _read_float(m["alpha_cutoff"], def.alpha_cutoff);
-    roughness = _read_float(m["roughness"], def.roughness);
-    metallic = _read_float(m["metallic"], def.metallic);
-    mask_texture = _read_texture(m["mask_texture"]);
-    mask_channel = texture_channel_from_name(m["mask_channel"].value_or(std::string{}), def.mask_channel);
+    *this = LMaterial{};
+    guid = Guid::from_string(asset["guid"].value_or(std::string{}));
+    _fields(static_cast<LMaterialParams&>(*this), Reader{ t[asset_type_section(AssetType::MATERIAL)] });
 
     if (const toml::table* rec = t["import"].as_table()) {
         import.source = (*rec)["source"].value_or(std::string{});
@@ -86,18 +137,8 @@ Error LMaterial::load(const std::filesystem::path& p_path)
 Error LMaterial::save(const std::filesystem::path& p_path) const
 {
     using enum Error;
-    toml::table m {
-        { "color", toml::array{ (double)color.x, (double)color.y, (double)color.z } },
-        { "base_color_texture", _guid_text(base_color_texture) },
-        { "normal_texture", _guid_text(normal_texture) },
-        { "alpha_mode", alpha_mode_name(alpha_mode) },
-        { "alpha_cutoff", (double)alpha_cutoff },
-        { "two_sided", two_sided },
-        { "roughness", (double)roughness },
-        { "metallic", (double)metallic },
-        { "mask_texture", _guid_text(mask_texture) },
-        { "mask_channel", texture_channel_name(mask_channel) },
-    };
+    toml::table m;
+    _fields(static_cast<const LMaterialParams&>(*this), Writer{ m });
     toml::table tbl {
         { "asset", toml::table{
             { "version", (int64_t)LASSET_VERSION },
@@ -120,44 +161,26 @@ Error LMaterial::load_cooked(const std::filesystem::path& p_path)
     using enum Error;
     LAssetHeader header{};
     std::vector<uint8_t> payload;
-    if (!read_cooked_asset(p_path, AssetType::MATERIAL, header, payload) || payload.size() != sizeof(LMaterialPayloadHeader)) return FAILED;
+    if (!read_cooked_asset(p_path, AssetType::MATERIAL, header, payload) || payload.size() != sizeof(LMaterialParams)) return FAILED;
 
-    LMaterialPayloadHeader ph;
-    std::memcpy(&ph, payload.data(), sizeof(ph));
-    if (ph.alpha_mode > (uint8_t)AlphaMode::BLEND || ph.mask_channel > (uint8_t)TextureChannel::A) return FAILED;
+    LMaterialParams p;
+    std::memcpy(&p, payload.data(), sizeof(p));
+    if (p.alpha_mode > AlphaMode::BLEND || p.shading_model >= ShadingModel::COUNT) return FAILED;
+    for (TextureChannel c : { p.mask_channel, p.roughness_channel, p.metallic_channel, p.ao_channel }) {
+        if (c > TextureChannel::A) return FAILED;
+    }
 
     *this = LMaterial{};
+    static_cast<LMaterialParams&>(*this) = p;
     guid = header.guid;
-    alpha_mode = (AlphaMode)ph.alpha_mode;
-    two_sided = ph.two_sided != 0;
-    alpha_cutoff = ph.alpha_cutoff;
-    roughness = ph.roughness;
-    metallic = ph.metallic;
-    color = glm::vec3(ph.color[0], ph.color[1], ph.color[2]);
-    base_color_texture = ph.base_color_texture;
-    normal_texture = ph.normal_texture;
-    mask_texture = ph.mask_texture;
-    mask_channel = (TextureChannel)ph.mask_channel;
     return OK;
 }
 
 Error LMaterial::save_cooked(const std::filesystem::path& p_path) const
 {
     using enum Error;
-    LMaterialPayloadHeader ph{};
-    ph.base_color_texture = base_color_texture;
-    ph.normal_texture = normal_texture;
-    ph.mask_texture = mask_texture;
-    ph.alpha_cutoff = alpha_cutoff;
-    ph.roughness = roughness;
-    ph.metallic = metallic;
-    ph.color[0] = color.x;
-    ph.color[1] = color.y;
-    ph.color[2] = color.z;
-    ph.alpha_mode = (uint8_t)alpha_mode;
-    ph.two_sided = two_sided ? 1 : 0;
-    ph.mask_channel = (uint8_t)mask_channel;
-    return write_cooked_asset(p_path, AssetType::MATERIAL, guid, &ph, sizeof(ph)) ? OK : FAILED;
+    const LMaterialParams& p = *this;
+    return write_cooked_asset(p_path, AssetType::MATERIAL, guid, &p, sizeof(p)) ? OK : FAILED;
 }
 
 }

@@ -24,13 +24,18 @@ void MaterialDetailsPanel::draw_contents(EditorContext& ctx)
     ui_field_push_style();
 
     if (ui_category("Material")) {
-        changed |= ImGui::ColorEdit3("Color", &m.color.x, ImGuiColorEditFlags_NoInputs);
-        changed |= asset_field(ctx, "Base Color", "###mat_base_tex", m.base_color_texture, AssetType::TEXTURE);
-        changed |= asset_field(ctx, "Normal", "###mat_normal_tex", m.normal_texture, AssetType::TEXTURE);
-        int alpha = (int)m.alpha_mode;
+        if (ImGui::BeginCombo("Shading Model", shading_model_name(m.shading_model))) {
+            for (uint8_t i = 0; i < (uint8_t)ShadingModel::COUNT; ++i) {
+                if (ImGui::Selectable(shading_model_name((ShadingModel)i), i == (uint8_t)m.shading_model)) {
+                    m.shading_model = (ShadingModel)i;
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
         if (ImGui::BeginCombo("Alpha Mode", alpha_mode_name(m.alpha_mode))) {
             for (int i = (int)AlphaMode::NONE; i <= (int)AlphaMode::BLEND; ++i) {
-                if (ImGui::Selectable(alpha_mode_name((AlphaMode)i), i == alpha)) {
+                if (ImGui::Selectable(alpha_mode_name((AlphaMode)i), i == (int)m.alpha_mode)) {
                     m.alpha_mode = (AlphaMode)i;
                     changed = true;
                 }
@@ -38,8 +43,28 @@ void MaterialDetailsPanel::draw_contents(EditorContext& ctx)
             ImGui::EndCombo();
         }
         changed |= ImGui::Checkbox("Two Sided", &m.two_sided);
+    }
+
+    if (ui_category("Surface")) {
+        changed |= ImGui::ColorEdit3("Color", &m.color.x, ImGuiColorEditFlags_NoInputs);
+        changed |= asset_field(ctx, "Base Color", "###mat_base_tex", m.base_color_texture, AssetType::TEXTURE);
+    }
+
+    if (m.shading_model != ShadingModel::UNLIT && ui_category("Lighting")) {
+        changed |= asset_field(ctx, "Normal", "###mat_normal_tex", m.normal_texture, AssetType::TEXTURE);
+        if (m.normal_texture.valid()) changed |= ImGui::SliderFloat("Normal Scale", &m.normal_scale, 0.0f, 2.0f);
         changed |= ImGui::SliderFloat("Roughness", &m.roughness, 0.0f, 1.0f);
+        changed |= asset_field(ctx, "Roughness Map", "###mat_rough_tex", m.roughness_texture, AssetType::TEXTURE, nullptr, &m.roughness_channel);
         changed |= ImGui::SliderFloat("Metallic", &m.metallic, 0.0f, 1.0f);
+        changed |= asset_field(ctx, "Metallic Map", "###mat_metal_tex", m.metallic_texture, AssetType::TEXTURE, nullptr, &m.metallic_channel);
+        changed |= asset_field(ctx, "AO Map", "###mat_ao_tex", m.ao_texture, AssetType::TEXTURE, nullptr, &m.ao_channel);
+        if (m.ao_texture.valid()) changed |= ImGui::SliderFloat("AO Strength", &m.ao_strength, 0.0f, 1.0f);
+    }
+
+    if (ui_category("Emissive")) {
+        changed |= ImGui::ColorEdit3("Emissive Color", &m.emissive_color.x, ImGuiColorEditFlags_NoInputs);
+        changed |= asset_field(ctx, "Emissive Map", "###mat_emissive_tex", m.emissive_texture, AssetType::TEXTURE);
+        changed |= ImGui::DragFloat("Intensity", &m.emissive_intensity, 0.1f, 0.0f, 100000.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
     }
 
     if (m.alpha_mode == AlphaMode::MASKED && ui_category("Masking")) {

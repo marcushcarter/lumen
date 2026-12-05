@@ -25,7 +25,7 @@ void SdfReferenceFeature::_create_trace_pass()
         b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("GlobalSdf", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         GlobalSdfFeature::read_levels(b);
-        for (const char* name : { "G_Depth", "G_Normal", "G_Albedo", "G_Surface" }) {
+        for (const char* name : { "G_Depth", "G_Normal", "G_Albedo", "G_Surface", "G_Emissive" }) {
             if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
         for (const char* name : SHADOW_IMAGES) {
@@ -64,8 +64,7 @@ void SdfReferenceFeature::_create_trace_pass()
             uint32_t sampler_index;
             uint32_t frame;
             uint32_t flags;
-            uint32_t width;
-            uint32_t height;
+            uint32_t size;
             uint32_t depth_index;
             uint32_t normal_index;
             uint32_t albedo_index;
@@ -74,7 +73,8 @@ void SdfReferenceFeature::_create_trace_pass()
             uint32_t shadow_sampler_index;
             uint32_t cascade_index[2];
             uint32_t point_sampler_index;
-        } pc{ camera->device_address, light->device_address, global->device_address, sdf->info_address(), geometry->device_address, terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0, 0, 0, hist->bindless_storage, out->bindless_storage, cl.dd->default_sampler.bindless_sampler, frame, flags, out->extent.width, out->extent.height, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, shadow_sampler.bindless_sampler, { UINT32_MAX, UINT32_MAX }, point_sampler.bindless_sampler };
+            uint32_t emissive_index;
+        } pc{ camera->device_address, light->device_address, global->device_address, sdf->info_address(), geometry->device_address, terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0, 0, 0, hist->bindless_storage, out->bindless_storage, cl.dd->default_sampler.bindless_sampler, frame, flags, out->extent.width | (out->extent.height << 16), UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, shadow_sampler.bindless_sampler, { UINT32_MAX, UINT32_MAX }, point_sampler.bindless_sampler, UINT32_MAX };
         if (auto* info = cl.graph->buffer("SunHeightfieldInfo")) pc.heightfield = info->device_address;
         if (auto* receivers = cl.graph->buffer("SunReceivers")) pc.receivers = receivers->device_address;
         if (auto* player = cl.graph->image("PlayerShadow")) pc.player_shadow_index = player->bindless_sampled;
@@ -90,6 +90,8 @@ void SdfReferenceFeature::_create_trace_pass()
             pc.normal_index = normal->bindless_sampled;
             pc.albedo_index = albedo->bindless_sampled;
             pc.surface_index = surface ? surface->bindless_sampled : UINT32_MAX;
+            auto* emissive = cl.graph->image("G_Emissive");
+            pc.emissive_index = emissive && surface ? emissive->bindless_sampled : UINT32_MAX;
         } else {
             pc.flags &= ~FLAG_GBUFFER;
         }

@@ -106,14 +106,42 @@ void MaterialCache::clear()
 GPUMaterial MaterialCache::_build(const LMaterial& p_material, const TextureCache& p_textures)
 {
     const LMaterial& m = p_material;
-    GPUMaterial g{};
-    g.mask_tex = p_textures.bindless_of(m.mask_texture);
+    const auto tex = [&](Guid p_guid) { return p_guid.valid() ? p_textures.bindless_of(p_guid) : TEXTURE_NONE; };
+    const auto color = [](const vec3& p_c) { return instance_tint(vec4(p_c, 1.0f)); };
+
+    GPUMaterial g = default_material();
+    g.mask_tex = tex(m.mask_texture);
     g.alpha_cutoff = m.alpha_cutoff;
-    g.color = instance_tint(vec4(m.color, 1.0f));
-    g.base_tex = p_textures.bindless_of(m.base_color_texture);
-    g.normal_tex = p_textures.bindless_of(m.normal_texture);
-    g.surface = material_surface(m.roughness, m.metallic);
-    g.flags = ((uint32_t)m.alpha_mode << MATERIAL_ALPHA_SHIFT) | (m.two_sided ? MATERIAL_FLAG_TWO_SIDED : 0u) | ((uint32_t)m.mask_channel << MATERIAL_MASK_CHANNEL_SHIFT);
+    g.color = color(m.color);
+    g.base_tex = tex(m.base_color_texture);
+    g.normal_tex = tex(m.normal_texture);
+    g.normal_scale = m.normal_scale;
+    g.surface = material_surface(m.roughness, m.metallic, m.ao_strength);
+    g.roughness_tex = tex(m.roughness_texture);
+    g.metallic_tex = tex(m.metallic_texture);
+    g.ao_tex = m.ao_strength > 0.0f ? tex(m.ao_texture) : TEXTURE_NONE;
+    const bool emissive = m.emissive_intensity > 0.0f && glm::max(m.emissive_color.x, glm::max(m.emissive_color.y, m.emissive_color.z)) > 0.0f;
+    g.emissive_tex = emissive ? tex(m.emissive_texture) : TEXTURE_NONE;
+    g.emissive_color = color(m.emissive_color);
+    g.emissive_intensity = emissive ? m.emissive_intensity : 0.0f;
+
+    if (m.shading_model == ShadingModel::UNLIT) {
+        g.normal_tex = TEXTURE_NONE;
+        g.roughness_tex = TEXTURE_NONE;
+        g.metallic_tex = TEXTURE_NONE;
+        g.ao_tex = TEXTURE_NONE;
+    }
+
+    const bool uv = g.base_tex != TEXTURE_NONE || g.normal_tex != TEXTURE_NONE || g.roughness_tex != TEXTURE_NONE || g.metallic_tex != TEXTURE_NONE || g.ao_tex != TEXTURE_NONE || g.emissive_tex != TEXTURE_NONE;
+    g.flags = ((uint32_t)m.shading_model & MATERIAL_MODEL_MASK)
+            | ((uint32_t)m.alpha_mode << MATERIAL_ALPHA_SHIFT)
+            | (m.two_sided ? MATERIAL_FLAG_TWO_SIDED : 0u)
+            | ((uint32_t)m.mask_channel << MATERIAL_MASK_CHANNEL_SHIFT)
+            | ((uint32_t)m.roughness_channel << MATERIAL_ROUGHNESS_CHANNEL_SHIFT)
+            | ((uint32_t)m.metallic_channel << MATERIAL_METALLIC_CHANNEL_SHIFT)
+            | ((uint32_t)m.ao_channel << MATERIAL_AO_CHANNEL_SHIFT)
+            | (uv ? MATERIAL_FLAG_UV : 0u)
+            | (emissive ? MATERIAL_FLAG_EMISSIVE : 0u);
     return g;
 }
 
@@ -176,13 +204,20 @@ void MaterialCache::upload(uint32_t p_frame)
 GPUMaterial MaterialCache::default_material()
 {
     GPUMaterial g{};
+    g.flags = 0u;
     g.mask_tex = TEXTURE_NONE;
     g.alpha_cutoff = 0.5f;
-    g.flags = 0u;
     g.color = 0xFFFFFFFFu;
     g.base_tex = TEXTURE_NONE;
     g.normal_tex = TEXTURE_NONE;
-    g.surface = material_surface(0.5f, 0.0f);
+    g.surface = material_surface(0.5f, 0.0f, 1.0f);
+    g.roughness_tex = TEXTURE_NONE;
+    g.metallic_tex = TEXTURE_NONE;
+    g.ao_tex = TEXTURE_NONE;
+    g.emissive_tex = TEXTURE_NONE;
+    g.emissive_color = 0xFFFFFFFFu;
+    g.emissive_intensity = 0.0f;
+    g.normal_scale = 1.0f;
     return g;
 }
 

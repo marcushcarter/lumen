@@ -44,6 +44,7 @@ layout(push_constant, scalar) uniform Push {
     uint rf_index;
     uint ss_guide_index;
     uint surfel_gi_index;
+    uint gi_index;
 } pc;
 
 #include "lighting/ss_common.glsl"
@@ -199,8 +200,11 @@ void main() {
         vec3 resolved = vec3(0.0);
         vec3 nearest = vec3(0.0);
         bool has_nearest = false;
-        const float matched = pc.surfel_gi_index != SS_NONE ? surfel_upsample(p, linear_depth, world, n, resolved, nearest, has_nearest) : 0.0;
-        if (matched > SURFEL_UPSAMPLE_MIN) {
+        vec3 traced = vec3(0.0);
+        const float matched = pc.gi_index != SS_NONE && ss_upsample(pc.gi_index, p, linear_depth, world, n, false, traced) ? 2.0 : (pc.surfel_gi_index != SS_NONE ? surfel_upsample(p, linear_depth, world, n, resolved, nearest, has_nearest) : 0.0);
+        if (matched > 1.5) {
+            irradiance = traced;
+        } else if (matched > SURFEL_UPSAMPLE_MIN) {
             irradiance = resolved;
         } else {
             float weight;

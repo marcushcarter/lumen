@@ -198,5 +198,4 @@ void main() {
     atomicAdd(counters.spawned, 1u);
     SurfelUintBuffer alive = pc.surfels.alive;
     alive.data[counters.alive + atomicAdd(counters.appended, 1u)] = slot;
-    surfel_request_rays(pc.surfels, slot, uint(SURFEL_YOUNG_RAYS));
 }

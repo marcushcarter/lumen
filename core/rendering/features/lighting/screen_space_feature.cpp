@@ -308,8 +308,9 @@ void ScreenSpaceFeature::destroy_resources()
 void ScreenSpaceFeature::build(RenderGraph& g)
 {
     active = false;
+    rf_active = false;
     FrameData* f = ctx->frame;
-    if (!f || !f->lit || !rf_enabled || !g.image_resource("G_Depth") || !g.image_resource("G_Normal") || !g.image_resource("G_Motion") || !g.image_resource("G_Surface") || g.width == 0 || g.height == 0) {
+    if (!f || !f->lit || !(rf_enabled || gi_guide) || !g.image_resource("G_Depth") || !g.image_resource("G_Normal") || !g.image_resource("G_Motion") || !g.image_resource("G_Surface") || g.width == 0 || g.height == 0) {
         rf_written = guide_written = captured = false;
         return;
     }
@@ -321,6 +322,7 @@ void ScreenSpaceFeature::build(RenderGraph& g)
     }
 
     rf_valid = rf_written && guide_written;
+    guide_valid = guide_written;
     rf_written = guide_written = false;
     color_ready = captured;
     captured = false;
@@ -335,6 +337,11 @@ void ScreenSpaceFeature::build(RenderGraph& g)
     }
     g.import_image("PrevSceneColor", &prev_color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
     g.add(&guide_pass);
+    if (!rf_enabled) {
+        captured = color_ready = false;
+        return;
+    }
+    rf_active = true;
     g.add(&rf_trace_pass);
     g.add(&rf_temporal_pass);
     g.add(&rf_filter_pass);
@@ -342,7 +349,7 @@ void ScreenSpaceFeature::build(RenderGraph& g)
 
 void ScreenSpaceCaptureFeature::build(RenderGraph& g)
 {
-    if (!owner || !owner->active || !g.image_resource("SceneColor")) return;
+    if (!owner || !owner->rf_active || !g.image_resource("SceneColor")) return;
     g.add(&owner->capture_pass);
 }
 

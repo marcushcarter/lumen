@@ -31,9 +31,11 @@ void LightingFeature::_create_lighting_pass()
             if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
         if (b.graph->buffer_resource("SunHeightfieldInfo")) b.read_buffer("SunHeightfieldInfo", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        if (b.graph->image_resource("SS_Guide") && b.graph->image_resource("SS_RfFinal")) {
+        if (b.graph->image_resource("SS_Guide")) {
             b.read_image("SS_Guide", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-            b.read_image("SS_RfFinal", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            for (const char* name : { "SS_RfFinal", "GI_Stable" }) {
+                if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            }
         }
         if (b.graph->buffer_resource("Surfels") && b.graph->buffer_resource("SurfelHeader")) {
             b.read_buffer("Surfels", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
@@ -73,6 +75,7 @@ void LightingFeature::_create_lighting_pass()
             uint32_t rf_index;
             uint32_t ss_guide_index;
             uint32_t surfel_gi_index;
+            uint32_t gi_index;
         } pc{};
         auto* ss_guide = cl.graph->image("SS_Guide");
         auto* rf = cl.graph->image("SS_RfFinal");
@@ -82,6 +85,8 @@ void LightingFeature::_create_lighting_pass()
         pc.surfels_addr = surfel_header && cl.graph->buffer("Surfels") ? surfel_header->device_address : 0;
         auto* surfel_gi = cl.graph->image("Surfel_Irradiance");
         pc.surfel_gi_index = surfel_gi && pc.surfels_addr ? surfel_gi->bindless_sampled : UINT32_MAX;
+        auto* gi = cl.graph->image("GI_Stable");
+        pc.gi_index = gi && ss_guide && pc.surfels_addr ? gi->bindless_sampled : UINT32_MAX;
         auto* surface = cl.graph->image("G_Surface");
         pc.surface_index = surface ? surface->bindless_sampled : UINT32_MAX;
         auto* heightfield_info = cl.graph->buffer("SunHeightfieldInfo");

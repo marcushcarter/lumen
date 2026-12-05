@@ -26,6 +26,9 @@ struct ScreenSpaceFeature : Feature
     uint32_t parity = 0;
     uint32_t frame = 0;
     bool rf_enabled = true;
+    bool gi_guide = true;
+    bool guide_valid = false;
+    bool rf_active = false;
     bool rf_written = false;
     bool rf_valid = false;
     bool guide_written = false;

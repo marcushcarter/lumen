@@ -38,7 +38,6 @@ struct EditorRenderPath : SceneRenderPath
         if (d.inputs & DebugViewInputs::SURFEL_ID) return 1;
         if (d.inputs & DebugViewInputs::SURFEL_SAMPLES) return 2;
         if (d.inputs & DebugViewInputs::SURFEL_LIGHT) return 4;
-        if (d.inputs & DebugViewInputs::SURFEL_VARIANCE) return 5;
         return (d.inputs & DebugViewInputs::SURFEL_GI) ? 3 : 0;
     }
     void _register_features() override {

@@ -12,9 +12,6 @@ const uint SURFEL_SCAN_BLOCK = 1024u;
 const uint SURFEL_SCAN_BLOCKS = SURFEL_CELLS / SURFEL_SCAN_BLOCK;
 const uint SURFEL_NONE = 0xFFFFFFFFu;
 const float SURFEL_HISTORY_MAX = 128.0;
-const float SURFEL_SETTLE_SAMPLES = 48u;
-const float SURFEL_ERROR_TARGET = 0.05;
-const float SURFEL_YOUNG_RAYS = 3.0;
 const vec3 SURFEL_LUMA = vec3(0.2126, 0.7152, 0.0722);
 const uint SURFEL_ALIVE = 1u << 31u;
 const uint SURFEL_PLACED = 1u << 30u;
@@ -77,13 +74,13 @@ layout(buffer_reference, scalar) coherent buffer SurfelCounterBuffer {
     uint spawned;
     uint in_count;
     uint appended;
-    uint rays;
-    uint rays_next;
-    uint requested;
-    float ray_scale;
     uint _pad0;
     uint _pad1;
     uint _pad2;
+    uint _pad3;
+    uint _pad4;
+    uint _pad5;
+    uint _pad6;
 };
 layout(buffer_reference, scalar) buffer SurfelUintBuffer { uint data[]; };
 layout(buffer_reference, scalar) buffer SurfelDataBuffer { Surfel data[]; };
@@ -104,14 +101,10 @@ layout(buffer_reference, scalar) readonly buffer SurfelHeader {
     SurfelAccumBuffer accum;
     SurfelUintBuffer alive;
     SurfelUintBuffer alive_prev;
-    SurfelUintBuffer ray_list;
-    SurfelUintBuffer ray_list_next;
     SurfelUintBuffer cell_count;
     SurfelUintBuffer cell_offset;
     SurfelUintBuffer block_offset;
     SurfelUintBuffer cell_items;
-    SurfelUintBuffer ray_sorted;
-    SurfelUintBuffer ray_bins;
     SurfelVisBuffer vis;
     SurfelEntryBuffer entries;
     vec4 cascade[SURFEL_CASCADES];
@@ -119,7 +112,6 @@ layout(buffer_reference, scalar) readonly buffer SurfelHeader {
     uint frame;
     uint capacity;
     uint item_capacity;
-    uint ray_budget;
     uint static_instances;
     float radius_scale;
     float radius_min;
@@ -154,18 +146,6 @@ uint surfel_hash(uint p_x) {
     return p_x;
 }
 
-float surfel_error(SurfelLight p_l) {
-    return sqrt(max(p_l.variance, 0.0) / max(p_l.history, 1.0)) / max(dot(p_l.slow, SURFEL_LUMA), 1e-3);
-}
-
-void surfel_request_rays(SurfelHeader p_h, uint p_slot, uint p_count) {
-    if (p_count == 0u) return;
-    SurfelCounterBuffer counters = p_h.counters;
-    SurfelUintBuffer list = p_h.ray_list_next;
-    const uint base = atomicAdd(counters.rays_next, p_count);
-    for (uint k = 0u; k < p_count && base + k < p_h.ray_budget; k++) list.data[base + k] = p_slot;
-}
-
 uint surfel_kind(uint p_flags) {
     return (p_flags >> SURFEL_KIND_SHIFT) & 3u;
 }
@@ -193,24 +173,6 @@ bool surfel_grid_coord(SurfelHeader p_h, uint p_cascade, vec3 p_world, out ivec3
 
 uint surfel_cell_index(uint p_cascade, ivec3 p_g) {
     return p_cascade * SURFEL_GRID_CELLS + (uint(p_g.z) * SURFEL_GRID + uint(p_g.y)) * SURFEL_GRID + uint(p_g.x);
-}
-
-const uint SURFEL_RAY_BINS = 4096u;
-const uint SURFEL_RAY_BIN_DEAD = SURFEL_CASCADES * 512u;
-
-uint surfel_ray_bin(SurfelHeader p_h, uint p_slot) {
-    SurfelDataBuffer data = p_h.surfels;
-    if ((data.data[p_slot].flags & SURFEL_ALIVE) == 0u) return SURFEL_RAY_BIN_DEAD;
-    SurfelWorldBuffer world = p_h.world;
-    const vec3 pos = world.data[p_slot].position;
-    for (uint c = 0u; c < SURFEL_CASCADES; c++) {
-        ivec3 g;
-        if (surfel_grid_coord(p_h, c, pos, g)) {
-            const uvec3 b = uvec3(g) >> 1u;
-            return c * 512u + (b.z * 8u + b.y) * 8u + b.x;
-        }
-    }
-    return SURFEL_RAY_BIN_DEAD;
 }
 
 bool surfel_cell_at(SurfelHeader p_h, vec3 p_world, out uint r_cascade, out uint r_cell) {
@@ -298,6 +260,7 @@ const float SURFEL_VIS_UNKNOWN = -1.0;
 const float SURFEL_VIS_CORE = 0.5;
 const float SURFEL_VIS_MIN_SIGMA = 0.1;
 const float SURFEL_VIS_BLEED = 0.3;
+const float SURFEL_VIS_RAMP_SAMPLES = 24.0;
 const float SURFEL_TWO_PI = 6.28318530718;
 
 void surfel_tangent_frame(vec3 p_n, out vec3 r_t, out vec3 r_b) {
@@ -336,7 +299,8 @@ float surfel_visibility(SurfelHeader p_h, uint p_slot, SurfelWorld p_s, vec3 p_w
     const float sigma = p_s.radius * SURFEL_VIS_MIN_SIGMA;
     const float v0 = surfel_vis_bin(vis.data[p_slot * SURFEL_VIS_BINS + i0], r, sigma);
     const float v1 = surfel_vis_bin(vis.data[p_slot * SURFEL_VIS_BINS + i1], r, sigma);
-    return mix(v0, v1, x - fx);
+    SurfelMetaBuffer meta = p_h.meta;
+    return mix(1.0, mix(v0, v1, x - fx), min(float(meta.data[p_slot].samples) / SURFEL_VIS_RAMP_SAMPLES, 1.0));
 }
 
 float surfel_weight_visible(SurfelHeader p_h, uint p_slot, SurfelWorld p_s, vec3 p_world, vec3 p_n) {

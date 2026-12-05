@@ -15,13 +15,7 @@ const float RESET_HISTORY = 4.0;
 const float CHANGE_SIGMA = 3.0;
 const float CHANGE_ABS = 0.01;
 const float CHANGE_REL = 0.1;
-const float MAX_RAYS = 4.0;
-const float VISIBLE_MIN_RAYS = 0.25;
-const float HIDDEN_MIN_RAYS = 0.02;
-const float HIDDEN_MAX_RAYS = 1.0;
-const uint VISIBLE_FRAMES = 2u;
-const float REQUEST_SCALE = 16.0;
-const float HISTORY_FRAMES = 48.0;
+const float HISTORY_FRAMES = 16.0;
 
 void main() {
     const uint i = gl_GlobalInvocationID.x;
@@ -50,17 +44,8 @@ void main() {
             l.slow = l.fast;
             l.history = min(l.history, RESET_HISTORY);
         }
-        l.history = min(l.history + count, SURFEL_HISTORY_MAX);
+        l.history = min(min(l.history + count, SURFEL_HISTORY_MAX), max(count * HISTORY_FRAMES, RESET_HISTORY));
+        light.data[slot] = l;
         meta.data[slot].samples += a.w;
     }
-    const bool visible = pc.surfels.frame - meta.data[slot].last_seen <= VISIBLE_FRAMES;
-    float rays = meta.data[slot].samples < SURFEL_SETTLE_SAMPLES ? SURFEL_YOUNG_RAYS : clamp(surfel_error(l) / SURFEL_ERROR_TARGET, visible ? VISIBLE_MIN_RAYS : HIDDEN_MIN_RAYS, MAX_RAYS);
-    if (!visible) rays = min(rays, HIDDEN_MAX_RAYS);
-    l.history = min(l.history, max(rays * counters.ray_scale * HISTORY_FRAMES, RESET_HISTORY));
-    light.data[slot] = l;
-    atomicAdd(counters.requested, uint(rays * REQUEST_SCALE + 0.5));
-    const float scaled = rays * counters.ray_scale;
-    uint n = uint(scaled);
-    if (float(surfel_hash(slot * 0x2C1B3C6Du ^ pc.surfels.frame * 0x297A2D39u) & 0xFFFFu) * (1.0 / 65536.0) < fract(scaled)) n++;
-    surfel_request_rays(pc.surfels, slot, n);
 }

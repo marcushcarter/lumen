@@ -22,6 +22,7 @@ struct SceneRenderPath : RenderPath
     GlobalSdfFeature global_sdf;
     SdfReferenceFeature sdf_reference;
     SurfelFeature surfels;
+    SurfelPixelFeature surfel_pixel;
     LightingFeature lighting;
     WaterFeature water;
     PostProcessFeature post;
@@ -36,6 +37,9 @@ struct SceneRenderPath : RenderPath
         surfels.sdf = &global_sdf;
         features.push_back(&surfels);
         features.push_back(&screen_space);
+        surfels.screen_space = &screen_space;
+        surfel_pixel.owner = &surfels;
+        features.push_back(&surfel_pixel);
         features.push_back(&lighting);
         features.push_back(&water);
         screen_space_capture.owner = &screen_space;

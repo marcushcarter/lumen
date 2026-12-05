@@ -8,8 +8,6 @@ layout(local_size_x = 1) in;
 
 layout(buffer_reference, scalar) buffer SurfelArgsBuffer {
     uvec3 groups;
-    uint _pad;
-    uvec3 trace_groups;
 };
 
 layout(push_constant, scalar) uniform Push {
@@ -17,21 +15,11 @@ layout(push_constant, scalar) uniform Push {
     SurfelArgsBuffer args;
 } pc;
 
-const float REQUEST_SCALE = 16.0;
-
 void main() {
     SurfelCounterBuffer counters = pc.surfels.counters;
     const uint count = min(counters.alive + counters.appended, pc.surfels.capacity);
     counters.in_count = count;
     counters.alive = 0u;
     counters.appended = 0u;
-    const uint budget = pc.surfels.ray_budget;
-    const uint rays = min(counters.rays_next, budget);
-    counters.rays = rays;
-    counters.rays_next = 0u;
-    const float requested = float(counters.requested) / REQUEST_SCALE;
-    counters.requested = 0u;
-    counters.ray_scale = requested > float(budget) ? float(budget) / requested : 1.0;
     pc.args.groups = uvec3((count + 63u) / 64u, 1u, 1u);
-    pc.args.trace_groups = uvec3((rays + 63u) / 64u, 1u, 1u);
 }

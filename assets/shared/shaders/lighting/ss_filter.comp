@@ -26,6 +26,8 @@ layout(push_constant, scalar) uniform Push {
 } pc;
 
 const uint FLAG_REFLECTION = 1u << 1u;
+const uint FLAG_SHORT_ONLY = 1u << 2u;
+const float GI_SHORT_HISTORY = 4.0;
 const float PLANE_TOLERANCE = 0.03;
 const float GI_NORMAL_POWER = 8.0;
 const float RF_NORMAL_POWER = 32.0;
@@ -35,6 +37,10 @@ const float KERNEL[3] = float[3](0.375, 0.25, 0.0625);
 const float RF_SHARP_ROUGH = 0.08;
 const float RF_ROUGH_TOLERANCE = 0.1;
 const float MIN_WEIGHT = 1e-4;
+const float GI_OUTLIER_SIGMA = 2.0;
+const float GI_OUTLIER_REL = 0.1;
+const float GI_NEIGHBOR_NORMAL = 0.8;
+const float GI_NEIGHBORS_MIN = 3.0;
 
 void main() {
     const ivec2 h = ivec2(gl_GlobalInvocationID.xy);
@@ -43,6 +49,11 @@ void main() {
     const vec4 guide = texelFetch(u_textures[pc.guide_index], h, 0);
     const bool reflection = (pc.flags & FLAG_REFLECTION) != 0u;
     if (guide.x == SS_DEPTH_SKY || center.a <= 0.0) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, center);
+        return;
+    }
+    const bool short_history = !reflection && center.a < GI_SHORT_HISTORY;
+    if ((pc.flags & FLAG_SHORT_ONLY) != 0u && !short_history) {
         imageStore(u_storage_rgba16f[pc.out_slot], h, center);
         return;
     }
@@ -56,9 +67,38 @@ void main() {
     const vec3 fwd = ss_camera_forward(pc.camera.inv_view_proj, cam);
     const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, fwd, ss_guide_pixel(h, guide.w, pc.full_size), guide.x, pc.full_size);
     const int radius = reflection ? 1 : 2;
-    const int stride = reflection ? max(1, int(rough / SS_RF_ROUGH_MAX * 3.0 + 0.5)) : int(max(pc.step, 1u));
-    const float center_luma = dot(center.rgb, SS_LUMA);
-    const float luma_sigma = GI_LUMA_SIGMA * max(center_luma, GI_LUMA_FLOOR) / sqrt(max(center.a, 1.0));
+    const int stride = reflection ? max(1, int(rough / SS_RF_ROUGH_MAX * 3.0 + 0.5)) : int(max(pc.step, 1u)) * (short_history ? 2 : 1);
+    vec3 center_rgb = center.rgb;
+    float ref_luma = dot(center_rgb, SS_LUMA);
+    if (!reflection) {
+        vec3 m1 = vec3(0.0);
+        vec3 m2 = vec3(0.0);
+        float count = 0.0;
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                const ivec2 t = h + ivec2(x, y) * stride;
+                if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.half_size))) continue;
+                const vec4 g = texelFetch(u_textures[pc.guide_index], t, 0);
+                if (g.x == SS_DEPTH_SKY || dot(gbuffer_decode_normal(g.yz), n) < GI_NEIGHBOR_NORMAL) continue;
+                const vec3 tp = ss_world_position(pc.camera.inv_view_proj, cam, fwd, ss_guide_pixel(t, g.w, pc.full_size), g.x, pc.full_size);
+                if (abs(dot(n, tp - pos)) > guide.x * PLANE_TOLERANCE) continue;
+                const vec4 tap = texelFetch(u_textures[pc.history_index], t, 0);
+                if (tap.a <= 0.0) continue;
+                m1 += tap.rgb;
+                m2 += tap.rgb * tap.rgb;
+                count += 1.0;
+            }
+        }
+        if (count >= GI_NEIGHBORS_MIN) {
+            m1 /= count;
+            m2 /= count;
+            const vec3 extent = GI_OUTLIER_SIGMA * sqrt(max(m2 - m1 * m1, vec3(0.0))) + m1 * GI_OUTLIER_REL;
+            center_rgb = clamp(center_rgb, m1 - extent, m1 + extent);
+            ref_luma = dot(m1, SS_LUMA);
+        }
+    }
+    const float center_luma = dot(center_rgb, SS_LUMA);
+    const float luma_sigma = GI_LUMA_SIGMA * max(ref_luma, GI_LUMA_FLOOR) / sqrt(max(center.a, 1.0));
     const float normal_power = reflection ? RF_NORMAL_POWER : GI_NORMAL_POWER;
     vec3 sum = vec3(0.0);
     float wsum = 0.0;
@@ -68,8 +108,9 @@ void main() {
             if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.half_size))) continue;
             const vec4 g = texelFetch(u_textures[pc.guide_index], t, 0);
             if (g.x == SS_DEPTH_SKY) continue;
-            const vec4 tap = texelFetch(u_textures[pc.history_index], t, 0);
+            vec4 tap = texelFetch(u_textures[pc.history_index], t, 0);
             if (tap.a <= 0.0) continue;
+            if (x == 0 && y == 0) tap.rgb = center_rgb;
             if (reflection && abs(ss_guide_roughness(g.w) - rough) > RF_ROUGH_TOLERANCE) continue;
             const vec3 tp = ss_world_position(pc.camera.inv_view_proj, cam, fwd, ss_guide_pixel(t, g.w, pc.full_size), g.x, pc.full_size);
             const float wd = max(1.0 - abs(dot(n, tp - pos)) / (guide.x * PLANE_TOLERANCE), 0.0);

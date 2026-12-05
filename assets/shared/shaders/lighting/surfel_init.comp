@@ -24,10 +24,6 @@ void main() {
         SurfelCounterBuffer counters = pc.surfels.counters;
         counters.free_top = capacity;
         counters.alive = 0u;
-        counters.rays = 0u;
-        counters.rays_next = 0u;
-        counters.requested = 0u;
-        counters.ray_scale = 1.0;
         counters.spawned = 0u;
         counters.in_count = 0u;
         counters.appended = 0u;

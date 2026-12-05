@@ -30,8 +30,6 @@ const uint MODE_ID = 1u;
 const uint MODE_SAMPLES = 2u;
 const uint MODE_GI = 3u;
 const uint MODE_LIGHT = 4u;
-const uint MODE_VARIANCE = 5u;
-const float VARIANCE_RED = 4.0;
 const float SAMPLES_LOG_MAX = 12.0;
 const float DOT_RADIUS = 0.6;
 
@@ -62,30 +60,7 @@ void main() {
     const vec3 pos = h.xyz / h.w;
     const vec3 n = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], p, 0).rg);
     vec3 color = vec3(0.0);
-    if (pc.mode == MODE_VARIANCE) {
-        uint cascade;
-        uint cell;
-        if (surfel_cell_at(pc.surfels, pos, cascade, cell)) {
-            SurfelUintBuffer items = pc.surfels.cell_items;
-            SurfelWorldBuffer world = pc.surfels.world;
-            SurfelLightBuffer light = pc.surfels.light;
-            uint begin;
-            uint end;
-            surfel_cell_range(pc.surfels, cell, begin, end);
-            float sum = 0.0;
-            float sum_w = 0.0;
-            for (uint i = begin; i < end; i++) {
-                const uint s = items.data[i];
-                const float w = surfel_weight(world.data[s], pos, n);
-                if (w <= 0.0) continue;
-                const SurfelLight l = light.data[s];
-                SurfelMetaBuffer meta = pc.surfels.meta;
-                sum += (meta.data[s].samples < SURFEL_SETTLE_SAMPLES ? 1.0 : clamp(surfel_error(l) / (SURFEL_ERROR_TARGET * VARIANCE_RED), 0.0, 1.0)) * w;
-                sum_w += w;
-            }
-            if (sum_w > SURFEL_MIN_WEIGHT) color = heat(sum / sum_w) * surfel_coverage(sum_w);
-        }
-    } else if (pc.mode == MODE_GI) {
+    if (pc.mode == MODE_GI) {
         float weight;
         const vec3 irradiance = surfel_lighting(pc.surfels, pos, n, sky_ambient(n), weight);
         color = display_output(irradiance * pc.camera.pre_exposure, p).rgb;

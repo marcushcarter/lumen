@@ -1,0 +1,29 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+
+#include "lighting/surfel_common.glsl"
+
+layout(local_size_x = 256) in;
+
+layout(push_constant, scalar) uniform Push {
+    SurfelHeader surfels;
+} pc;
+
+shared uint s_sum[256];
+
+void main() {
+    const uint li = gl_LocalInvocationID.x;
+    SurfelUintBuffer blocks = pc.surfels.block_offset;
+    const uint v = li < SURFEL_SCAN_BLOCKS ? blocks.data[li] : 0u;
+    s_sum[li] = v;
+    barrier();
+    for (uint off = 1u; off < 256u; off <<= 1u) {
+        const uint add = li >= off ? s_sum[li - off] : 0u;
+        barrier();
+        s_sum[li] += add;
+        barrier();
+    }
+    if (li < SURFEL_SCAN_BLOCKS) blocks.data[li] = s_sum[li] - v;
+    if (li == SURFEL_SCAN_BLOCKS - 1u) blocks.data[SURFEL_SCAN_BLOCKS] = s_sum[li];
+}

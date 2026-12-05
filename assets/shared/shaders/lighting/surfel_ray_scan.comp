@@ -1,0 +1,39 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+
+#include "lighting/surfel_common.glsl"
+
+layout(local_size_x = 1024) in;
+
+layout(push_constant, scalar) uniform Push {
+    SurfelHeader surfels;
+} pc;
+
+const uint PER_THREAD = SURFEL_RAY_BINS / 1024u;
+
+shared uint s_sums[1024];
+
+void main() {
+    const uint t = gl_LocalInvocationID.x;
+    SurfelUintBuffer bins = pc.surfels.ray_bins;
+    uint counts[PER_THREAD];
+    uint total = 0u;
+    for (uint k = 0u; k < PER_THREAD; k++) {
+        counts[k] = bins.data[t * PER_THREAD + k];
+        total += counts[k];
+    }
+    s_sums[t] = total;
+    barrier();
+    for (uint stride = 1u; stride < 1024u; stride <<= 1u) {
+        const uint add = t >= stride ? s_sums[t - stride] : 0u;
+        barrier();
+        s_sums[t] += add;
+        barrier();
+    }
+    uint running = s_sums[t] - total;
+    for (uint k = 0u; k < PER_THREAD; k++) {
+        bins.data[t * PER_THREAD + k] = running;
+        running += counts[k];
+    }
+}

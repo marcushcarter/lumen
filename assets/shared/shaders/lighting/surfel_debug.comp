@@ -1,0 +1,127 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "common/sky.glsl"
+#include "common/tonemap.glsl"
+#include "lighting/surfel_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    SurfelHeader surfels;
+    uint depth_index;
+    uint normal_index;
+    uint out_slot;
+    uint width;
+    uint height;
+    uint mode;
+} pc;
+
+const uint MODE_ID = 1u;
+const uint MODE_SAMPLES = 2u;
+const uint MODE_GI = 3u;
+const uint MODE_LIGHT = 4u;
+const uint MODE_VARIANCE = 5u;
+const float VARIANCE_RED = 4.0;
+const float SAMPLES_LOG_MAX = 12.0;
+const float DOT_RADIUS = 0.6;
+
+uint hash(uint p_x) {
+    p_x ^= p_x >> 16u;
+    p_x *= 0x7feb352du;
+    p_x ^= p_x >> 15u;
+    p_x *= 0x846ca68bu;
+    p_x ^= p_x >> 16u;
+    return p_x;
+}
+
+vec3 heat(float p_t) {
+    const float t = clamp(p_t, 0.0, 1.0);
+    return clamp(vec3(1.5 - abs(4.0 * t - 3.0), 1.5 - abs(4.0 * t - 2.0), 1.5 - abs(4.0 * t - 1.0)), 0.0, 1.0);
+}
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(pc.width) || p.y >= int(pc.height)) return;
+    const float depth = texelFetch(u_textures[pc.depth_index], p, 0).r;
+    if (depth == 0.0) {
+        imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+    const vec2 ndc = (vec2(p) + 0.5) * (2.0 / vec2(pc.width, pc.height)) - 1.0;
+    const vec4 h = pc.camera.inv_view_proj * vec4(ndc, depth, 1.0);
+    const vec3 pos = h.xyz / h.w;
+    const vec3 n = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], p, 0).rg);
+    vec3 color = vec3(0.0);
+    if (pc.mode == MODE_VARIANCE) {
+        uint cascade;
+        uint cell;
+        if (surfel_cell_at(pc.surfels, pos, cascade, cell)) {
+            SurfelUintBuffer items = pc.surfels.cell_items;
+            SurfelWorldBuffer world = pc.surfels.world;
+            SurfelLightBuffer light = pc.surfels.light;
+            uint begin;
+            uint end;
+            surfel_cell_range(pc.surfels, cell, begin, end);
+            float sum = 0.0;
+            float sum_w = 0.0;
+            for (uint i = begin; i < end; i++) {
+                const uint s = items.data[i];
+                const float w = surfel_weight(world.data[s], pos, n);
+                if (w <= 0.0) continue;
+                const SurfelLight l = light.data[s];
+                SurfelMetaBuffer meta = pc.surfels.meta;
+                sum += (meta.data[s].samples < SURFEL_SETTLE_SAMPLES ? 1.0 : clamp(surfel_error(l) / (SURFEL_ERROR_TARGET * VARIANCE_RED), 0.0, 1.0)) * w;
+                sum_w += w;
+            }
+            if (sum_w > SURFEL_MIN_WEIGHT) color = heat(sum / sum_w) * surfel_coverage(sum_w);
+        }
+    } else if (pc.mode == MODE_GI) {
+        float weight;
+        const vec3 irradiance = surfel_lighting(pc.surfels, pos, n, sky_ambient(n), weight);
+        color = display_output(irradiance * pc.camera.pre_exposure, p).rgb;
+    } else {
+        uint cascade;
+        uint cell;
+        if (surfel_cell_at(pc.surfels, pos, cascade, cell)) {
+            SurfelUintBuffer items = pc.surfels.cell_items;
+            SurfelWorldBuffer world = pc.surfels.world;
+            uint begin;
+            uint end;
+            surfel_cell_range(pc.surfels, cell, begin, end);
+            SurfelLightBuffer light = pc.surfels.light;
+            uint best = SURFEL_NONE;
+            float best_d = DOT_RADIUS;
+            for (uint i = begin; i < end; i++) {
+                const uint s = items.data[i];
+                const float d = surfel_core_distance(world.data[s], pos, n);
+                if (d < best_d) {
+                    best_d = d;
+                    best = s;
+                }
+            }
+            if (best != SURFEL_NONE) {
+                const float edge = 1.0 - smoothstep(DOT_RADIUS * 0.8, DOT_RADIUS, best_d);
+                if (pc.mode == MODE_ID) {
+                    const uint c = hash(best);
+                    color = vec3(float(c & 0xFFu), float((c >> 8u) & 0xFFu), float((c >> 16u) & 0xFFu)) * (1.0 / 255.0) * edge;
+                } else if (pc.mode == MODE_LIGHT) {
+                    color = display_output(light.data[best].slow * pc.camera.pre_exposure, p).rgb * edge;
+                } else {
+                    SurfelMetaBuffer meta = pc.surfels.meta;
+                    color = heat(log2(float(meta.data[best].samples) + 1.0) / SAMPLES_LOG_MAX) * edge;
+                }
+            }
+        }
+    }
+    imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(color, 1.0));
+}

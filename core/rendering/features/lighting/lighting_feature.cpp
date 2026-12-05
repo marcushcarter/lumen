@@ -31,14 +31,16 @@ void LightingFeature::_create_lighting_pass()
             if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
         if (b.graph->buffer_resource("SunHeightfieldInfo")) b.read_buffer("SunHeightfieldInfo", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        if (b.graph->image_resource("SS_Guide") && (b.graph->image_resource("SS_GiFinal") || b.graph->image_resource("SS_RfFinal"))) {
+        if (b.graph->image_resource("SS_Guide") && b.graph->image_resource("SS_RfFinal")) {
             b.read_image("SS_Guide", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-            for (const char* name : { "SS_GiFinal", "SS_RfFinal" }) {
-                if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-            }
+            b.read_image("SS_RfFinal", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
+        if (b.graph->buffer_resource("Surfels") && b.graph->buffer_resource("SurfelHeader")) {
+            b.read_buffer("Surfels", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+            b.read_buffer("SurfelHeader", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        }
+        if (b.graph->image_resource("Surfel_Irradiance")) b.read_image("Surfel_Irradiance", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         b.write_image("SceneColor", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        if (b.graph->image_resource("SS_Bounce")) b.write_image("SS_Bounce", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     lighting_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto* depth = cl.graph->image("G_Depth");
@@ -66,20 +68,20 @@ void LightingFeature::_create_lighting_pass()
             uint32_t point_sampler_index;
             uint32_t albedo_index;
             VkDeviceAddress heightfield_info_addr;
-            uint32_t gi_index;
+            VkDeviceAddress surfels_addr;
             uint32_t surface_index;
             uint32_t rf_index;
             uint32_t ss_guide_index;
-            uint32_t bounce_slot;
+            uint32_t surfel_gi_index;
         } pc{};
-        auto* bounce = cl.graph->image("SS_Bounce");
-        pc.bounce_slot = bounce ? bounce->bindless_storage : UINT32_MAX;
         auto* ss_guide = cl.graph->image("SS_Guide");
-        auto* gi = cl.graph->image("SS_GiFinal");
         auto* rf = cl.graph->image("SS_RfFinal");
         pc.ss_guide_index = ss_guide ? ss_guide->bindless_sampled : UINT32_MAX;
-        pc.gi_index = gi && ss_guide ? gi->bindless_sampled : UINT32_MAX;
         pc.rf_index = rf && ss_guide ? rf->bindless_sampled : UINT32_MAX;
+        auto* surfel_header = cl.graph->buffer("SurfelHeader");
+        pc.surfels_addr = surfel_header && cl.graph->buffer("Surfels") ? surfel_header->device_address : 0;
+        auto* surfel_gi = cl.graph->image("Surfel_Irradiance");
+        pc.surfel_gi_index = surfel_gi && pc.surfels_addr ? surfel_gi->bindless_sampled : UINT32_MAX;
         auto* surface = cl.graph->image("G_Surface");
         pc.surface_index = surface ? surface->bindless_sampled : UINT32_MAX;
         auto* heightfield_info = cl.graph->buffer("SunHeightfieldInfo");

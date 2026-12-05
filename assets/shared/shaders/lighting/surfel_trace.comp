@@ -1,0 +1,182 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+
+#include "common/geometry.glsl"
+#include "common/camera.glsl"
+#include "common/direct_light.glsl"
+#include "common/color.glsl"
+#include "common/sky.glsl"
+#include "sdf/global_sdf.glsl"
+#include "sdf/sdf_terrain.glsl"
+#include "lighting/heightfield_info.glsl"
+#include "lighting/sun_receiver_common.glsl"
+#include "lighting/surfel_common.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer direct_light;
+    GlobalSdfBuffer sdf;
+    GlobalSdfInfo info;
+    GeometryBuffer geometry;
+    TerrainBuffer terrain;
+    HeightfieldInfo heightfield;
+    SunReceiverBuffer receivers;
+    SurfelHeader surfels;
+    uint sampler_index;
+    uint frame;
+    uint player_shadow_index;
+    uint shadow_sampler_index;
+    uint cascade_index[2];
+    uint point_sampler_index;
+} pc;
+
+#include "sdf/scene_trace.glsl"
+#include "lighting/sun_shadow_sample.glsl"
+#include "sdf/scene_shade.glsl"
+
+const float PI = 3.14159265359;
+const float RANGE = 96.0;
+const float OFFSET_BASE = 0.05;
+const float MIN_HIT_OFFSETS = 0.5;
+const float SELF_HIT_VOXELS = 2.0;
+const float OFFSET_RADIUS = 0.25;
+const float BOUNCE_ALBEDO_MAX = 0.8;
+const float RADIANCE_MAX = 16.0;
+const float NEAR_RANGE = 1.5;
+const uint NEAR_STEP_CAP = 32u;
+const uint GLOBAL_STEP_CAP = 48u;
+const float CONE = 0.015;
+const float SHADOW_RANGE = 128.0;
+const uint SHADOW_STEP_CAP = 16u;
+const float SHADOW_CONE = 0.1;
+const float SHADOW_OFFSET_VOXELS = 1.5;
+const float BOUNCE_FEEDBACK = 0.9;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+const uint VIS_LEARN_SAMPLES = 64u;
+const float VIS_CHANCE = 0.25;
+const float VIS_RISE = 0.25;
+const float VIS_HEIGHT = 0.15;
+const float VIS_HEIGHT_MIN = 0.15;
+const float VIS_HEIGHT_MAX = 0.5;
+const float VIS_RATE = 0.25;
+const uint VIS_NEAR_STEPS = 24u;
+const uint VIS_GLOBAL_STEPS = 16u;
+
+uint hash(uint p_x) {
+    p_x ^= p_x >> 16u;
+    p_x *= 0x7feb352du;
+    p_x ^= p_x >> 15u;
+    p_x *= 0x846ca68bu;
+    p_x ^= p_x >> 16u;
+    return p_x;
+}
+
+vec3 cosine_direction(vec3 p_n, vec2 p_u) {
+    const float r = sqrt(p_u.x);
+    const float phi = 2.0 * PI * p_u.y;
+    const vec3 up = abs(p_n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    const vec3 t = normalize(cross(up, p_n));
+    const vec3 b = cross(p_n, t);
+    return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + p_n * sqrt(max(1.0 - p_u.x, 0.0)));
+}
+
+bool sun_occluded(Vertex p_x, vec3 p_l) {
+    if (pc.info.level_count == 0u) return false;
+    const vec3 origin = p_x.position + p_x.normal * max(p_x.offset, pc.info.level[0].w * SHADOW_OFFSET_VOXELS);
+    float t;
+    uint level;
+    return gsdf_trace_cone(pc.sdf, pc.info, origin, p_l, SHADOW_RANGE, SHADOW_STEP_CAP, SHADOW_CONE, t, level);
+}
+
+vec3 hit_radiance(Vertex p_x) {
+    const vec3 diffuse = min(p_x.base * (1.0 - p_x.metallic), vec3(BOUNCE_ALBEDO_MAX));
+    const vec3 l = -pc.direct_light.direction;
+    const float n_dot_l = dot(p_x.normal, l);
+    float lit = 0.0;
+    if (n_dot_l > 0.0) {
+        if (!bounce_shadow_map(p_x.position, p_x.normal, lit)) lit = sun_occluded(p_x, l) ? 0.0 : 1.0;
+        if (lit > 0.0) lit = min(lit, heightfield_shadow(p_x.position, p_x.normal));
+    }
+    float weight;
+    const vec3 bounce = surfel_lighting(pc.surfels, p_x.position, p_x.normal, vec3(0.0), weight) * BOUNCE_FEEDBACK;
+    return diffuse * (pc.direct_light.illuminance * (max(n_dot_l, 0.0) * lit / PI) + bounce);
+}
+
+float unorm(uint p_x) {
+    return float(p_x & 0xFFFFu) * (1.0 / 65536.0);
+}
+
+void trace_visibility(uint p_slot, vec3 p_pos, vec3 p_n, float p_radius, float p_u) {
+    vec3 t;
+    vec3 b;
+    surfel_tangent_frame(p_n, t, b);
+    const float a = p_u * 2.0 * PI;
+    const float slope = sqrt(1.0 + VIS_RISE * VIS_RISE);
+    const vec3 dir = (t * cos(a) + b * sin(a) + p_n * VIS_RISE) / slope;
+    const float reach_max = p_radius * SURFEL_BLEND;
+    const vec3 origin = p_pos + p_n * clamp(p_radius * VIS_HEIGHT, VIS_HEIGHT_MIN, VIS_HEIGHT_MAX);
+    float reach = reach_max;
+    SceneHit hit;
+    if (scene_trace_ex(origin, dir, reach_max * slope, NEAR_RANGE, VIS_NEAR_STEPS, VIS_GLOBAL_STEPS, CONE, hit) && !g_trace_exhausted) reach = min(distance(hit.position, origin) / slope, reach_max);
+    g_trace_exhausted = false;
+    SurfelVisBuffer vis = pc.surfels.vis;
+    const uint index = p_slot * SURFEL_VIS_BINS + min(uint(p_u * float(SURFEL_VIS_BINS)), SURFEL_VIS_BINS - 1u);
+    const vec2 sample_m = vec2(reach, reach * reach);
+    const vec2 m = vis.data[index];
+    vis.data[index] = m.x < 0.0 ? sample_m : mix(m, sample_m, VIS_RATE);
+}
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x;
+    g_surfel_bounce = true;
+    SurfelCounterBuffer counters = pc.surfels.counters;
+    if (i >= counters.rays) return;
+    SurfelUintBuffer list = pc.surfels.ray_sorted;
+    const uint target = list.data[i];
+    SurfelDataBuffer data = pc.surfels.surfels;
+    const uint flags = data.data[target].flags;
+    if ((flags & SURFEL_ALIVE) == 0u) return;
+    SurfelWorldBuffer world = pc.surfels.world;
+    const SurfelWorld sw = world.data[target];
+    const vec3 pos = sw.position;
+    const vec3 n = surfel_unpack_normal(sw.normal);
+    const float radius = sw.radius;
+    const uint seed = hash(target * 9781u ^ pc.frame * 6271u ^ i * 26699u);
+    if (surfel_kind(flags) == SURFEL_KIND_SKINNED) g_scene_skip_owner = data.data[target].entity;
+    const uint vis_seed = hash(seed ^ 0x68E31DA4u);
+    SurfelMetaBuffer meta = pc.surfels.meta;
+    if (meta.data[target].samples < VIS_LEARN_SAMPLES || unorm(vis_seed >> 16u) < VIS_CHANCE) trace_visibility(target, pos, n, radius, unorm(vis_seed));
+    const uint ray_seed = hash(seed * 9781u + 26699u);
+    const vec3 dir = cosine_direction(n, vec2(unorm(ray_seed), unorm(ray_seed >> 16u)));
+    const float offset = OFFSET_BASE + radius * OFFSET_RADIUS;
+    const vec3 origin = pos + n * offset;
+    Vertex x;
+    vec3 radiance;
+    if (trace_vertex(origin, dir, RANGE, NEAR_RANGE, NEAR_STEP_CAP, GLOBAL_STEP_CAP, CONE, x)) {
+        if (g_trace_exhausted || dot(x.normal, dir) > 0.0 || distance(x.position, origin) < max(offset * MIN_HIT_OFFSETS, x.offset * SELF_HIT_VOXELS)) return;
+        radiance = hit_radiance(x);
+    } else {
+        radiance = sky_radiance(dir, -pc.direct_light.direction, pc.direct_light.angular_radius, false);
+    }
+    if (any(isnan(radiance)) || any(isinf(radiance))) radiance = vec3(0.0);
+    const float luma = dot(radiance, LUMA);
+    if (luma > RADIANCE_MAX) radiance *= RADIANCE_MAX / luma;
+    const uvec3 q = uvec3(max(radiance, vec3(0.0)) * SURFEL_ACCUM_SCALE + 0.5);
+    SurfelAccumBuffer accum = pc.surfels.accum;
+    atomicAdd(accum.data[target].x, q.x);
+    atomicAdd(accum.data[target].y, q.y);
+    atomicAdd(accum.data[target].z, q.z);
+    atomicAdd(accum.data[target].w, 1u);
+}

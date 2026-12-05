@@ -11,13 +11,13 @@ using namespace glm;
 
 struct GlobalSdfFeature : Feature
 {
-    static constexpr uint32_t LEVELS = 4;
+    static constexpr uint32_t LEVELS = 5;
     static constexpr uint32_t MAX_LEVELS = 8;
     static constexpr uint32_t RES = 64;
     static constexpr uint32_t CHUNK = 16;
     static constexpr uint32_t MAX_JOBS = 65535;
     static constexpr uint32_t MAX_ITEMS = 65534;
-    static constexpr float BASE_VOXEL = 1.0f;
+    static constexpr float BASE_VOXEL = 0.5f;
     static constexpr float JOINT_BOX_SCALE = 0.7f;
     static constexpr float JOINT_BOX_MIN = 0.03f;
     static constexpr float BAND = 4.0f;
@@ -104,6 +104,7 @@ struct GlobalSdfFeature : Feature
         uint32_t tint;
         vec3 bounds_min;
         vec3 bounds_max;
+        uint32_t owner = UINT32_MAX;
     };
 
     struct Group {

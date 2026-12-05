@@ -14,13 +14,16 @@ const float NEAR_HIT_SLOPE = 0.0005;
 const float SHADOW_HIT_SCALE = 3.0;
 const float NEAR_MIN_STEP = 0.005;
 const float NEAR_OFFSET_MIN = 0.03;
+const float NEAR_THICKEN_VOXELS = 0.5;
+const float NEAR_THICKEN_MAX = 0.1;
 const float TERRAIN_OFFSET = 0.05;
 const float GLOBAL_OFFSET_VOXELS = 1.5;
-const float GLOBAL_SKIP_VOXELS = 1.5;
-const float GLOBAL_SAFETY_VOXELS = 0.5;
+const float GLOBAL_SKIP_VOXELS = 0.5;
 const float CELL_EXIT_EPSILON = 0.001;
 const float ITEM_BOX_ROUNDING = 0.5;
 const float ITEM_STEPS_PER_VOXEL = 8.0;
+
+uint g_scene_skip_owner = SCENE_ITEM_NONE;
 const int NEAR_EXIT = 0;
 const int NEAR_HIT_RESULT = 1;
 const int NEAR_BEYOND = 2;
@@ -106,7 +109,9 @@ float near_distance(vec3 p_world, uint p_begin, uint p_end, out uint r_item) {
     for (uint i = p_begin; i < p_end; i++) {
         const uint index = pc.info.near_items.data[i];
         const vec4 lo = pc.info.item_bounds.data[index].min_expand;
-        if (aabb_distance(p_world, lo.xyz, pc.info.item_bounds.data[index].max.xyz) - lo.w >= best) continue;
+        const vec4 hi = pc.info.item_bounds.data[index].max;
+        if (aabb_distance(p_world, lo.xyz, hi.xyz) - lo.w >= best) continue;
+        if (g_scene_skip_owner != SCENE_ITEM_NONE && floatBitsToUint(hi.w) == g_scene_skip_owner) continue;
         const float d = item_distance(index, p_world);
         if (d < best) {
             best = d;
@@ -121,7 +126,7 @@ float near_distance(vec3 p_world, uint p_begin, uint p_end, out uint r_item) {
     return best;
 }
 
-int near_trace(vec3 p_origin, vec3 p_dir, float p_tmax, float p_near_max, uint p_steps, float p_hit_scale, out float r_t, out uint r_item) {
+int near_trace(vec3 p_origin, vec3 p_dir, float p_tmax, float p_near_max, uint p_steps, float p_hit_scale, float p_cone, out float r_t, out uint r_item) {
     r_item = SCENE_ITEM_NONE;
     const float global_voxel = pc.info.level_count > 0u ? pc.info.level[0].w : 0.0;
     float t = 0.0;
@@ -133,9 +138,9 @@ int near_trace(vec3 p_origin, vec3 p_dir, float p_tmax, float p_near_max, uint p
             return NEAR_EXIT;
         }
         if (global_voxel > 0.0 && gsdf_inside(pc.info, 0u, p)) {
-            const float dg = gsdf_sample_level(pc.sdf, pc.info, 0u, p);
+            const float dg = gsdf_sample_safe(pc.sdf, pc.info, 0u, p);
             if (dg > global_voxel * GLOBAL_SKIP_VOXELS) {
-                t += dg - global_voxel * GLOBAL_SAFETY_VOXELS;
+                t += dg;
                 if (t > p_tmax) {
                     r_t = t;
                     return NEAR_BEYOND;
@@ -156,12 +161,14 @@ int near_trace(vec3 p_origin, vec3 p_dir, float p_tmax, float p_near_max, uint p
         }
         uint item;
         const float d = near_distance(p, begin, end, item);
-        if (d < (NEAR_HIT + t * NEAR_HIT_SLOPE) * p_hit_scale && item != SCENE_ITEM_NONE) {
+        float eps = (NEAR_HIT + t * NEAR_HIT_SLOPE) * p_hit_scale + t * p_cone;
+        if (d < NEAR_THICKEN_MAX && d >= eps && item < pc.info.item_count && pc.info.items.data[item].kind == GSDF_ITEM_MESH) eps = max(eps, pc.info.items.data[item].voxel * pc.info.items.data[item].scale * NEAR_THICKEN_VOXELS);
+        if (d < eps && item != SCENE_ITEM_NONE) {
             r_t = t;
             r_item = item;
             return NEAR_HIT_RESULT;
         }
-        t += max(d, NEAR_MIN_STEP);
+        t += max(d, max(NEAR_MIN_STEP, t * p_cone));
         if (t > p_tmax) {
             r_t = t;
             return NEAR_BEYOND;
@@ -188,14 +195,14 @@ float near_offset(uint p_item) {
     return max(pc.info.items.data[p_item].voxel * pc.info.items.data[p_item].scale, NEAR_OFFSET_MIN);
 }
 
-bool scene_trace(vec3 p_origin, vec3 p_dir, float p_tmax, float p_near_max, out SceneHit r_hit) {
+bool scene_trace_ex(vec3 p_origin, vec3 p_dir, float p_tmax, float p_near_max, uint p_near_steps, uint p_global_steps, float p_cone, out SceneHit r_hit) {
     r_hit.position = vec3(0.0);
     r_hit.normal = vec3(0.0, 1.0, 0.0);
     r_hit.item = SCENE_ITEM_NONE;
     r_hit.offset = 0.0;
     float near_t;
     uint item;
-    const int near = near_trace(p_origin, p_dir, p_tmax, p_near_max, NEAR_STEPS, 1.0, near_t, item);
+    const int near = near_trace(p_origin, p_dir, p_tmax, p_near_max, p_near_steps, 1.0, p_cone, near_t, item);
     if (near == NEAR_HIT_RESULT) {
         r_hit.position = p_origin + p_dir * near_t;
         r_hit.normal = near_normal(item, r_hit.position);
@@ -207,7 +214,8 @@ bool scene_trace(vec3 p_origin, vec3 p_dir, float p_tmax, float p_near_max, out 
     const vec3 start = p_origin + p_dir * near_t;
     float t;
     uint level;
-    if (!gsdf_trace(pc.sdf, pc.info, start, p_dir, p_tmax - near_t, t, level)) return false;
+    const bool global_hit = p_cone > 0.0 ? gsdf_trace_cone(pc.sdf, pc.info, start, p_dir, p_tmax - near_t, p_global_steps, p_cone, t, level) : gsdf_trace(pc.sdf, pc.info, start, p_dir, p_tmax - near_t, t, level);
+    if (!global_hit) return false;
     r_hit.position = start + p_dir * t;
     r_hit.normal = gsdf_normal(pc.sdf, pc.info, level, r_hit.position);
     r_hit.item = gsdf_item_at(pc.sdf, pc.info, level, r_hit.position);
@@ -215,10 +223,14 @@ bool scene_trace(vec3 p_origin, vec3 p_dir, float p_tmax, float p_near_max, out 
     return true;
 }
 
+bool scene_trace(vec3 p_origin, vec3 p_dir, float p_tmax, float p_near_max, out SceneHit r_hit) {
+    return scene_trace_ex(p_origin, p_dir, p_tmax, p_near_max, NEAR_STEPS, GSDF_TRACE_STEPS, 0.0, r_hit);
+}
+
 bool scene_occluded(vec3 p_origin, vec3 p_dir, float p_tmax) {
     float near_t;
     uint item;
-    const int near = near_trace(p_origin, p_dir, p_tmax, NEAR_RANGE_FULL, SHADOW_STEPS, SHADOW_HIT_SCALE, near_t, item);
+    const int near = near_trace(p_origin, p_dir, p_tmax, NEAR_RANGE_FULL, SHADOW_STEPS, SHADOW_HIT_SCALE, 0.0, near_t, item);
     if (near == NEAR_HIT_RESULT) return true;
     if (near == NEAR_BEYOND || near_t >= p_tmax) return false;
     float t;

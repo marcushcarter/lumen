@@ -1,0 +1,35 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+
+#include "lighting/surfel_common.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(push_constant, scalar) uniform Push {
+    SurfelHeader surfels;
+} pc;
+
+void main() {
+    const uint slot = gl_GlobalInvocationID.x;
+    const uint capacity = pc.surfels.capacity;
+    if (slot >= capacity) return;
+    SurfelUintBuffer free_list = pc.surfels.free_list;
+    SurfelDataBuffer data = pc.surfels.surfels;
+    SurfelAccumBuffer accum = pc.surfels.accum;
+    free_list.data[slot] = capacity - 1u - slot;
+    data.data[slot].flags = 0u;
+    accum.data[slot] = uvec4(0u);
+    if (slot == 0u) {
+        SurfelCounterBuffer counters = pc.surfels.counters;
+        counters.free_top = capacity;
+        counters.alive = 0u;
+        counters.rays = 0u;
+        counters.rays_next = 0u;
+        counters.requested = 0u;
+        counters.ray_scale = 1.0;
+        counters.spawned = 0u;
+        counters.in_count = 0u;
+        counters.appended = 0u;
+    }
+}

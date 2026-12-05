@@ -369,7 +369,7 @@ void Viewport::draw_bar(ImVec2 p_min, ImVec2 p_max, bool p_overlay)
         }
     }
 
-    if (bar.toggle("##ssgi", ICON_FA_LIGHTBULB "  SSGI", view.ssgi ? "Screen space GI on" : "Screen space GI off", view.ssgi)) view.ssgi = !view.ssgi;
+    if (bar.toggle("##gi", ICON_FA_LIGHTBULB "  GI", view.gi ? "Surfel GI on" : "Surfel GI off", view.gi)) view.gi = !view.gi;
     if (bar.toggle("##ssr", "SSR", view.ssr ? "Screen space reflections on" : "Screen space reflections off", view.ssr)) view.ssr = !view.ssr;
     if (bar.toggle("##freeze_culling", ICON_FA_SNOWFLAKE "  Freeze Culling", view.culling_paused ? "Culling is frozen where you paused it" : "Freeze culling", view.culling_paused)) view.culling_paused = !view.culling_paused;
     if (bar.toggle("##stats", "IM", "Frame stats", view.stats)) view.stats = !view.stats;
@@ -571,7 +571,7 @@ void Viewport::_draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size)
         ctx.render_path->geometry.collect_stats = view.stats;
         ctx.renderer->terrain.freeze = view.culling_paused;
         ctx.render_path->debug.view = (uint32_t)std::clamp(view.debug_view, 0, DEBUG_VIEW_COUNT - 1);
-        ctx.render_path->screen_space.gi_enabled = view.ssgi;
+        ctx.render_path->surfels.enabled = view.gi;
         ctx.render_path->screen_space.rf_enabled = view.ssr;
     }
 }

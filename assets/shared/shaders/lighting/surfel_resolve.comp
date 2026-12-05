@@ -1,0 +1,51 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "common/sky.glsl"
+#include "lighting/surfel_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    SurfelHeader surfels;
+    uint depth_index;
+    uint normal_index;
+    uint out_slot;
+    ivec2 full_size;
+    ivec2 out_size;
+} pc;
+
+const uint CELL_ORDER[8] = uint[8](27u, 36u, 28u, 35u, 9u, 54u, 14u, 49u);
+
+void main() {
+    const ivec2 h = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(h, pc.out_size))) return;
+    uint cell = 0u;
+    ivec2 p = ivec2(0);
+    float depth = 0.0;
+    for (uint i = 0u; i < 8u && depth == 0.0; i++) {
+        cell = CELL_ORDER[i];
+        p = min(h * 8 + ivec2(cell & 7u, cell >> 3u), pc.full_size - 1);
+        depth = texelFetch(u_textures[pc.depth_index], p, 0).r;
+    }
+    if (depth == 0.0) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(0.0));
+        return;
+    }
+    const vec2 ndc = (vec2(p) + 0.5) * (2.0 / vec2(pc.full_size)) - 1.0;
+    const vec4 wh = pc.camera.inv_view_proj * vec4(ndc, depth, 1.0);
+    const vec3 pos = wh.xyz / wh.w;
+    const vec3 n = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], p, 0).rg);
+    float weight;
+    const vec3 irradiance = surfel_lighting(pc.surfels, pos, n, sky_ambient(n), weight);
+    imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(irradiance, float(cell + 1u)));
+}

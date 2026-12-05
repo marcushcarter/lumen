@@ -34,6 +34,11 @@ enum class DebugViewInputs : uint32_t {
     SDF = 1u << 6,
     SDF_ALBEDO = 1u << 7,
     SDF_GBUFFER = 1u << 8,
+    SURFEL_ID = 1u << 9,
+    SURFEL_SAMPLES = 1u << 10,
+    SURFEL_GI = 1u << 11,
+    SURFEL_LIGHT = 1u << 12,
+    SURFEL_VARIANCE = 1u << 13,
 };
 
 constexpr DebugViewInputs operator|(DebugViewInputs a, DebugViewInputs b) { return (DebugViewInputs)((uint32_t)a | (uint32_t)b); }
@@ -75,10 +80,11 @@ static constexpr DebugView DEBUG_VIEWS[] = {
 
     { nullptr, nullptr, &DV_CAT_DIRECT_LIGHTING, nullptr, DebugViewOp::COPY, DebugViewInputs::NONE },
 
-    { nullptr, "SSGI Samples", &DV_CAT_GI, "SS_GiSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "SSGI Temporal", &DV_CAT_GI, "SS_GiAccum", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "SSGI Filtered", &DV_CAT_GI, "SS_GiFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "SSGI History Length", &DV_CAT_GI, "SS_GiHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Surfels", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_ID },
+    { nullptr, "Surfel Lighting", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_LIGHT },
+    { nullptr, "Surfel Samples", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_SAMPLES },
+    { nullptr, "Surfel Variance", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_VARIANCE },
+    { nullptr, "Surfel GI", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_GI },
     { nullptr, "SSR Samples", &DV_CAT_GI, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "SSR Filtered", &DV_CAT_GI, "SS_RfFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "SSR History Length", &DV_CAT_GI, "SS_RfHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },

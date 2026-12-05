@@ -56,6 +56,7 @@ layout(push_constant, scalar) uniform Push {
 
 #include "sdf/scene_trace.glsl"
 #include "lighting/sun_shadow_sample.glsl"
+#include "sdf/scene_shade.glsl"
 
 const uint FLAG_RESET = 1u << 0u;
 const float PI = 3.14159265359;
@@ -70,16 +71,6 @@ const float RAY_FAR = 4096.0;
 const float RADIANCE_MAX = 64.0;
 const float SPECULAR_PROB_MIN = 0.1;
 const float SPECULAR_PROB_MAX = 0.9;
-const vec3 EMPTY_ALBEDO = vec3(0.5);
-
-struct Vertex {
-    vec3 position;
-    vec3 normal;
-    vec3 base;
-    float roughness;
-    float metallic;
-    float offset;
-};
 
 uint hash(uint p_x) {
     p_x ^= p_x >> 16u;
@@ -104,78 +95,9 @@ vec3 cosine_dir(vec3 p_n, float p_u, float p_v) {
     return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + p_n * sqrt(max(1.0 - p_u, 0.0)));
 }
 
-void resolve_material(uint p_item, inout Vertex r_x) {
-    r_x.base = EMPTY_ALBEDO;
-    r_x.roughness = 1.0;
-    r_x.metallic = 0.0;
-    if (p_item == GSDF_TERRAIN) {
-        r_x.base = GSDF_TERRAIN_ALBEDO;
-        return;
-    }
-    if (p_item >= pc.info.item_count) return;
-    SdfItem it = pc.info.items.data[p_item];
-    uint slot = 0u;
-    if (it.kind == GSDF_ITEM_MESH) {
-        const vec3 g = clamp(round((item_local(p_item, r_x.position) - it.origin) / it.voxel), vec3(0.0), vec3(it.dims) - 1.0);
-        slot = mesh_sdf_voxel(it.data, it.dims, uvec3(g)) >> 8u;
-    }
-    const Material m = pc.geometry.materials.data[slot_material(geometry_slot_entry(pc.geometry, it.slot_base, slot))];
-    vec3 base = srgb_to_linear(unpackUnorm4x8(m.color).rgb) * srgb_to_linear(unpackUnorm4x8(it.tint).rgb);
-    if (m.base_tex != TEXTURE_NONE) base *= textureLod(sampler2D(u_textures[nonuniformEXT(m.base_tex)], u_samplers[pc.sampler_index]), vec2(0.5), 16.0).rgb;
-    r_x.base = base;
-    r_x.roughness = material_roughness(m);
-    r_x.metallic = material_metallic(m);
-}
-
-bool trace(vec3 p_origin, vec3 p_dir, float p_near_max, out Vertex r_x) {
-    SceneHit hit;
-    if (!scene_trace(p_origin, p_dir, RAY_FAR, p_near_max, hit)) return false;
-    r_x.position = hit.position;
-    r_x.normal = hit.normal;
-    r_x.offset = hit.offset;
-    resolve_material(hit.item, r_x);
-    return true;
-}
-
 const uint SUN_SDF = 0u;
 const uint SUN_PIXEL = 1u;
 const uint SUN_BOUNCE = 2u;
-const uint CASCADE_MAX_PLANES = 16u;
-const float CASCADE_PLANE_SLACK = 0.05;
-const float CASCADE_EDGE = 0.02;
-
-bool cascade_inside(uint p_cascade, vec3 p_world) {
-    const uint count = pc.direct_light.cascade_plane_count[p_cascade];
-    const uint base = p_cascade * CASCADE_MAX_PLANES;
-    for (uint i = 0u; i < count; i++) {
-        const vec4 plane = pc.direct_light.cascade_planes[base + i];
-        if (dot(plane.xyz, p_world) + plane.w < CASCADE_PLANE_SLACK) return false;
-    }
-    return true;
-}
-
-bool cascade_receiver(uint p_cascade, vec3 p_s, float p_bias) {
-    if (all(equal(uvec2(pc.receivers), uvec2(0u)))) return true;
-    const uvec2 g = min(uvec2((p_s.xy * 0.5 + 0.5) * float(SUN_RECEIVER_SIZE)), uvec2(SUN_RECEIVER_SIZE - 1u));
-    const uint deepest = pc.receivers.data[p_cascade * SUN_RECEIVER_CELLS + g.y * SUN_RECEIVER_SIZE + g.x];
-    return deepest != 0u && p_s.z <= uintBitsToFloat(deepest) + p_bias;
-}
-
-bool bounce_shadow_map(vec3 p_world, vec3 p_n, out float r_lit) {
-    r_lit = 1.0;
-    for (uint c = 0u; c < CASCADE_COUNT; c++) {
-        const uint index = pc.cascade_index[c];
-        const vec4 params = pc.direct_light.cascade_params[c];
-        if (index == SHADOW_MAP_NONE || params.z == 0.0) continue;
-        const vec3 s = (pc.direct_light.cascade_view_proj[c] * vec4(p_world + p_n * params.x, 1.0)).xyz;
-        if (max(abs(s.x), abs(s.y)) >= 1.0 - CASCADE_EDGE || s.z >= 1.0 || s.z <= 0.0) continue;
-        if (!cascade_inside(c, p_world) || !cascade_receiver(c, s, 2.0 * params.y)) continue;
-        const float bias = c == 0u ? params.y : params.y * WIDE_BIAS_SCALE;
-        r_lit = c == 0u ? shadow_pcf(index, s.xy * 0.5 + 0.5, max(s.z, 0.0) - bias) : shadow_pcf_wide(index, s.xy * 0.5 + 0.5, max(s.z, 0.0) - bias);
-        return true;
-    }
-    return false;
-}
 
 vec3 shade_sun(Vertex p_x, vec3 p_v, uint p_mode, ivec2 p_pixel, vec2 p_ndc, float p_depth) {
     const vec3 l = -pc.direct_light.direction;
@@ -257,7 +179,7 @@ void main() {
             x.offset = GBUFFER_OFFSET + distance(camera, x.position) * GBUFFER_OFFSET_DISTANCE;
         }
     } else {
-        hit = trace(camera, dir, NEAR_RANGE_FULL, x);
+        hit = trace_vertex(camera, dir, RAY_FAR, NEAR_RANGE_FULL, NEAR_STEPS, GSDF_TRACE_STEPS, 0.0, x);
     }
     if (!hit) {
         if (!albedo_only) color = sky_radiance(dir, to_sun, pc.direct_light.angular_radius, true);
@@ -274,7 +196,7 @@ void main() {
             throughput *= weight;
             if (dot(throughput, BRDF_LUMA) <= 1e-4) break;
             const vec3 origin = x.position + x.normal * x.offset;
-            if (!trace(origin, dir, specular ? NEAR_RANGE_FULL : NEAR_RANGE_GI, x)) {
+            if (!trace_vertex(origin, dir, RAY_FAR, specular ? NEAR_RANGE_FULL : NEAR_RANGE_GI, NEAR_STEPS, GSDF_TRACE_STEPS, 0.0, x)) {
                 color += min(throughput * sky_radiance(dir, to_sun, pc.direct_light.angular_radius, false), vec3(RADIANCE_MAX));
                 break;
             }

@@ -9,12 +9,6 @@
 #include "common/visbuffer.glsl"
 #include "common/compact_draw.glsl"
 
-// One thread per visible cluster, 64 per group. Each triangle goes to the raster bin of its material: a cluster
-// with a single slot (cluster_slots) is binned once as a whole, a mixed cluster is binned per triangle.
-// Each bin owns a region of the index buffer; phase 2 appends after phase 1 inside every region. A cluster whose
-// bin run does not fit is drawn by the spill path instead, and the part of its run that is inside the region is
-// filled with degenerate triangles so the indexed draw never reads stale indices.
-
 layout(local_size_x = 64) in;
 
 layout(buffer_reference, scalar) readonly buffer ClusterRefsBuffer { uint count; uint _pad; uvec2 data[]; };

@@ -114,6 +114,20 @@ float gsdf_sample_level(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, uint p_leve
     return mix(mix(dx00, dx10, f.y), mix(dx01, dx11, f.y), f.z) * voxel;
 }
 
+const float GSDF_NEAREST_SLACK = 0.87;
+const float GSDF_COARSE_VOXELS = 1.5;
+
+float gsdf_sample_safe(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, uint p_level, vec3 p_world) {
+    const float voxel = p_info.level[p_level].w;
+    const uvec3 v = uvec3(clamp(round((p_world - p_info.level[p_level].xyz) / voxel), vec3(0.0), vec3(float(p_info.res) - 1.0)));
+    return (gsdf_decode(p_sdf.data[gsdf_index(p_info, p_level, v)]) - GSDF_NEAREST_SLACK) * voxel;
+}
+
+float gsdf_distance(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, uint p_level, vec3 p_world) {
+    const float coarse = gsdf_sample_safe(p_sdf, p_info, p_level, p_world);
+    return coarse > p_info.level[p_level].w * GSDF_COARSE_VOXELS ? coarse : gsdf_sample_level(p_sdf, p_info, p_level, p_world);
+}
+
 int gsdf_level_at(GlobalSdfInfo p_info, vec3 p_world) {
     for (uint l = 0u; l < p_info.level_count; l++) {
         if (gsdf_inside(p_info, l, p_world)) return int(l);
@@ -160,7 +174,7 @@ bool gsdf_trace(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, vec3 p_origin, vec3
         const int level = gsdf_level_at(p_info, p);
         if (level < 0) return false;
         const float voxel = p_info.level[level].w;
-        const float d = gsdf_sample_level(p_sdf, p_info, uint(level), p);
+        const float d = gsdf_distance(p_sdf, p_info, uint(level), p);
         if (d < voxel * GSDF_HIT_VOXELS) {
             r_t = t;
             r_level = uint(level);
@@ -170,6 +184,35 @@ bool gsdf_trace(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, vec3 p_origin, vec3
         if (t > p_tmax) return false;
     }
     return false;
+}
+
+bool g_trace_exhausted = false;
+
+bool gsdf_trace_cone(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, vec3 p_origin, vec3 p_dir, float p_tmax, uint p_steps, float p_cone, out float r_t, out uint r_level) {
+    r_t = 0.0;
+    r_level = 0u;
+    int level = gsdf_level_at(p_info, p_origin);
+    if (level < 0) return false;
+    float t = 0.0;
+    for (uint i = 0u; i < p_steps; i++) {
+        const vec3 p = p_origin + p_dir * t;
+        while (uint(level) < p_info.level_count && !gsdf_inside(p_info, uint(level), p)) level++;
+        if (uint(level) >= p_info.level_count) return false;
+        const float voxel = p_info.level[level].w;
+        const float d = gsdf_distance(p_sdf, p_info, uint(level), p);
+        const float eps = max(voxel * GSDF_HIT_VOXELS, t * p_cone);
+        if (d < eps) {
+            r_t = t;
+            r_level = uint(level);
+            return true;
+        }
+        t += max(d, max(voxel * GSDF_MIN_STEP_VOXELS, eps));
+        if (t > p_tmax) return false;
+    }
+    r_t = t;
+    r_level = uint(level);
+    g_trace_exhausted = true;
+    return true;
 }
 
 #endif

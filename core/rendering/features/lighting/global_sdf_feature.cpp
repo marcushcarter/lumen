@@ -161,6 +161,7 @@ void GlobalSdfFeature::_gather_items()
                     box.job.box_half = glm::max((b.max - b.min) * (0.5f * JOINT_BOX_SCALE), vec3(1e-3f));
                     box.job.kind = JOB_BOX;
                     box.tint = inst.tint;
+                    box.owner = inst.entity_id;
                     _box_world(world, -box.job.box_half, box.job.box_half, box.bounds_min, box.bounds_max);
                     joints.push_back(box);
                 }
@@ -208,7 +209,11 @@ void GlobalSdfFeature::_assign_items()
         gpu_items.push_back(g);
     }
     gpu_bounds.resize(gpu_items.size());
-    for (size_t i = 0; i < gpu_items.size(); i++) gpu_bounds[i] = { vec4(gpu_items[i].bounds_min, gpu_items[i].expand), vec4(gpu_items[i].bounds_max, 0.0f) };
+    for (size_t i = 0; i < gpu_items.size(); i++) {
+        float owner;
+        std::memcpy(&owner, &items[i].owner, sizeof(owner));
+        gpu_bounds[i] = { vec4(gpu_items[i].bounds_min, gpu_items[i].expand), vec4(gpu_items[i].bounds_max, owner) };
+    }
 }
 
 void GlobalSdfFeature::_update_levels(bool p_full)
@@ -434,7 +439,7 @@ void GlobalSdfFeature::build(RenderGraph& g)
 {
     active = false;
     FrameData* f = ctx->frame;
-    if (!f || !f->sdf_view || !ctx->geometry || !sdf.buffer || !clear_pipe.pipeline || !stamp_pipe.pipeline || info_buffers.empty()) {
+    if (!f || !(f->sdf_view || f->lit) || !ctx->geometry || !sdf.buffer || !clear_pipe.pipeline || !stamp_pipe.pipeline || info_buffers.empty()) {
         valid = false;
         return;
     }

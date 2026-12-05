@@ -60,6 +60,9 @@ const float PIXEL_OFFSET = 0.03;
 const float PIXEL_OFFSET_DEPTH = 0.002;
 const float GLOBAL_START_VOXELS = 1.5;
 const float PIXEL_SELF_HIT = 1.5;
+const float HIT_UPDATE_CHANCE = 0.125;
+const uint UPDATE_NEAR_STEPS = 16u;
+const uint UPDATE_GLOBAL_STEPS = 16u;
 const float MISS_DISTANCE = 1000.0;
 const float METAL_SKIP = 0.99;
 const vec2 R2 = vec2(0.7548776662, 0.5698402910);
@@ -73,6 +76,22 @@ vec3 cache_seed(ivec2 p_h, vec3 p_pos, vec3 p_n) {
     const vec2 r = vec2(ss_ign(vec2(p_h) + vec2(float(pc.frame & 63u) * 5.588238)), ss_ign(vec2(p_h.yx) + vec2(float(pc.frame & 63u) * 3.141592)));
     vec3 radiance;
     return rc_lookup(pc.cache, rc_jitter(pc.cache, p_pos, p_n, r), p_n, false, radiance) ? radiance : vec3(0.0);
+}
+
+void update_hit(Vertex p_x, uint p_roll) {
+    const vec2 u = vec2(float((p_roll >> 16u) & 0xFFu), float(p_roll >> 24u)) * (1.0 / 256.0) + vec2(0.5 / 256.0);
+    const vec3 dir = ss_cosine_direction(p_x.normal, u);
+    const vec3 origin = p_x.position + p_x.normal * p_x.offset;
+    g_trace_exhausted = false;
+    Vertex y;
+    vec3 incoming;
+    if (trace_vertex(origin, dir, RANGE, NEAR_RANGE, UPDATE_NEAR_STEPS, UPDATE_GLOBAL_STEPS, CONE, y)) {
+        if (g_trace_exhausted || dot(y.normal, dir) > 0.0 || distance(y.position, origin) < y.offset * PIXEL_SELF_HIT) return;
+        incoming = hit_radiance(y);
+    } else {
+        incoming = sky_radiance(dir, -pc.direct_light.direction, pc.direct_light.angular_radius, false);
+    }
+    rc_feed(pc.cache, p_x.position, p_x.normal, ss_clamp_luminance(incoming, RADIANCE_MAX));
 }
 
 void main() {
@@ -110,6 +129,7 @@ void main() {
     Vertex x;
     vec3 radiance = vec3(0.0);
     float dist = MISS_DISTANCE;
+    bool surface_hit = false;
     for (uint attempt = 0u; attempt < 2u; attempt++) {
         g_trace_exhausted = false;
         if (!trace_vertex(origin, dir, RANGE, NEAR_RANGE, NEAR_STEP_CAP, GLOBAL_STEP_CAP, CONE, x)) {
@@ -134,8 +154,11 @@ void main() {
             break;
         }
         radiance = hit_radiance(x);
+        surface_hit = true;
         break;
     }
+    const uint roll = rc_hash(uint(h.x) * 73856093u ^ uint(h.y) * 19349663u ^ pc.frame * 83492791u);
+    if (surface_hit && float(roll & 0xFFFFu) * (1.0 / 65536.0) < HIT_UPDATE_CHANCE) update_hit(x, roll);
     radiance = ss_clamp_luminance(radiance, RADIANCE_MAX);
     rc_feed(pc.cache, pos, n, radiance);
     imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(radiance, dist));

@@ -14,14 +14,20 @@ void main() {
     const uint i = gl_GlobalInvocationID.x;
     if (i > pc.cache.mask) return;
     RcUintBuffer checksums = pc.cache.checksums;
-    if (checksums.data[i] == 0u) return;
+    const uint check = checksums.data[i];
+    if (!rc_live(check)) {
+        if (check == RC_TOMB && checksums.data[(i + 1u) & pc.cache.mask] == RC_EMPTY) checksums.data[i] = RC_EMPTY;
+        return;
+    }
     RcAccumBuffer accum = pc.cache.accum;
     RcEntryBuffer entries = pc.cache.entries;
     RcEntry e = entries.data[i];
-    if (pc.cache.frame - e.last_seen > pc.cache.stale_frames) {
+    const vec4 anchor = pc.cache.anchors.data[i];
+    const bool keep = rc_anchor_level(floatBitsToUint(anchor.w)) >= RC_KEEP_LEVEL && distance(anchor.xyz, pc.cache.camera.xyz) < RC_KEEP_DISTANCE;
+    if (!keep && pc.cache.frame - e.last_seen > pc.cache.stale_frames) {
         entries.data[i] = RcEntry(vec3(0.0), 0.0, vec3(0.0), 0u);
         accum.data[i] = uvec4(0u);
-        checksums.data[i] = 0u;
+        checksums.data[i] = RC_TOMB;
         return;
     }
     const uvec4 a = accum.data[i];
@@ -32,8 +38,19 @@ void main() {
         e.slow = mix(e.slow, value, n / min(total, RC_SLOW_SAMPLES + n));
         e.fast = mix(e.fast, value, n / min(total, RC_FAST_SAMPLES + n));
         e.samples = min(total, RC_SLOW_SAMPLES);
+        const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+        const float slow_l = dot(e.slow, luma);
+        const float fast_l = dot(e.fast, luma);
+        if (e.samples > RC_FAST_SAMPLES && abs(fast_l - slow_l) > max(slow_l, fast_l) * RC_CHANGE_REL + RC_CHANGE_ABS) {
+            e.samples = max(e.samples * RC_CHANGE_DROP, RC_FAST_SAMPLES);
+        }
         entries.data[i] = e;
         accum.data[i] = uvec4(0u);
+    }
+    if (e.samples >= RC_SLOW_SAMPLES) {
+        const uint level = rc_anchor_level(floatBitsToUint(anchor.w));
+        const uint period = level >= RC_COARSE_LEVEL ? RC_STABLE_COARSE_PERIOD : RC_STABLE_PERIOD;
+        if (((i ^ rc_hash(i)) + pc.cache.frame) % period != 0u) return;
     }
     RcCellBuffer cells = pc.cache.cells;
     cells.list[atomicAdd(cells.append, 1u)] = i;

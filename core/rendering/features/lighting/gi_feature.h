@@ -18,8 +18,9 @@ struct GiFeature : Feature
     static constexpr float CACHE_BASE_CELL = 0.25f;
     static constexpr float CACHE_LOD_SCALE = 0.03f;
     static constexpr uint32_t CACHE_STALE_FRAMES = 240;
-    static constexpr uint32_t CELL_RAY_BUDGET = 49152;
+    static constexpr uint32_t CELL_RAY_BUDGET = 32768;
     static constexpr uint32_t CELL_GROUP = 64;
+    static constexpr uint32_t DISCOVER_RAYS = 2048;
     static constexpr VkDeviceSize CELL_LIST_OFFSET = 32;
 
     struct CacheGpu {
@@ -42,23 +43,22 @@ struct GiFeature : Feature
 
     RenderGraph::Pass clear_pass;
     RenderGraph::Pass cell_trace_pass;
+    RenderGraph::Pass discover_pass;
     RenderGraph::Pass gather_pass;
     RenderGraph::Pass resolve_pass;
     RenderGraph::Pass args_pass;
     RenderGraph::Pass temporal_pass;
-    RenderGraph::Pass filter_pass[3];
-    RenderGraph::Pass stabilize_pass;
+    RenderGraph::Pass filter_pass;
     RenderGraph::Pass debug_pass;
     drivers::DeviceDriverVulkan::Pipeline cell_trace_pipe;
+    drivers::DeviceDriverVulkan::Pipeline discover_pipe;
     drivers::DeviceDriverVulkan::Pipeline gather_pipe;
     drivers::DeviceDriverVulkan::Pipeline resolve_pipe;
     drivers::DeviceDriverVulkan::Pipeline args_pipe;
     drivers::DeviceDriverVulkan::Pipeline temporal_pipe;
     drivers::DeviceDriverVulkan::Pipeline filter_pipe;
-    drivers::DeviceDriverVulkan::Pipeline stabilize_pipe;
     drivers::DeviceDriverVulkan::Pipeline debug_pipe;
     drivers::DeviceDriverVulkan::Image gi_history[2];
-    drivers::DeviceDriverVulkan::Image gi_stable[2];
     std::vector<std::pair<uint64_t, drivers::DeviceDriverVulkan::Image>> retired;
     drivers::DeviceDriverVulkan::Sampler shadow_sampler;
     drivers::DeviceDriverVulkan::Sampler point_sampler;

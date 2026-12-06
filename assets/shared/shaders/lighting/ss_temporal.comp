@@ -29,7 +29,7 @@ layout(push_constant, scalar) uniform Push {
 
 const uint FLAG_HISTORY = 1u << 0u;
 const uint FLAG_REFLECTION = 1u << 1u;
-const float GI_FRAMES_MAX = 12.0;
+const float GI_FRAMES_MAX = 4.0;
 const float GI_CLAMP = 3.0;
 const float RF_FRAMES_MIN = 8.0;
 const float RF_FRAMES_MAX = 20.0;

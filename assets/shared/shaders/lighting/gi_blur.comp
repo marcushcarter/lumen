@@ -1,0 +1,52 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/gbuffer.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    uint history_index;
+    uint guide_index;
+    uint out_slot;
+    ivec2 half_size;
+} pc;
+
+#include "lighting/ss_common.glsl"
+
+const float NORMAL_POWER = 16.0;
+
+void main() {
+    const ivec2 h = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(h, pc.half_size))) return;
+    const vec4 guide = texelFetch(u_textures[pc.guide_index], h, 0);
+    const vec4 center = texelFetch(u_textures[pc.history_index], h, 0);
+    if (guide.x == SS_DEPTH_SKY || center.a <= 0.0) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, center);
+        return;
+    }
+    const vec3 n = gbuffer_decode_normal(guide.yz);
+    vec3 sum = center.rgb * 4.0;
+    float wsum = 4.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            if (x == 0 && y == 0) continue;
+            const ivec2 t = h + ivec2(x, y);
+            if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.half_size))) continue;
+            const vec4 tap = texelFetch(u_textures[pc.history_index], t, 0);
+            if (tap.a <= 0.0) continue;
+            const vec4 g = texelFetch(u_textures[pc.guide_index], t, 0);
+            if (g.x == SS_DEPTH_SKY || abs(g.x - guide.x) > guide.x * SS_SAME_DEPTH) continue;
+            const float w = (x == 0 || y == 0 ? 2.0 : 1.0) * pow(max(dot(gbuffer_decode_normal(g.yz), n), 0.0), NORMAL_POWER);
+            sum += tap.rgb * w;
+            wsum += w;
+        }
+    }
+    imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(sum / wsum, center.a));
+}

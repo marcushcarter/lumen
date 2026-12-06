@@ -12,7 +12,6 @@ static constexpr VkAccessFlags2 STORAGE_RW = VK_ACCESS_2_SHADER_STORAGE_READ_BIT
 static constexpr const char* SHADOW_IMAGES[] = { "SunCascade0", "SunCascade1", "PlayerShadow", "SunHeightfield0", "SunHeightfield1", "SunHeightfieldOld0", "SunHeightfieldOld1" };
 
 static constexpr uint32_t GI_FLAG_HISTORY = 1u << 0;
-static constexpr uint32_t GI_FLAG_SHORT_ONLY = 1u << 2;
 
 struct TracePush {
     VkDeviceAddress camera;
@@ -130,6 +129,20 @@ void GiFeature::_create_passes()
         cl.dd->command_bind_pipeline(cl.cmd, cell_trace_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
         cl.dispatch_indirect("Radiance cache trace", cells, 0);
+    };
+
+    discover_pass.name = "RadianceCacheDiscover";
+    discover_pass.category = PASS_CATEGORY_GI;
+    discover_pass.setup = [trace_reads](RenderGraph::Builder& b) {
+        trace_reads(b);
+        b.write_buffer("RadianceCache", COMPUTE, STORAGE_RW);
+    };
+    discover_pass.execute = [this](RenderGraph::CommandList& cl) {
+        TracePush pc{};
+        if (!_trace_push(*this, cl, pc)) return;
+        cl.dd->command_bind_pipeline(cl.cmd, discover_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("Radiance cache discover", _groups(DISCOVER_RAYS, CELL_GROUP));
     };
 
     gather_pass.name = "PixelGiGather";
@@ -264,73 +277,28 @@ void GiFeature::_create_passes()
         gi_written = true;
     };
 
-    static constexpr const char* FILTER_IN[3] = { "GI_History", "GI_Filter", "GI_Filter2" };
-    static constexpr const char* FILTER_OUT[3] = { "GI_Filter", "GI_Filter2", "GI_Final" };
-    static constexpr const char* FILTER_NAMES[3] = { "PixelGiFilter0", "PixelGiFilter1", "PixelGiFilter2" };
-    for (uint32_t i = 0; i < 3; i++) {
-        RenderGraph::Pass& pass = filter_pass[i];
-        pass.name = FILTER_NAMES[i];
-        pass.category = PASS_CATEGORY_GI;
-        pass.setup = [i](RenderGraph::Builder& b) {
-            b.create_image(FILTER_OUT[i], _half(FILTER_OUT[i]));
-            _read_image(b, FILTER_IN[i]);
-            _read_image(b, "SS_Guide");
-            b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
-            b.write_image(FILTER_OUT[i], VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        };
-        pass.execute = [this, i](RenderGraph::CommandList& cl) {
-            auto* in = cl.graph->image(FILTER_IN[i]);
-            auto* guide = cl.graph->image("SS_Guide");
-            auto* out = cl.graph->image(FILTER_OUT[i]);
-            auto* camera = cl.graph->buffer("Camera");
-            if (!in || !guide || !out || !camera) return;
-            struct Push {
-                VkDeviceAddress camera;
-                uint32_t history_index;
-                uint32_t guide_index;
-                uint32_t out_slot;
-                uint32_t flags;
-                uint32_t step;
-                int32_t full_size[2];
-                int32_t half_size[2];
-            } pc{ camera->device_address, in->bindless_sampled, guide->bindless_sampled, out->bindless_storage, i == 2 ? GI_FLAG_SHORT_ONLY : 0u, 1u << i, { (int32_t)cl.graph->width, (int32_t)cl.graph->height }, { (int32_t)std::min({ in->extent.width, guide->extent.width, out->extent.width }), (int32_t)std::min({ in->extent.height, guide->extent.height, out->extent.height }) } };
-            cl.dd->command_bind_pipeline(cl.cmd, filter_pipe);
-            cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-            cl.dispatch(FILTER_NAMES[i], _groups(pc.half_size[0], 8), _groups(pc.half_size[1], 8));
-        };
-    }
-
-    stabilize_pass.name = "PixelGiStabilize";
-    stabilize_pass.category = PASS_CATEGORY_GI;
-    stabilize_pass.setup = [](RenderGraph::Builder& b) {
-        for (const char* name : { "GI_Final", "SS_Guide", "SS_GuidePrev", "GI_StablePrev", "G_Motion" }) _read_image(b, name);
-        b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
-        b.write_image("GI_Stable", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    filter_pass.name = "PixelGiFilter";
+    filter_pass.category = PASS_CATEGORY_GI;
+    filter_pass.setup = [](RenderGraph::Builder& b) {
+        b.create_image("GI_Filtered", _half("GI_Filtered"));
+        _read_image(b, "GI_History");
+        _read_image(b, "SS_Guide");
+        b.write_image("GI_Filtered", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
-    stabilize_pass.execute = [this](RenderGraph::CommandList& cl) {
-        auto* current = cl.graph->image("GI_Final");
+    filter_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* in = cl.graph->image("GI_History");
         auto* guide = cl.graph->image("SS_Guide");
-        auto* prev_guide = cl.graph->image("SS_GuidePrev");
-        auto* prev = cl.graph->image("GI_StablePrev");
-        auto* motion = cl.graph->image("G_Motion");
-        auto* out = cl.graph->image("GI_Stable");
-        auto* camera = cl.graph->buffer("Camera");
-        if (!current || !guide || !prev_guide || !prev || !motion || !out || !camera) return;
+        auto* out = cl.graph->image("GI_Filtered");
+        if (!in || !guide || !out) return;
         struct Push {
-            VkDeviceAddress camera;
-            uint32_t current_index;
+            uint32_t history_index;
             uint32_t guide_index;
-            uint32_t prev_guide_index;
-            uint32_t prev_index;
-            uint32_t motion_index;
             uint32_t out_slot;
-            uint32_t flags;
-            int32_t full_size[2];
             int32_t half_size[2];
-        } pc{ camera->device_address, current->bindless_sampled, guide->bindless_sampled, prev_guide->bindless_sampled, prev->bindless_sampled, motion->bindless_sampled, out->bindless_storage, (gi_valid && ctx->frame->hiz_history_valid) ? GI_FLAG_HISTORY : 0u, { (int32_t)cl.graph->width, (int32_t)cl.graph->height }, { (int32_t)std::min({ current->extent.width, guide->extent.width, out->extent.width }), (int32_t)std::min({ current->extent.height, guide->extent.height, out->extent.height }) } };
-        cl.dd->command_bind_pipeline(cl.cmd, stabilize_pipe);
+        } pc{ in->bindless_sampled, guide->bindless_sampled, out->bindless_storage, { (int32_t)std::min({ in->extent.width, guide->extent.width, out->extent.width }), (int32_t)std::min({ in->extent.height, guide->extent.height, out->extent.height }) } };
+        cl.dd->command_bind_pipeline(cl.cmd, filter_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch("Pixel GI stabilize", _groups(pc.half_size[0], 8), _groups(pc.half_size[1], 8));
+        cl.dispatch("Pixel GI filter", _groups(pc.half_size[0], 8), _groups(pc.half_size[1], 8));
     };
 }
 
@@ -339,7 +307,7 @@ void GiFeature::_histories_fit(RenderGraph& g)
     const uint32_t w = (g.width + 1) / 2;
     const uint32_t h = (g.height + 1) / 2;
     if (gi_history[0].image && gi_history[0].extent.width == w && gi_history[0].extent.height == h) return;
-    for (drivers::DeviceDriverVulkan::Image* p : { &gi_history[0], &gi_history[1], &gi_stable[0], &gi_stable[1] }) {
+    for (drivers::DeviceDriverVulkan::Image* p : { &gi_history[0], &gi_history[1] }) {
         drivers::DeviceDriverVulkan::Image& img = *p;
         if (img.image) retired.emplace_back(g.epoch, std::move(img));
         img = {};
@@ -409,19 +377,19 @@ Error GiFeature::create_resources()
 Error GiFeature::create_pipelines()
 {
     cell_trace_pipe = _compute_pipeline(L"SHADERS_LIGHTING_RADIANCE_CACHE_TRACE_COMP", "lighting/radiance_cache_trace.comp");
+    discover_pipe = _compute_pipeline(L"SHADERS_LIGHTING_RADIANCE_CACHE_DISCOVER_COMP", "lighting/radiance_cache_discover.comp");
     gather_pipe = _compute_pipeline(L"SHADERS_LIGHTING_PIXEL_GI_GATHER_COMP", "lighting/pixel_gi_gather.comp");
     resolve_pipe = _compute_pipeline(L"SHADERS_LIGHTING_RADIANCE_CACHE_RESOLVE_COMP", "lighting/radiance_cache_resolve.comp");
     args_pipe = _compute_pipeline(L"SHADERS_LIGHTING_RADIANCE_CACHE_ARGS_COMP", "lighting/radiance_cache_args.comp");
     temporal_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SS_TEMPORAL_COMP", "lighting/ss_temporal.comp");
-    filter_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SS_FILTER_COMP", "lighting/ss_filter.comp");
-    stabilize_pipe = _compute_pipeline(L"SHADERS_LIGHTING_PIXEL_GI_STABILIZE_COMP", "lighting/pixel_gi_stabilize.comp");
+    filter_pipe = _compute_pipeline(L"SHADERS_LIGHTING_GI_BLUR_COMP", "lighting/gi_blur.comp");
     debug_pipe = _compute_pipeline(L"SHADERS_LIGHTING_RADIANCE_CACHE_DEBUG_COMP", "lighting/radiance_cache_debug.comp");
     return Error::OK;
 }
 
 void GiFeature::destroy_resources()
 {
-    for (drivers::DeviceDriverVulkan::Pipeline* p : { &cell_trace_pipe, &gather_pipe, &resolve_pipe, &args_pipe, &temporal_pipe, &filter_pipe, &stabilize_pipe, &debug_pipe }) {
+    for (drivers::DeviceDriverVulkan::Pipeline* p : { &cell_trace_pipe, &discover_pipe, &gather_pipe, &resolve_pipe, &args_pipe, &temporal_pipe, &filter_pipe, &debug_pipe }) {
         ctx->dd->pipeline_free(*p);
         *p = {};
     }
@@ -436,7 +404,7 @@ void GiFeature::destroy_resources()
     for (drivers::DeviceDriverVulkan::Buffer& b : headers) ctx->dd->buffer_free(b);
     headers.clear();
     _collect(0, true);
-    for (drivers::DeviceDriverVulkan::Image* p : { &gi_history[0], &gi_history[1], &gi_stable[0], &gi_stable[1] }) {
+    for (drivers::DeviceDriverVulkan::Image* p : { &gi_history[0], &gi_history[1] }) {
         drivers::DeviceDriverVulkan::Image& img = *p;
         if (img.image) ctx->dd->image_free(img);
         img = {};
@@ -453,7 +421,7 @@ void GiFeature::build(RenderGraph& g)
         gi_written = false;
         return;
     }
-    for (drivers::DeviceDriverVulkan::Pipeline* p : { &cell_trace_pipe, &gather_pipe, &resolve_pipe, &args_pipe, &temporal_pipe, &filter_pipe, &stabilize_pipe, &debug_pipe }) {
+    for (drivers::DeviceDriverVulkan::Pipeline* p : { &cell_trace_pipe, &discover_pipe, &gather_pipe, &resolve_pipe, &args_pipe, &temporal_pipe, &filter_pipe, &debug_pipe }) {
         if (!p->pipeline) {
             gi_written = false;
             return;
@@ -461,7 +429,7 @@ void GiFeature::build(RenderGraph& g)
     }
     _collect(g.epoch, false);
     _histories_fit(g);
-    if (!gi_history[0].image || !gi_history[1].image || !gi_stable[0].image || !gi_stable[1].image) {
+    if (!gi_history[0].image || !gi_history[1].image) {
         gi_written = false;
         return;
     }
@@ -488,24 +456,20 @@ void GiFeature::build(RenderGraph& g)
     gi_written = false;
     gi_parity ^= 1u;
     static constexpr const char* HISTORY_NAMES[2] = { "GI_History", "GI_HistoryPrev" };
-    static constexpr const char* STABLE_NAMES[2] = { "GI_Stable", "GI_StablePrev" };
     for (uint32_t i = 0; i < 2; i++) {
         g.import_image(HISTORY_NAMES[i], &gi_history[gi_parity ^ i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
-        g.import_image(STABLE_NAMES[i], &gi_stable[gi_parity ^ i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
     }
     g.import_buffer("RadianceCache", &cache, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT, true);
     g.import_buffer("RadianceCells", &cells, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT, true);
     g.import_buffer("RadianceCacheHeader", &headers[slot], COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
     if (!cleared) g.add(&clear_pass);
     g.add(&cell_trace_pass);
+    g.add(&discover_pass);
     g.add(&gather_pass);
     g.add(&resolve_pass);
     g.add(&args_pass);
     g.add(&temporal_pass);
-    g.add(&filter_pass[0]);
-    g.add(&filter_pass[1]);
-    g.add(&filter_pass[2]);
-    g.add(&stabilize_pass);
+    g.add(&filter_pass);
     if (view != 0) g.add(&debug_pass);
 }
 

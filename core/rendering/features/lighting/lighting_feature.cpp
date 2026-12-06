@@ -34,7 +34,7 @@ void LightingFeature::_create_lighting_pass()
         if (b.graph->buffer_resource("SunHeightfieldInfo")) b.read_buffer("SunHeightfieldInfo", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         if (b.graph->image_resource("SS_Guide")) {
             b.read_image("SS_Guide", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-            for (const char* name : { "SS_RfFinal", "GI_Stable" }) {
+            for (const char* name : { "SS_RfFinal", "GI_Filtered" }) {
                 if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
             }
         }
@@ -83,7 +83,7 @@ void LightingFeature::_create_lighting_pass()
         pc.rf_index = rf && ss_guide ? rf->bindless_sampled : UINT32_MAX;
         auto* cache_header = cl.graph->buffer("RadianceCacheHeader");
         pc.cache_addr = cache_header && cl.graph->buffer("RadianceCache") ? cache_header->device_address : 0;
-        auto* gi = cl.graph->image("GI_Stable");
+        auto* gi = cl.graph->image("GI_Filtered");
         pc.gi_index = gi && ss_guide && pc.cache_addr ? gi->bindless_sampled : UINT32_MAX;
         auto* surface = cl.graph->image("G_Surface");
         pc.surface_index = surface ? surface->bindless_sampled : UINT32_MAX;

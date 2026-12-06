@@ -66,15 +66,15 @@ void main() {
     const uint index = count <= pc.cache.cell_budget ? i : (uint(float(i) * (float(count) / float(budget))) + rot) % count;
     const uint s = cells.list[index];
     RcUintBuffer checksums = pc.cache.checksums;
-    if (checksums.data[s] == 0u) return;
+    if (!rc_live(checksums.data[s])) return;
     const vec4 anchor = pc.cache.anchors.data[s];
     const vec3 pos = anchor.xyz;
-    const vec3 n = rc_unpack_normal(floatBitsToUint(anchor.w));
+    const vec3 n = rc_anchor_normal(floatBitsToUint(anchor.w));
     const uint r0 = rc_hash(s * 0x27d4eb2du ^ pc.cache.frame * 0x165667b1u);
     const uint r1 = rc_hash(r0 ^ 0x68e31da4u);
     const vec2 u = (vec2(r0 >> 8u, r1 >> 8u) + 0.5) * (1.0 / 16777216.0);
     const vec3 dir = ss_cosine_direction(n, u);
-    g_hit_default = pc.cache.entries.data[s].fast;
+    g_hit_default = vec3(0.0);
     g_rc_rand = vec2(float(r0 & 0xFFu), float(r1 & 0xFFu)) * (1.0 / 256.0);
     g_gsdf_hit_voxels = GI_HIT_VOXELS;
     float offset = CELL_OFFSET;

@@ -49,10 +49,9 @@ void main() {
     const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), pixel, guide.x, full);
     const uint cell = uint(h.x & 3) | (uint(h.y & 1) << 2u);
     if (cell == TOUCH_ORDER[pc.frame & 7u]) rc_touch_levels(pc.cache, pos, n);
-    const vec2 r = vec2(ss_ign(vec2(h) + vec2(float(pc.frame & 63u) * 5.588238)), ss_ign(vec2(h.yx) + vec2(float(pc.frame & 63u) * 3.141592)));
     const float level_rand = ss_ign(vec2(h) + vec2(float(pc.frame & 63u) * 7.137549, 11.0));
     vec3 radiance;
-    if (rc_lookup_dither(pc.cache, rc_jitter(pc.cache, pos, n, r), n, level_rand, false, radiance)) {
+    if (rc_lookup_dither(pc.cache, pos, n, level_rand, false, radiance)) {
         imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(radiance, GATHER_DISTANCE));
     } else {
         imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(0.0, 0.0, 0.0, SS_UNKNOWN));

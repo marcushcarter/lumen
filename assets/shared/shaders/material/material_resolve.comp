@@ -346,8 +346,8 @@ bool resolve_pixel(ivec2 coord) {
     const vec2 ndc = (vec2(coord) + 0.5) * (2.0 / vec2(pc.width, pc.height)) - 1.0;
     const vec3 cam = pc.camera.position.xyz;
     const vec4 h = pc.camera.inv_view_proj * vec4(ndc, 1.0, 1.0);
-    const vec4 hx = pc.camera.inv_view_proj * vec4(ndc + vec2(2.0 / float(pc.width), 0.0), 1.0, 1.0);
-    const vec4 hy = pc.camera.inv_view_proj * vec4(ndc + vec2(0.0, 2.0 / float(pc.height)), 1.0, 1.0);
+    const vec4 hx = h + pc.camera.inv_view_proj[0] * (2.0 / float(pc.width));
+    const vec4 hy = h + pc.camera.inv_view_proj[1] * (2.0 / float(pc.height));
     const bool write_motion = (pc.flags & RESOLVE_WRITE_MOTION) != 0u;
 
     if (vis_is_empty(v)) {

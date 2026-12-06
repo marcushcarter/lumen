@@ -3,6 +3,7 @@
 #include <core/rendering/features/lighting/screen_space_feature.h>
 #include <core/rendering/frame_data.h>
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 
 namespace lumen {
@@ -148,18 +149,18 @@ void GiFeature::_create_passes()
     gather_pass.name = "PixelGiGather";
     gather_pass.category = PASS_CATEGORY_GI;
     gather_pass.setup = [](RenderGraph::Builder& b) {
-        b.create_image("GI_Sample", _half("GI_Sample"));
+        b.create_image("GI_Cache", _half("GI_Cache"));
         for (const char* name : { "SS_Guide", "G_Depth" }) _read_image(b, name);
         if (b.graph->image_resource("G_Surface")) _read_image(b, "G_Surface");
         b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("RadianceCacheHeader", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.write_buffer("RadianceCache", COMPUTE, STORAGE_RW);
-        b.write_image("GI_Sample", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.write_image("GI_Cache", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     gather_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto* guide = cl.graph->image("SS_Guide");
         auto* depth = cl.graph->image("G_Depth");
-        auto* out = cl.graph->image("GI_Sample");
+        auto* out = cl.graph->image("GI_Cache");
         auto* camera = cl.graph->buffer("Camera");
         if (!guide || !depth || !out || !camera) return;
         struct Push {
@@ -175,6 +176,69 @@ void GiFeature::_create_passes()
         cl.dd->command_bind_pipeline(cl.cmd, gather_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
         cl.dispatch("Pixel GI gather", _groups(guide->extent.width, 8), _groups(guide->extent.height, 8));
+    };
+
+    pixel_trace_pass.name = "PixelGiTrace";
+    pixel_trace_pass.category = PASS_CATEGORY_GI;
+    pixel_trace_pass.setup = [trace_reads](RenderGraph::Builder& b) {
+        trace_reads(b);
+        b.create_image("GI_Delta", _half("GI_Delta"));
+        for (const char* name : { "SS_Guide", "G_Depth", "GI_Cache" }) _read_image(b, name);
+        b.write_buffer("RadianceCache", COMPUTE, STORAGE_RW);
+        b.write_image("GI_Delta", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    };
+    pixel_trace_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* guide = cl.graph->image("SS_Guide");
+        auto* depth = cl.graph->image("G_Depth");
+        auto* base = cl.graph->image("GI_Cache");
+        auto* out = cl.graph->image("GI_Delta");
+        if (!guide || !depth || !base || !out) return;
+        struct Push {
+            TracePush trace;
+            uint32_t guide_index;
+            uint32_t depth_index;
+            uint32_t cache_index;
+            uint32_t out_slot;
+            uint32_t mode;
+        } pc{};
+        static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
+        static_assert(offsetof(Push, guide_index) == 104, "pixel_gi_trace.comp push layout");
+        if (!_trace_push(*this, cl, pc.trace)) return;
+        const PixelRaysMode& m = PIXEL_RAYS_MODES[pixel_rays_frame];
+        pc.guide_index = guide->bindless_sampled;
+        pc.depth_index = depth->bindless_sampled;
+        pc.cache_index = base->bindless_sampled;
+        pc.out_slot = out->bindless_storage;
+        pc.mode = m.block | (m.rays << 8u);
+        cl.dd->command_bind_pipeline(cl.cmd, pixel_trace_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("Pixel GI trace", _groups(_groups(guide->extent.width, m.block), 8), _groups(_groups(guide->extent.height, m.block), 8));
+    };
+
+    pixel_resolve_pass.name = "PixelGiResolve";
+    pixel_resolve_pass.category = PASS_CATEGORY_GI;
+    pixel_resolve_pass.setup = [this](RenderGraph::Builder& b) {
+        b.create_image("GI_Sample", _half("GI_Sample"));
+        for (const char* name : { "SS_Guide", "GI_Cache" }) _read_image(b, name);
+        if (pixel_rays_frame != PIXEL_RAYS_OFF) _read_image(b, "GI_Delta");
+        b.write_image("GI_Sample", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    };
+    pixel_resolve_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* guide = cl.graph->image("SS_Guide");
+        auto* base = cl.graph->image("GI_Cache");
+        auto* out = cl.graph->image("GI_Sample");
+        if (!guide || !base || !out) return;
+        auto* delta = pixel_rays_frame != PIXEL_RAYS_OFF ? cl.graph->image("GI_Delta") : nullptr;
+        struct Push {
+            uint32_t guide_index;
+            uint32_t cache_index;
+            uint32_t delta_index;
+            uint32_t out_slot;
+            uint32_t block;
+        } pc{ guide->bindless_sampled, base->bindless_sampled, delta ? delta->bindless_sampled : base->bindless_sampled, out->bindless_storage, delta ? PIXEL_RAYS_MODES[pixel_rays_frame].block : 0u };
+        cl.dd->command_bind_pipeline(cl.cmd, pixel_resolve_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("Pixel GI resolve", _groups(guide->extent.width, 8), _groups(guide->extent.height, 8));
     };
 
     resolve_pass.name = "RadianceCacheResolve";
@@ -270,7 +334,7 @@ void GiFeature::_create_passes()
             uint32_t flags;
             int32_t full_size[2];
             int32_t half_size[2];
-        } pc{ camera->device_address, sample->bindless_sampled, guide->bindless_sampled, prev_guide->bindless_sampled, prev_history->bindless_sampled, motion->bindless_sampled, out->bindless_storage, (gi_valid && ctx->frame->hiz_history_valid) ? GI_FLAG_HISTORY : 0u, { (int32_t)cl.graph->width, (int32_t)cl.graph->height }, { (int32_t)std::min({ sample->extent.width, guide->extent.width, out->extent.width }), (int32_t)std::min({ sample->extent.height, guide->extent.height, out->extent.height }) } };
+        } pc{ camera->device_address, sample->bindless_sampled, guide->bindless_sampled, prev_guide->bindless_sampled, prev_history->bindless_sampled, motion->bindless_sampled, out->bindless_storage, ((gi_valid && ctx->frame->hiz_history_valid) ? GI_FLAG_HISTORY : 0u) | (PIXEL_RAYS_MODES[pixel_rays_frame].frames << 8u), { (int32_t)cl.graph->width, (int32_t)cl.graph->height }, { (int32_t)std::min({ sample->extent.width, guide->extent.width, out->extent.width }), (int32_t)std::min({ sample->extent.height, guide->extent.height, out->extent.height }) } };
         cl.dd->command_bind_pipeline(cl.cmd, temporal_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
         cl.dispatch("Pixel GI temporal", _groups(pc.half_size[0], 8), _groups(pc.half_size[1], 8));
@@ -386,6 +450,8 @@ Error GiFeature::create_pipelines()
     cell_trace_pipe = _compute_pipeline(L"SHADERS_LIGHTING_RADIANCE_CACHE_TRACE_COMP", "lighting/radiance_cache_trace.comp");
     discover_pipe = _compute_pipeline(L"SHADERS_LIGHTING_RADIANCE_CACHE_DISCOVER_COMP", "lighting/radiance_cache_discover.comp");
     gather_pipe = _compute_pipeline(L"SHADERS_LIGHTING_PIXEL_GI_GATHER_COMP", "lighting/pixel_gi_gather.comp");
+    pixel_trace_pipe = _compute_pipeline(L"SHADERS_LIGHTING_PIXEL_GI_TRACE_COMP", "lighting/pixel_gi_trace.comp");
+    pixel_resolve_pipe = _compute_pipeline(L"SHADERS_LIGHTING_PIXEL_GI_RESOLVE_COMP", "lighting/pixel_gi_resolve.comp");
     resolve_pipe = _compute_pipeline(L"SHADERS_LIGHTING_RADIANCE_CACHE_RESOLVE_COMP", "lighting/radiance_cache_resolve.comp");
     args_pipe = _compute_pipeline(L"SHADERS_LIGHTING_RADIANCE_CACHE_ARGS_COMP", "lighting/radiance_cache_args.comp");
     temporal_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SS_TEMPORAL_COMP", "lighting/ss_temporal.comp");
@@ -396,7 +462,7 @@ Error GiFeature::create_pipelines()
 
 void GiFeature::destroy_resources()
 {
-    for (drivers::DeviceDriverVulkan::Pipeline* p : { &cell_trace_pipe, &discover_pipe, &gather_pipe, &resolve_pipe, &args_pipe, &temporal_pipe, &filter_pipe, &debug_pipe }) {
+    for (drivers::DeviceDriverVulkan::Pipeline* p : { &cell_trace_pipe, &discover_pipe, &gather_pipe, &pixel_trace_pipe, &pixel_resolve_pipe, &resolve_pipe, &args_pipe, &temporal_pipe, &filter_pipe, &debug_pipe }) {
         ctx->dd->pipeline_free(*p);
         *p = {};
     }
@@ -428,7 +494,7 @@ void GiFeature::build(RenderGraph& g)
         gi_written = false;
         return;
     }
-    for (drivers::DeviceDriverVulkan::Pipeline* p : { &cell_trace_pipe, &discover_pipe, &gather_pipe, &resolve_pipe, &args_pipe, &temporal_pipe, &filter_pipe, &debug_pipe }) {
+    for (drivers::DeviceDriverVulkan::Pipeline* p : { &cell_trace_pipe, &discover_pipe, &gather_pipe, &pixel_trace_pipe, &pixel_resolve_pipe, &resolve_pipe, &args_pipe, &temporal_pipe, &filter_pipe, &debug_pipe }) {
         if (!p->pipeline) {
             gi_written = false;
             return;
@@ -444,6 +510,7 @@ void GiFeature::build(RenderGraph& g)
     slot = g.current_frame % (uint32_t)headers.size();
     frame++;
     view = f->cache_view;
+    pixel_rays_frame = std::min(pixel_rays, (uint32_t)PIXEL_RAYS_COUNT - 1);
     CacheGpu h{};
     h.checksums = cache.device_address;
     h.accum = cache.device_address + accum_offset;
@@ -484,6 +551,8 @@ void GiFeature::build(RenderGraph& g)
     g.add(&cell_trace_pass);
     g.add(&discover_pass);
     g.add(&gather_pass);
+    if (pixel_rays_frame != PIXEL_RAYS_OFF) g.add(&pixel_trace_pass);
+    g.add(&pixel_resolve_pass);
     g.add(&resolve_pass);
     g.add(&args_pass);
     g.add(&temporal_pass);

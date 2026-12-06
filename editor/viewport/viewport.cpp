@@ -370,6 +370,15 @@ void Viewport::draw_bar(ImVec2 p_min, ImVec2 p_max, bool p_overlay)
     }
 
     if (bar.toggle("##gi", ICON_FA_LIGHTBULB "  GI", view.gi ? "Ray traced GI on" : "Ray traced GI off", view.gi)) view.gi = !view.gi;
+    static constexpr const char* GI_RAYS_NAMES[] = { "Cache only", "1 rpp", "1/4 rpp", "1/16 rpp", "1/64 rpp" };
+    static_assert(std::size(GI_RAYS_NAMES) == GiFeature::PIXEL_RAYS_COUNT);
+    if (view.gi && bar.combo("##gi_rays", GI_RAYS_NAMES[view.gi_rays], combo_w)) {
+        for (int i = 0; i < (int)GiFeature::PIXEL_RAYS_COUNT; i++) {
+            if (ImGui::MenuItem(GI_RAYS_NAMES[i], nullptr, view.gi_rays == i)) view.gi_rays = i;
+        }
+        bar.end_combo();
+    }
+    if (view.gi && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("GI pixel rays per pixel (full resolution). Short rays add contact detail, the cache covers the rest.");
     if (bar.toggle("##ssr", "SSR", view.ssr ? "Screen space reflections on" : "Screen space reflections off", view.ssr)) view.ssr = !view.ssr;
     if (bar.toggle("##freeze_culling", ICON_FA_SNOWFLAKE "  Freeze Culling", view.culling_paused ? "Culling is frozen where you paused it" : "Freeze culling", view.culling_paused)) view.culling_paused = !view.culling_paused;
     if (bar.toggle("##stats", "IM", "Frame stats", view.stats)) view.stats = !view.stats;
@@ -572,6 +581,7 @@ void Viewport::_draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size)
         ctx.renderer->terrain.freeze = view.culling_paused;
         ctx.render_path->debug.view = (uint32_t)std::clamp(view.debug_view, 0, DEBUG_VIEW_COUNT - 1);
         ctx.render_path->gi.enabled = view.gi;
+        ctx.render_path->gi.pixel_rays = (uint32_t)std::clamp(view.gi_rays, 0, (int)GiFeature::PIXEL_RAYS_COUNT - 1);
         ctx.render_path->screen_space.rf_enabled = view.ssr;
         ctx.render_path->screen_space.gi_guide = view.gi;
     }

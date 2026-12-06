@@ -44,23 +44,25 @@ const float UNKNOWN_FRAMES = 1.0;
 const float RF_FRAMES_MOVING = 4.0;
 const float RF_PARALLAX_FULL = 8.0;
 const float RF_MISS_DISTANCE = 999.0;
+const float GI_REPROJECT_TOLERANCE = 0.02;
 
 bool reflection() {
     return (pc.flags & FLAG_REFLECTION) != 0u;
 }
 
-bool history_tap(ivec2 p_t, float p_linear, vec3 p_n, float p_rough, out vec4 r_history) {
+bool history_tap(ivec2 p_t, float p_linear, float p_expected, vec3 p_n, float p_rough, out vec4 r_history) {
     r_history = vec4(0.0);
     if (any(lessThan(p_t, ivec2(0))) || any(greaterThanEqual(p_t, pc.half_size))) return false;
     const vec4 g = texelFetch(u_textures[pc.prev_guide_index], p_t, 0);
     if (g.x == SS_DEPTH_SKY) return false;
+    if (p_expected > 0.0 && abs(g.x - p_expected) > p_expected * GI_REPROJECT_TOLERANCE) return false;
     if (abs(g.x - p_linear) > p_linear * SS_SAME_DEPTH || dot(gbuffer_decode_normal(g.yz), p_n) < SS_SAME_NORMAL) return false;
     if (reflection() && abs(ss_guide_roughness(g.w) - p_rough) > RF_ROUGH_TOLERANCE) return false;
     r_history = texelFetch(u_textures[pc.prev_history_index], p_t, 0);
     return r_history.a > 0.0 && ss_finite(r_history);
 }
 
-bool history_at(vec2 p_prev_uv, float p_linear, vec3 p_n, float p_rough, out vec4 r_history) {
+bool history_at(vec2 p_prev_uv, float p_linear, float p_expected, vec3 p_n, float p_rough, out vec4 r_history) {
     r_history = vec4(0.0);
     if (any(lessThan(p_prev_uv, vec2(0.0))) || any(greaterThanEqual(p_prev_uv, vec2(1.0)))) return false;
     const vec2 hq = p_prev_uv * vec2(pc.full_size) * 0.5 - 0.5;
@@ -71,7 +73,7 @@ bool history_at(vec2 p_prev_uv, float p_linear, vec3 p_n, float p_rough, out vec
     float weight = 0.0;
     for (int i = 0; i < 4; i++) {
         vec4 hs;
-        if (!history_tap(base + offsets[i], p_linear, p_n, p_rough, hs)) continue;
+        if (!history_tap(base + offsets[i], p_linear, p_expected, p_n, p_rough, hs)) continue;
         r_history += hs * bilinear[i];
         weight += bilinear[i];
     }
@@ -108,10 +110,16 @@ void main() {
             if (clip.w > 0.0) {
                 const vec2 virtual_uv = clip.xy / clip.w * 0.5 + 0.5;
                 parallax = length((virtual_uv - prev_uv) * vec2(pc.full_size) * 0.5);
-                found = history_at(virtual_uv, guide.x, n, rough, history);
+                found = history_at(virtual_uv, guide.x, 0.0, n, rough, history);
             }
         }
-        if (!found) found = history_at(prev_uv, guide.x, n, rough, history);
+        float expected = 0.0;
+        if (!reflection()) {
+            const vec3 cam = pc.camera.position.xyz;
+            const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), pg, guide.x, pc.full_size);
+            expected = max((pc.camera.prev_view_proj * vec4(pos, 1.0)).w, 0.0);
+        }
+        if (!found) found = history_at(prev_uv, guide.x, expected, n, rough, history);
     }
     const float rough_t = clamp(rough / SS_RF_ROUGH_MAX, 0.0, 1.0);
 
@@ -141,7 +149,8 @@ void main() {
         }
     }
 
-    float frames_max = reflection() ? mix(RF_FRAMES_MIN, RF_FRAMES_MAX, rough_t) : GI_FRAMES_MAX;
+    const uint gi_frames = (pc.flags >> 8u) & 0xFFu;
+    float frames_max = reflection() ? mix(RF_FRAMES_MIN, RF_FRAMES_MAX, rough_t) : (gi_frames != 0u ? float(gi_frames) : GI_FRAMES_MAX);
     if (reflection()) frames_max = mix(frames_max, RF_FRAMES_MOVING, smoothstep(0.0, RF_PARALLAX_FULL, parallax));
     vec4 result = found ? vec4(history.rgb, min(history.a, frames_max)) : vec4(0.0);
     if (sample_valid) {

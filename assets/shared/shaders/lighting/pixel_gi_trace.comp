@@ -1,0 +1,113 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+
+#include "common/geometry.glsl"
+#include "common/camera.glsl"
+#include "common/direct_light.glsl"
+#include "common/color.glsl"
+#include "common/gbuffer.glsl"
+#include "common/sky.glsl"
+#include "sdf/global_sdf.glsl"
+#include "sdf/sdf_terrain.glsl"
+#include "lighting/heightfield_info.glsl"
+#include "lighting/sun_receiver_common.glsl"
+#include "lighting/radiance_cache.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer direct_light;
+    GlobalSdfBuffer sdf;
+    GlobalSdfInfo info;
+    GeometryBuffer geometry;
+    TerrainBuffer terrain;
+    HeightfieldInfo heightfield;
+    SunReceiverBuffer receivers;
+    RadianceCache cache;
+    uint sampler_index;
+    uint frame;
+    uint player_shadow_index;
+    uint shadow_sampler_index;
+    uint cascade_index[2];
+    uint point_sampler_index;
+    uint trace_tail;
+    uint guide_index;
+    uint depth_index;
+    uint cache_index;
+    uint out_slot;
+    uint mode;
+} pc;
+
+#include "lighting/ss_common.glsl"
+#include "sdf/scene_trace.glsl"
+#include "lighting/sun_shadow_sample.glsl"
+#include "sdf/scene_shade.glsl"
+#include "lighting/gi_hit.glsl"
+
+const float PIXEL_RANGE_CELLS = 2.0;
+const float PIXEL_RANGE_MIN = 0.35;
+const float PIXEL_OFFSET = 0.02;
+const float PIXEL_START_VOXELS = 1.0;
+const float PIXEL_SELF_HIT = 1.5;
+const uint PIXEL_NEAR_STEPS = 16u;
+const uint PIXEL_GLOBAL_STEPS = 8u;
+const uint PICK_STRIDE = 7u;
+
+void main() {
+    const ivec2 b = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 half_size = textureSize(u_textures[pc.guide_index], 0);
+    const int block = int(pc.mode & 0xFFu);
+    const uint rays = (pc.mode >> 8u) & 0xFFu;
+    const ivec2 grid = (half_size + block - 1) / block;
+    if (any(greaterThanEqual(b, grid))) return;
+    const uint cells = uint(block * block);
+    const uint pick = (rc_hash(uint(b.x) * 73856093u ^ uint(b.y) * 19349663u) + pc.frame * PICK_STRIDE) % cells;
+    const ivec2 h = b * block + ivec2(int(pick) % block, int(pick) / block);
+    vec4 result = vec4(0.0, 0.0, 0.0, -1.0);
+    if (all(lessThan(h, half_size))) {
+        const vec4 base = texelFetch(u_textures[pc.cache_index], h, 0);
+        const vec4 guide = texelFetch(u_textures[pc.guide_index], h, 0);
+        if (base.a > 0.0 && guide.x != SS_DEPTH_SKY) {
+            const ivec2 full = textureSize(u_textures[pc.depth_index], 0);
+            const ivec2 pixel = ss_guide_pixel(h, guide.w, full);
+            const vec3 n = gbuffer_decode_normal(guide.yz);
+            const vec3 cam = pc.camera.position.xyz;
+            const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), pixel, guide.x, full);
+            const float range = max(rc_cell_size(pc.cache, rc_level(pc.cache, pos)) * PIXEL_RANGE_CELLS, PIXEL_RANGE_MIN);
+            float offset = PIXEL_OFFSET;
+            const int level = gsdf_level_at(pc.info, pos);
+            if (level > 0) offset = max(offset, pc.info.level[level].w * PIXEL_START_VOXELS);
+            const vec3 origin = pos + n * offset;
+            g_hit_default = base.rgb;
+            g_bounce_recent = false;
+            g_gsdf_hit_voxels = GI_HIT_VOXELS;
+            vec3 delta = vec3(0.0);
+            for (uint r = 0u; r < rays; r++) {
+                const uint f = pc.frame * rays + r;
+                const vec3 dir = ss_cosine_direction(n, ss_random(h, f, 3u));
+                g_rc_rand = ss_random(h, f, 9u);
+                g_trace_exhausted = false;
+                Vertex y;
+                if (!trace_vertex(origin, dir, range, min(NEAR_RANGE, range), PIXEL_NEAR_STEPS, PIXEL_GLOBAL_STEPS, CONE, y)) continue;
+                if (g_trace_exhausted || dot(y.normal, dir) > 0.0 || distance(y.position, origin) < y.offset * PIXEL_SELF_HIT) continue;
+                const vec3 incoming = ss_clamp_luminance(hit_radiance(y), RADIANCE_MAX);
+                if (g_hit_missed) rc_touch(pc.cache, y.position, y.normal);
+                delta += incoming - base.rgb;
+            }
+            result = vec4(delta / float(rays), float(pick));
+        }
+    }
+    imageStore(u_storage_rgba16f[pc.out_slot], b, result);
+}

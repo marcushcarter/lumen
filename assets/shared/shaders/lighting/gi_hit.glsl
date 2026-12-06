@@ -24,6 +24,7 @@ const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 vec3 g_hit_default = vec3(0.0);
 vec2 g_rc_rand = vec2(0.5);
 bool g_hit_missed = false;
+bool g_bounce_recent = true;
 
 bool sun_occluded(Vertex p_x, vec3 p_l) {
     if (pc.info.level_count == 0u) return false;
@@ -43,7 +44,7 @@ vec3 hit_radiance(Vertex p_x) {
         if (lit > 0.0) lit = min(lit, heightfield_shadow(p_x.position, p_x.normal));
     }
     vec3 bounce;
-    g_hit_missed = !rc_lookup(pc.cache, rc_jitter(pc.cache, p_x.position, p_x.normal, g_rc_rand), p_x.normal, true, bounce);
+    g_hit_missed = !rc_lookup(pc.cache, rc_jitter(pc.cache, p_x.position, p_x.normal, g_rc_rand), p_x.normal, g_bounce_recent, bounce);
     if (g_hit_missed) bounce = g_hit_default;
     bounce *= BOUNCE_FEEDBACK;
     return diffuse * (pc.direct_light.illuminance * (max(n_dot_l, 0.0) * lit / PI) + bounce) + p_x.emissive;

@@ -25,6 +25,14 @@ struct GiFeature : Feature
     static constexpr float WAKE_RADIUS = 8.0f;
     static constexpr VkDeviceSize CELL_LIST_OFFSET = 32;
 
+    enum PixelRays : uint32_t { PIXEL_RAYS_OFF, PIXEL_RAYS_1, PIXEL_RAYS_1_4, PIXEL_RAYS_1_16, PIXEL_RAYS_1_64, PIXEL_RAYS_COUNT };
+    struct PixelRaysMode {
+        uint32_t block;
+        uint32_t rays;
+        uint32_t frames;
+    };
+    static constexpr PixelRaysMode PIXEL_RAYS_MODES[PIXEL_RAYS_COUNT] = { { 0, 0, 3 }, { 1, 4, 3 }, { 1, 1, 4 }, { 2, 1, 6 }, { 4, 1, 8 } };
+
     struct CacheGpu {
         uint64_t checksums;
         uint64_t accum;
@@ -49,6 +57,8 @@ struct GiFeature : Feature
     RenderGraph::Pass cell_trace_pass;
     RenderGraph::Pass discover_pass;
     RenderGraph::Pass gather_pass;
+    RenderGraph::Pass pixel_trace_pass;
+    RenderGraph::Pass pixel_resolve_pass;
     RenderGraph::Pass resolve_pass;
     RenderGraph::Pass args_pass;
     RenderGraph::Pass temporal_pass;
@@ -57,6 +67,8 @@ struct GiFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline cell_trace_pipe;
     drivers::DeviceDriverVulkan::Pipeline discover_pipe;
     drivers::DeviceDriverVulkan::Pipeline gather_pipe;
+    drivers::DeviceDriverVulkan::Pipeline pixel_trace_pipe;
+    drivers::DeviceDriverVulkan::Pipeline pixel_resolve_pipe;
     drivers::DeviceDriverVulkan::Pipeline resolve_pipe;
     drivers::DeviceDriverVulkan::Pipeline args_pipe;
     drivers::DeviceDriverVulkan::Pipeline temporal_pipe;
@@ -81,6 +93,8 @@ struct GiFeature : Feature
     uint32_t slot = 0;
     uint32_t frame = 0;
     uint32_t view = 0;
+    uint32_t pixel_rays = PIXEL_RAYS_1_16;
+    uint32_t pixel_rays_frame = PIXEL_RAYS_1_16;
 
     void _create_passes();
     void _histories_fit(RenderGraph& g);

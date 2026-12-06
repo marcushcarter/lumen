@@ -1,0 +1,60 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_scalar_block_layout : require
+
+#include "common/gbuffer.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+layout(push_constant, scalar) uniform Push {
+    uint guide_index;
+    uint cache_index;
+    uint delta_index;
+    uint out_slot;
+    uint block;
+} pc;
+
+#include "lighting/ss_common.glsl"
+
+const float NORMAL_POWER = 8.0;
+const float MIN_WEIGHT = 1e-3;
+
+void main() {
+    const ivec2 h = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 half_size = textureSize(u_textures[pc.guide_index], 0);
+    if (any(greaterThanEqual(h, half_size))) return;
+    const vec4 base = texelFetch(u_textures[pc.cache_index], h, 0);
+    if (base.a <= 0.0 || pc.block == 0u) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, base);
+        return;
+    }
+    const vec4 guide = texelFetch(u_textures[pc.guide_index], h, 0);
+    const vec3 n = gbuffer_decode_normal(guide.yz);
+    const int block = int(pc.block);
+    const ivec2 grid = (half_size + block - 1) / block;
+    const ivec2 b0 = h / block;
+    vec3 sum = vec3(0.0);
+    float weight = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            const ivec2 b = b0 + ivec2(x, y);
+            if (any(lessThan(b, ivec2(0))) || any(greaterThanEqual(b, grid))) continue;
+            const vec4 d = texelFetch(u_textures[pc.delta_index], b, 0);
+            if (d.a < 0.0 || !ss_finite(vec4(d.rgb, 0.0))) continue;
+            const int pick = int(d.a + 0.5);
+            const ivec2 p = b * block + ivec2(pick % block, pick / block);
+            const vec4 g = texelFetch(u_textures[pc.guide_index], p, 0);
+            if (abs(g.x - guide.x) > guide.x * SS_SAME_DEPTH) continue;
+            const vec2 offset = vec2(p - h) / float(block);
+            const float w = pow(max(dot(gbuffer_decode_normal(g.yz), n), 0.0), NORMAL_POWER) * exp(-0.5 * dot(offset, offset));
+            sum += d.rgb * w;
+            weight += w;
+        }
+    }
+    const vec3 result = weight > MIN_WEIGHT ? max(base.rgb + sum / weight, vec3(0.0)) : base.rgb;
+    imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(result, base.a));
+}

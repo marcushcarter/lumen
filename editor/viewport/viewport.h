@@ -27,6 +27,7 @@ struct ViewportView
     int debug_view = 0;
     bool culling_paused = false;
     bool gi = true;
+    int gi_rays = 3;
     bool ssr = true;
     bool stats = false;
     ViewAction action = ViewAction::MOVE;

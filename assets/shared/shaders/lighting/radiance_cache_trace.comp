@@ -58,13 +58,25 @@ const uint CELL_GLOBAL_STEPS = 24u;
 
 void main() {
     RcCellBuffer cells = pc.cache.cells;
-    const uint count = cells.count;
-    const uint budget = min(count, pc.cache.cell_budget);
+    const uint priority = cells.count;
+    const uint stable = cells.stable_count;
+    const uint threads = cells.threads;
     const uint i = gl_GlobalInvocationID.x;
-    if (i >= budget) return;
+    if (i >= threads) return;
     const uint rot = rc_hash(pc.cache.frame * 0x9e3779b9u);
-    const uint index = count <= pc.cache.cell_budget ? i : (uint(float(i) * (float(count) / float(budget))) + rot) % count;
-    const uint s = cells.list[index];
+    uint s;
+    if (priority >= threads) {
+        s = cells.list[(uint(float(i) * (float(priority) / float(threads))) + rot) % priority];
+    } else if (i < priority) {
+        s = cells.list[i];
+    } else {
+        const uint j = i - priority;
+        const uint room = threads - priority;
+        const uint k = stable <= room ? j : (uint(float(j) * (float(stable) / float(room))) + rot) % stable;
+        s = cells.list[pc.cache.mask - k];
+    }
+    const uint copy = s >> 31u;
+    s &= ~RC_COPY_BIT;
     RcUintBuffer checksums = pc.cache.checksums;
     if (!rc_live(checksums.data[s])) return;
     const vec4 anchor = pc.cache.anchors.data[s];
@@ -72,7 +84,9 @@ void main() {
     const vec3 n = rc_anchor_normal(floatBitsToUint(anchor.w));
     const uint r0 = rc_hash(s * 0x27d4eb2du ^ pc.cache.frame * 0x165667b1u);
     const uint r1 = rc_hash(r0 ^ 0x68e31da4u);
-    const vec2 u = (vec2(r0 >> 8u, r1 >> 8u) + 0.5) * (1.0 / 16777216.0);
+    const uint cell_seed = rc_hash(s * 0x9e3779b9u);
+    const vec2 cell_offset = vec2(float(cell_seed & 0xFFFFu), float(cell_seed >> 16u)) * (1.0 / 65536.0);
+    const vec2 u = fract(cell_offset + RC_R2 * float(((pc.cache.frame & 0x7FFFu) << 1u) | copy));
     const vec3 dir = ss_cosine_direction(n, u);
     g_hit_default = vec3(0.0);
     g_rc_rand = vec2(float(r0 & 0xFFu), float(r1 & 0xFFu)) * (1.0 / 256.0);
@@ -91,5 +105,13 @@ void main() {
     } else {
         incoming = sky_radiance(dir, -pc.direct_light.direction, pc.direct_light.angular_radius, false);
     }
-    rc_feed_slot(pc.cache, s, ss_clamp_luminance(incoming, RADIANCE_MAX));
+    incoming = ss_clamp_luminance(incoming, RADIANCE_MAX);
+    const RcEntry e = pc.cache.entries.data[s];
+    if (abs(e.samples) >= RC_MIN_SAMPLES) {
+        const bool settled = e.samples >= RC_SLOW_SAMPLES || (e.trend == 0.0 && e.samples > 0.0);
+        const float reference = settled ? rc_luma(e.slow) : max(rc_luma(e.slow), rc_luma(e.fast));
+        const float scale = settled ? RC_FIREFLY_SCALE : RC_FIREFLY_SCALE_ACTIVE;
+        incoming = ss_clamp_luminance(incoming, max(reference * scale, RC_FIREFLY_FLOOR));
+    }
+    rc_feed_slot(pc.cache, s, incoming);
 }

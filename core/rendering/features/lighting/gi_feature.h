@@ -21,6 +21,8 @@ struct GiFeature : Feature
     static constexpr uint32_t CELL_RAY_BUDGET = 32768;
     static constexpr uint32_t CELL_GROUP = 64;
     static constexpr uint32_t DISCOVER_RAYS = 2048;
+    static constexpr uint32_t MAX_WAKE = 16;
+    static constexpr float WAKE_RADIUS = 8.0f;
     static constexpr VkDeviceSize CELL_LIST_OFFSET = 32;
 
     struct CacheGpu {
@@ -36,10 +38,12 @@ struct GiFeature : Feature
         uint32_t cell_budget;
         float base_cell;
         float lod_scale;
-        float _pad1;
-        float _pad2;
+        float wake_radius;
+        uint32_t wake_count;
+        vec4 wake_min[MAX_WAKE];
+        vec4 wake_max[MAX_WAKE];
     };
-    static_assert(sizeof(CacheGpu) == 88, "CacheGpu must match RadianceCache");
+    static_assert(sizeof(CacheGpu) == 600, "CacheGpu must match RadianceCache");
 
     RenderGraph::Pass clear_pass;
     RenderGraph::Pass cell_trace_pass;
@@ -48,7 +52,7 @@ struct GiFeature : Feature
     RenderGraph::Pass resolve_pass;
     RenderGraph::Pass args_pass;
     RenderGraph::Pass temporal_pass;
-    RenderGraph::Pass filter_pass;
+    RenderGraph::Pass filter_pass[3];
     RenderGraph::Pass debug_pass;
     drivers::DeviceDriverVulkan::Pipeline cell_trace_pipe;
     drivers::DeviceDriverVulkan::Pipeline discover_pipe;

@@ -15,6 +15,7 @@ layout(push_constant, scalar) uniform Push {
     uint history_index;
     uint guide_index;
     uint out_slot;
+    int step;
     ivec2 half_size;
 } pc;
 
@@ -37,7 +38,7 @@ void main() {
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
             if (x == 0 && y == 0) continue;
-            const ivec2 t = h + ivec2(x, y);
+            const ivec2 t = h + ivec2(x, y) * pc.step;
             if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.half_size))) continue;
             const vec4 tap = texelFetch(u_textures[pc.history_index], t, 0);
             if (tap.a <= 0.0) continue;

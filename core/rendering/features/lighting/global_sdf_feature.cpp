@@ -236,6 +236,7 @@ void GlobalSdfFeature::_gather_items()
                 g.bounds_min = glm::min(g.bounds_min, c.bounds_min);
                 g.bounds_max = glm::max(g.bounds_max, c.bounds_max);
             }
+            g.skinned = true;
             joints.insert(joints.end(), entry.items.begin(), entry.items.end());
             skin_groups.push_back(g);
             next_cache[key] = std::move(entry);
@@ -343,24 +344,32 @@ void GlobalSdfFeature::_dirty_world(const vec3& p_min, const vec3& p_max)
     }
 }
 
-void GlobalSdfFeature::_track_groups(bool p_all_dirty)
+void GlobalSdfFeature::_track_groups(bool p_all_dirty, bool p_record)
 {
     std::unordered_map<uint64_t, Tracked> next;
     next.reserve(groups.size());
+    auto record = [&](const vec3& p_min, const vec3& p_max, bool p_skinned) {
+        if (p_record && !p_skinned) moved.push_back({ p_min, p_max });
+    };
     for (const Group& g : groups) {
         const auto it = tracked.find(g.key);
         if (it == tracked.end()) {
             _dirty_world(g.bounds_min, g.bounds_max);
+            record(g.bounds_min, g.bounds_max, g.skinned);
         } else {
             if (p_all_dirty || it->second.signature != g.signature) {
                 _dirty_world(it->second.bounds_min, it->second.bounds_max);
                 _dirty_world(g.bounds_min, g.bounds_max);
             }
+            if (it->second.signature != g.signature) record(glm::min(it->second.bounds_min, g.bounds_min), glm::max(it->second.bounds_max, g.bounds_max), g.skinned);
             tracked.erase(it);
         }
-        next[g.key] = { g.signature, g.bounds_min, g.bounds_max };
+        next[g.key] = { g.signature, g.bounds_min, g.bounds_max, g.skinned };
     }
-    for (const auto& entry : tracked) _dirty_world(entry.second.bounds_min, entry.second.bounds_max);
+    for (const auto& entry : tracked) {
+        _dirty_world(entry.second.bounds_min, entry.second.bounds_max);
+        record(entry.second.bounds_min, entry.second.bounds_max, entry.second.skinned);
+    }
     tracked = std::move(next);
 }
 
@@ -565,9 +574,9 @@ void GlobalSdfFeature::build(RenderGraph& g)
     last_group_order = order;
 
     updates.clear();
+    moved.clear();
     _update_levels(full);
-    if (full) tracked.clear();
-    _track_groups(reordered);
+    _track_groups(full || reordered, valid);
     if (full) updates.resize(LEVELS);
     _build_jobs();
     _build_near();

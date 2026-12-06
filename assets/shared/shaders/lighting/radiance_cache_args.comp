@@ -12,10 +12,15 @@ layout(push_constant, scalar) uniform Push {
 
 void main() {
     RcCellBuffer cells = pc.cache.cells;
-    const uint n = cells.append;
-    cells.count = n;
-    cells.args[0] = (min(n, pc.cache.cell_budget) + RC_CELL_GROUP - 1u) / RC_CELL_GROUP;
+    const uint stable = min(cells.stable_append, pc.cache.mask + 1u);
+    const uint priority = min(cells.append, pc.cache.mask + 1u - stable);
+    const uint threads = min(priority + stable, pc.cache.cell_budget);
+    cells.count = priority;
+    cells.stable_count = stable;
+    cells.threads = threads;
+    cells.args[0] = (threads + RC_CELL_GROUP - 1u) / RC_CELL_GROUP;
     cells.args[1] = 1u;
     cells.args[2] = 1u;
     cells.append = 0u;
+    cells.stable_append = 0u;
 }

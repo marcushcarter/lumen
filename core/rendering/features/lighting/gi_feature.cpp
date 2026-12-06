@@ -277,29 +277,36 @@ void GiFeature::_create_passes()
         gi_written = true;
     };
 
-    filter_pass.name = "PixelGiFilter";
-    filter_pass.category = PASS_CATEGORY_GI;
-    filter_pass.setup = [](RenderGraph::Builder& b) {
-        b.create_image("GI_Filtered", _half("GI_Filtered"));
-        _read_image(b, "GI_History");
-        _read_image(b, "SS_Guide");
-        b.write_image("GI_Filtered", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-    };
-    filter_pass.execute = [this](RenderGraph::CommandList& cl) {
-        auto* in = cl.graph->image("GI_History");
-        auto* guide = cl.graph->image("SS_Guide");
-        auto* out = cl.graph->image("GI_Filtered");
-        if (!in || !guide || !out) return;
-        struct Push {
-            uint32_t history_index;
-            uint32_t guide_index;
-            uint32_t out_slot;
-            int32_t half_size[2];
-        } pc{ in->bindless_sampled, guide->bindless_sampled, out->bindless_storage, { (int32_t)std::min({ in->extent.width, guide->extent.width, out->extent.width }), (int32_t)std::min({ in->extent.height, guide->extent.height, out->extent.height }) } };
-        cl.dd->command_bind_pipeline(cl.cmd, filter_pipe);
-        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch("Pixel GI filter", _groups(pc.half_size[0], 8), _groups(pc.half_size[1], 8));
-    };
+    static constexpr const char* BLUR_IN[3] = { "GI_History", "GI_Blur", "GI_Blur2" };
+    static constexpr const char* BLUR_OUT[3] = { "GI_Blur", "GI_Blur2", "GI_Filtered" };
+    static constexpr const char* BLUR_NAMES[3] = { "PixelGiFilter0", "PixelGiFilter1", "PixelGiFilter2" };
+    for (uint32_t i = 0; i < 3; i++) {
+        RenderGraph::Pass& pass = filter_pass[i];
+        pass.name = BLUR_NAMES[i];
+        pass.category = PASS_CATEGORY_GI;
+        pass.setup = [i](RenderGraph::Builder& b) {
+            b.create_image(BLUR_OUT[i], _half(BLUR_OUT[i]));
+            _read_image(b, BLUR_IN[i]);
+            _read_image(b, "SS_Guide");
+            b.write_image(BLUR_OUT[i], VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        };
+        pass.execute = [this, i](RenderGraph::CommandList& cl) {
+            auto* in = cl.graph->image(BLUR_IN[i]);
+            auto* guide = cl.graph->image("SS_Guide");
+            auto* out = cl.graph->image(BLUR_OUT[i]);
+            if (!in || !guide || !out) return;
+            struct Push {
+                uint32_t history_index;
+                uint32_t guide_index;
+                uint32_t out_slot;
+                int32_t step;
+                int32_t half_size[2];
+            } pc{ in->bindless_sampled, guide->bindless_sampled, out->bindless_storage, (int32_t)(1u << i), { (int32_t)std::min({ in->extent.width, guide->extent.width, out->extent.width }), (int32_t)std::min({ in->extent.height, guide->extent.height, out->extent.height }) } };
+            cl.dd->command_bind_pipeline(cl.cmd, filter_pipe);
+            cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+            cl.dispatch(BLUR_NAMES[i], _groups(pc.half_size[0], 8), _groups(pc.half_size[1], 8));
+        };
+    }
 }
 
 void GiFeature::_histories_fit(RenderGraph& g)
@@ -342,7 +349,7 @@ Error GiFeature::create_resources()
     const VkDeviceSize checksums = (VkDeviceSize)CACHE_CAPACITY * sizeof(uint32_t);
     accum_offset = checksums;
     entries_offset = accum_offset + (VkDeviceSize)CACHE_CAPACITY * sizeof(uvec4);
-    anchors_offset = entries_offset + (VkDeviceSize)CACHE_CAPACITY * 32;
+    anchors_offset = entries_offset + (VkDeviceSize)CACHE_CAPACITY * 64;
     const VkDeviceSize total = anchors_offset + (VkDeviceSize)CACHE_CAPACITY * sizeof(vec4);
     cache = ctx->dd->buffer_create({ .size = total, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = true, .name = "radiance_cache" });
     LUMEN_ERR_FAIL_COND_V(!cache.buffer, Error::FAILED);
@@ -450,6 +457,17 @@ void GiFeature::build(RenderGraph& g)
     h.stale_frames = CACHE_STALE_FRAMES;
     h.base_cell = CACHE_BASE_CELL;
     h.lod_scale = CACHE_LOD_SCALE;
+    h.wake_radius = WAKE_RADIUS;
+    for (const GlobalSdfFeature::Moved& m : sdf->moved) {
+        if (h.wake_count < MAX_WAKE) {
+            h.wake_min[h.wake_count] = vec4(m.bounds_min, 0.0f);
+            h.wake_max[h.wake_count] = vec4(m.bounds_max, 0.0f);
+            h.wake_count++;
+        } else {
+            h.wake_min[MAX_WAKE - 1] = vec4(glm::min(vec3(h.wake_min[MAX_WAKE - 1]), m.bounds_min), 0.0f);
+            h.wake_max[MAX_WAKE - 1] = vec4(glm::max(vec3(h.wake_max[MAX_WAKE - 1]), m.bounds_max), 0.0f);
+        }
+    }
     std::memcpy(headers[slot].mapped, &h, sizeof(h));
 
     gi_valid = gi_written && screen_space->guide_valid;
@@ -469,7 +487,9 @@ void GiFeature::build(RenderGraph& g)
     g.add(&resolve_pass);
     g.add(&args_pass);
     g.add(&temporal_pass);
-    g.add(&filter_pass);
+    g.add(&filter_pass[0]);
+    g.add(&filter_pass[1]);
+    g.add(&filter_pass[2]);
     if (view != 0) g.add(&debug_pass);
 }
 

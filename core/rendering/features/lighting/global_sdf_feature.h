@@ -129,10 +129,17 @@ struct GlobalSdfFeature : Feature
         vec3 bounds_min;
         vec3 bounds_max;
         uint32_t count;
+        bool skinned;
     };
 
     struct Tracked {
         uint64_t signature;
+        vec3 bounds_min;
+        vec3 bounds_max;
+        bool skinned;
+    };
+
+    struct Moved {
         vec3 bounds_min;
         vec3 bounds_max;
     };
@@ -176,6 +183,7 @@ struct GlobalSdfFeature : Feature
     std::vector<uint32_t> near_offsets;
     std::vector<uint32_t> near_entries;
     std::unordered_map<uint64_t, Tracked> tracked;
+    std::vector<Moved> moved;
     std::unordered_map<uint64_t, SkinCache> skin_cache;
     uint64_t frame_counter = 0;
     ivec3 level_origin[LEVELS] = {};
@@ -195,7 +203,7 @@ struct GlobalSdfFeature : Feature
     void _assign_items();
     void _update_levels(bool p_full);
     void _dirty_world(const vec3& p_min, const vec3& p_max);
-    void _track_groups(bool p_all_dirty);
+    void _track_groups(bool p_all_dirty, bool p_record);
     void _build_jobs();
     void _build_near();
 

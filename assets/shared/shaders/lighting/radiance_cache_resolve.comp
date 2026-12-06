@@ -10,6 +10,31 @@ layout(push_constant, scalar) uniform Push {
     RadianceCache cache;
 } pc;
 
+bool in_wake(vec3 p_world) {
+    const float r = pc.cache.wake_radius;
+    for (uint b = 0u; b < pc.cache.wake_count; b++) {
+        if (all(greaterThanEqual(p_world, pc.cache.wake_min[b].xyz - r)) && all(lessThanEqual(p_world, pc.cache.wake_max[b].xyz + r))) return true;
+    }
+    return false;
+}
+
+void wake_neighbours(vec4 p_anchor) {
+    const uint packed = floatBitsToUint(p_anchor.w);
+    const uint level = rc_anchor_level(packed);
+    const vec3 n = rc_anchor_normal(packed);
+    const float size = rc_cell_size(pc.cache, level);
+    RcAccumBuffer accum = pc.cache.accum;
+    for (uint k = 0u; k < 6u; k++) {
+        vec3 offset = vec3(0.0);
+        offset[k >> 1u] = (k & 1u) != 0u ? -size : size;
+        uint h;
+        uint check;
+        rc_key(pc.cache, p_anchor.xyz + offset, n, level, h, check);
+        const uint s = rc_find(pc.cache, h, check);
+        if (s != RC_NONE) atomicOr(accum.data[s].w, RC_WAKE_FLAG);
+    }
+}
+
 void main() {
     const uint i = gl_GlobalInvocationID.x;
     if (i > pc.cache.mask) return;
@@ -25,33 +50,91 @@ void main() {
     const vec4 anchor = pc.cache.anchors.data[i];
     const bool keep = rc_anchor_level(floatBitsToUint(anchor.w)) >= RC_KEEP_LEVEL && distance(anchor.xyz, pc.cache.camera.xyz) < RC_KEEP_DISTANCE;
     if (!keep && pc.cache.frame - e.last_seen > pc.cache.stale_frames) {
-        entries.data[i] = RcEntry(vec3(0.0), 0.0, vec3(0.0), 0u);
+        entries.data[i] = RcEntry(vec3(0.0), 0.0, vec3(0.0), 0u, vec3(0.0), 0.0, 0.0, 0.0, 0.0, 0.0);
         accum.data[i] = uvec4(0u);
         checksums.data[i] = RC_TOMB;
         return;
     }
     const uvec4 a = accum.data[i];
-    if (a.w > 0u) {
-        const float n = float(a.w);
-        const vec3 value = vec3(a.xyz) / (RC_ACCUM_SCALE * n);
-        const float total = e.samples + n;
-        e.slow = mix(e.slow, value, n / min(total, RC_SLOW_SAMPLES + n));
-        e.fast = mix(e.fast, value, n / min(total, RC_FAST_SAMPLES + n));
-        e.samples = min(total, RC_SLOW_SAMPLES);
-        const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
-        const float slow_l = dot(e.slow, luma);
-        const float fast_l = dot(e.fast, luma);
-        if (e.samples > RC_FAST_SAMPLES && abs(fast_l - slow_l) > max(slow_l, fast_l) * RC_CHANGE_REL + RC_CHANGE_ABS) {
-            e.samples = max(e.samples * RC_CHANGE_DROP, RC_FAST_SAMPLES);
-        }
-        entries.data[i] = e;
-        accum.data[i] = uvec4(0u);
+    const bool flagged = (a.w & RC_WAKE_FLAG) != 0u;
+    const uint count = a.w & ~RC_WAKE_FLAG;
+    bool dirty = false;
+    if ((flagged || in_wake(anchor.xyz)) && e.samples > 0.0) {
+        e.samples = -min(e.samples, RC_WAKE_SAMPLES);
+        dirty = true;
     }
+    bool changed = false;
+    if (count > 0u) {
+        const float n = float(count);
+        const vec3 value = vec3(a.xyz) / (RC_ACCUM_SCALE * n);
+        e.recent = value;
+        const float value_l = rc_luma(value);
+        if (e.samples < 0.0) {
+            e.slow = value;
+            e.fast = value;
+            e.moment = value_l * value_l;
+            e.slow_low = value_l;
+            e.fast_low = value_l;
+            e.moment_low = value_l * value_l;
+            e.trend = RC_TREND_BOTH;
+            e.samples = n;
+        } else {
+            const float low = min(value_l, rc_luma(e.slow));
+            const float total = e.samples + n;
+            const float slow_w = n / min(total, RC_SLOW_SAMPLES + n);
+            const float fast_w = n / min(total, RC_FAST_SAMPLES + n);
+            e.slow = mix(e.slow, value, slow_w);
+            e.fast = mix(e.fast, value, fast_w);
+            e.moment = mix(e.moment, value_l * value_l, slow_w);
+            e.slow_low = mix(e.slow_low, low, slow_w);
+            e.fast_low = mix(e.fast_low, low, fast_w);
+            e.moment_low = mix(e.moment_low, low * low, slow_w);
+            e.samples = min(total, RC_SLOW_SAMPLES);
+        }
+        const float slow_l = rc_luma(e.slow);
+        const float fast_l = rc_luma(e.fast);
+        const float noise = RC_CHANGE_SIGMA * sqrt(max(e.moment - slow_l * slow_l, 0.0) / RC_FAST_SAMPLES);
+        const float noise_low = RC_DARK_SIGMA * sqrt(max(e.moment_low - e.slow_low * e.slow_low, 0.0));
+        const bool darker = e.slow_low - e.fast_low > e.slow_low * RC_DARK_REL + RC_CHANGE_ABS + noise_low;
+        const bool brighter = fast_l - slow_l > fast_l * RC_CHANGE_REL + RC_CHANGE_ABS + noise;
+        if (e.samples > RC_FAST_SAMPLES && (darker || brighter)) {
+            e.samples = max(e.samples * RC_CHANGE_DROP, RC_FAST_SAMPLES);
+            if (e.trend != RC_TREND_BOTH) e.trend = darker ? -1.0 : 1.0;
+            changed = true;
+        }
+        if (e.samples >= RC_SLOW_SAMPLES) e.trend = 0.0;
+        const float keep = 1.0 - RC_FOLLOW_BAND;
+        const bool fall = e.trend < 0.0 || e.trend == RC_TREND_BOTH;
+        float scale = 1.0;
+        if (fall && e.slow_low > 0.0 && e.fast_low < e.slow_low * keep) scale = e.fast_low / (e.slow_low * keep);
+        else if (e.trend > 0.0 && slow_l > 0.0 && slow_l < fast_l * keep) scale = fast_l * keep / slow_l;
+        if (scale != 1.0) {
+            e.slow *= scale;
+            e.slow_low *= scale;
+            e.moment *= scale * scale;
+            e.moment_low *= scale * scale;
+        } else if (slow_l <= 0.0 && fast_l > RC_CHANGE_ABS) {
+            e.slow = e.fast;
+            e.slow_low = e.fast_low;
+            e.moment = fast_l * fast_l;
+            e.moment_low = e.fast_low * e.fast_low;
+        }
+        dirty = true;
+    }
+    if (dirty) entries.data[i] = e;
+    if (count > 0u || flagged) accum.data[i] = uvec4(0u);
+    if (changed) wake_neighbours(anchor);
     if (e.samples >= RC_SLOW_SAMPLES) {
         const uint level = rc_anchor_level(floatBitsToUint(anchor.w));
         const uint period = level >= RC_COARSE_LEVEL ? RC_STABLE_COARSE_PERIOD : RC_STABLE_PERIOD;
         if (((i ^ rc_hash(i)) + pc.cache.frame) % period != 0u) return;
+        RcCellBuffer stable = pc.cache.cells;
+        stable.list[pc.cache.mask - atomicAdd(stable.stable_append, 1u)] = i;
+        return;
     }
     RcCellBuffer cells = pc.cache.cells;
-    cells.list[atomicAdd(cells.append, 1u)] = i;
+    const uint copies = e.samples < RC_REACT_SAMPLES ? 2u : 1u;
+    const uint base = atomicAdd(cells.append, copies);
+    if (base <= pc.cache.mask) cells.list[base] = i;
+    if (copies > 1u && base + 1u < (pc.cache.mask + 1u) / 2u) cells.list[base + 1u] = i | RC_COPY_BIT;
 }

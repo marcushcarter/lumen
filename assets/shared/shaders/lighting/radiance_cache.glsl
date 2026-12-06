@@ -12,13 +12,27 @@ const uint RC_PROBES = 8u;
 const float RC_LEVEL_MAX = 10.0;
 const float RC_ACCUM_SCALE = 256.0;
 const float RC_SLOW_SAMPLES = 128.0;
-const float RC_FAST_SAMPLES = 16.0;
-const float RC_CHANGE_REL = 0.35;
-const float RC_CHANGE_ABS = 0.02;
+const float RC_FAST_SAMPLES = 4.0;
+const float RC_FOLLOW_BAND = 0.15;
+const float RC_REACT_SAMPLES = 16.0;
+const uint RC_COPY_BIT = 0x80000000u;
+const float RC_WAKE_SAMPLES = 4.0;
+const uint RC_WAKE_FLAG = 0x80000000u;
+const float RC_CHANGE_REL = 0.5;
+const float RC_CHANGE_ABS = 0.005;
+const float RC_DARK_REL = 0.35;
+const float RC_DARK_SIGMA = 0.5;
 const float RC_CHANGE_DROP = 0.5;
+const float RC_CHANGE_SIGMA = 3.0;
+const float RC_TREND_BOTH = 2.0;
 const uint RC_STABLE_PERIOD = 4u;
 const uint RC_CUBE_LEVELS = 2u;
 const float RC_SMOOTH_MIN_WEIGHT = 0.05;
+const float RC_TENT_RADIUS = 1.5;
+const float RC_FIREFLY_SCALE = 4.0;
+const float RC_FIREFLY_SCALE_ACTIVE = 8.0;
+const float RC_FIREFLY_FLOOR = 0.25;
+const vec2 RC_R2 = vec2(0.7548776662, 0.5698402910);
 const float RC_SEED_SAMPLES = 4.0;
 const uint RC_KEEP_LEVEL = 3u;
 const float RC_KEEP_DISTANCE = 100.0;
@@ -29,11 +43,21 @@ const uint RC_FEED_LEVELS = 4u;
 const uint RC_TOUCH_LEVELS = 5u;
 const uint RC_CELL_GROUP = 64u;
 
+float rc_luma(vec3 p_c) {
+    return dot(p_c, vec3(0.2126, 0.7152, 0.0722));
+}
+
 struct RcEntry {
     vec3 slow;
     float samples;
     vec3 fast;
     uint last_seen;
+    vec3 recent;
+    float moment;
+    float slow_low;
+    float fast_low;
+    float trend;
+    float moment_low;
 };
 
 layout(buffer_reference, scalar) coherent buffer RcUintBuffer { uint data[]; };
@@ -44,7 +68,9 @@ layout(buffer_reference, scalar) coherent buffer RcCellBuffer {
     uint args[3];
     uint count;
     uint append;
-    uint _pad[3];
+    uint stable_count;
+    uint stable_append;
+    uint threads;
     uint list[];
 };
 
@@ -61,8 +87,10 @@ layout(buffer_reference, scalar) readonly buffer RadianceCache {
     uint cell_budget;
     float base_cell;
     float lod_scale;
-    float _pad1;
-    float _pad2;
+    float wake_radius;
+    uint wake_count;
+    vec4 wake_min[16];
+    vec4 wake_max[16];
 };
 
 uint rc_hash(uint p_x) {
@@ -182,7 +210,7 @@ vec3 rc_jitter(RadianceCache p_c, vec3 p_world, vec3 p_n, vec2 p_rand) {
     return p_world + (t * (p_rand.x - 0.5) + b * (p_rand.y - 0.5)) * size;
 }
 
-float rc_fetch(RadianceCache p_c, vec3 p_world, vec3 p_n, uint p_level, bool p_fast, out vec3 r_radiance) {
+float rc_fetch(RadianceCache p_c, vec3 p_world, vec3 p_n, uint p_level, bool p_recent, out vec3 r_radiance) {
     uint h;
     uint check;
     rc_key(p_c, p_world, p_n, p_level, h, check);
@@ -190,14 +218,14 @@ float rc_fetch(RadianceCache p_c, vec3 p_world, vec3 p_n, uint p_level, bool p_f
     r_radiance = vec3(0.0);
     if (s == RC_NONE) return 0.0;
     RcEntryBuffer entries = p_c.entries;
-    const float samples = entries.data[s].samples;
+    const float samples = abs(entries.data[s].samples);
     if (samples < RC_MIN_SAMPLES) return 0.0;
-    r_radiance = p_fast ? entries.data[s].fast : entries.data[s].slow;
+    r_radiance = p_recent ? entries.data[s].recent : entries.data[s].slow;
     return samples;
 }
 
-float rc_fetch_level(RadianceCache p_c, vec3 p_world, vec3 p_n, vec3 p_t, vec3 p_b, uint p_level, bool p_fast, out vec3 r_radiance) {
-    const float own = rc_fetch(p_c, p_world, p_n, p_level, p_fast, r_radiance);
+float rc_fetch_level(RadianceCache p_c, vec3 p_world, vec3 p_n, vec3 p_t, vec3 p_b, uint p_level, bool p_recent, out vec3 r_radiance) {
+    const float own = rc_fetch(p_c, p_world, p_n, p_level, p_recent, r_radiance);
     if (own > 0.0) return own;
     const float size = rc_cell_size(p_c, p_level);
     vec3 sum = vec3(0.0);
@@ -205,22 +233,22 @@ float rc_fetch_level(RadianceCache p_c, vec3 p_world, vec3 p_n, vec3 p_t, vec3 p
     float count = 0.0;
     vec3 v;
     float n;
-    n = rc_fetch(p_c, p_world + p_t * size, p_n, p_level, p_fast, v); if (n > 0.0) { sum += v; samples += n; count += 1.0; }
-    n = rc_fetch(p_c, p_world - p_t * size, p_n, p_level, p_fast, v); if (n > 0.0) { sum += v; samples += n; count += 1.0; }
-    n = rc_fetch(p_c, p_world + p_b * size, p_n, p_level, p_fast, v); if (n > 0.0) { sum += v; samples += n; count += 1.0; }
-    n = rc_fetch(p_c, p_world - p_b * size, p_n, p_level, p_fast, v); if (n > 0.0) { sum += v; samples += n; count += 1.0; }
+    n = rc_fetch(p_c, p_world + p_t * size, p_n, p_level, p_recent, v); if (n > 0.0) { sum += v; samples += n; count += 1.0; }
+    n = rc_fetch(p_c, p_world - p_t * size, p_n, p_level, p_recent, v); if (n > 0.0) { sum += v; samples += n; count += 1.0; }
+    n = rc_fetch(p_c, p_world + p_b * size, p_n, p_level, p_recent, v); if (n > 0.0) { sum += v; samples += n; count += 1.0; }
+    n = rc_fetch(p_c, p_world - p_b * size, p_n, p_level, p_recent, v); if (n > 0.0) { sum += v; samples += n; count += 1.0; }
     if (count <= 0.0) return 0.0;
     r_radiance = sum / count;
     return samples / count;
 }
 
-bool rc_lookup_at(RadianceCache p_c, vec3 p_world, vec3 p_n, uint p_level, bool p_fast, out vec3 r_radiance) {
+bool rc_lookup_at(RadianceCache p_c, vec3 p_world, vec3 p_n, uint p_level, bool p_recent, out vec3 r_radiance) {
     const vec3 up = abs(p_n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     const vec3 t = normalize(cross(up, p_n));
     const vec3 b = cross(p_n, t);
-    if (rc_fetch_level(p_c, p_world, p_n, t, b, p_level, p_fast, r_radiance) > 0.0) return true;
+    if (rc_fetch_level(p_c, p_world, p_n, t, b, p_level, p_recent, r_radiance) > 0.0) return true;
     for (uint l = p_level + 1u; l < p_level + RC_FEED_LEVELS; l++) {
-        if (rc_fetch(p_c, p_world, p_n, l, p_fast, r_radiance) > 0.0) return true;
+        if (rc_fetch(p_c, p_world, p_n, l, p_recent, r_radiance) > 0.0) return true;
     }
     for (uint l = p_level + 1u; l <= p_level + RC_CUBE_LEVELS; l++) {
         vec3 sum = vec3(0.0);
@@ -229,7 +257,7 @@ bool rc_lookup_at(RadianceCache p_c, vec3 p_world, vec3 p_n, uint p_level, bool 
             vec3 e = vec3(0.0);
             e[axis >> 1u] = (axis & 1u) != 0u ? -1.0 : 1.0;
             vec3 v;
-            if (rc_fetch(p_c, p_world, e, l, p_fast, v) <= 0.0) continue;
+            if (rc_fetch(p_c, p_world, e, l, p_recent, v) <= 0.0) continue;
             const float w = max(dot(p_n, e), 0.0) + RC_CUBE_FLOOR;
             sum += v * w;
             wsum += w;
@@ -243,43 +271,45 @@ bool rc_lookup_at(RadianceCache p_c, vec3 p_world, vec3 p_n, uint p_level, bool 
     return false;
 }
 
-bool rc_lookup_smooth(RadianceCache p_c, vec3 p_world, vec3 p_n, uint p_level, bool p_fast, out vec3 r_radiance) {
+bool rc_lookup_smooth(RadianceCache p_c, vec3 p_world, vec3 p_n, uint p_level, bool p_recent, out vec3 r_radiance) {
     const vec3 a = abs(p_n);
     const uint major = a.x >= a.y && a.x >= a.z ? 0u : (a.y >= a.z ? 1u : 2u);
     const uint u = (major + 1u) % 3u;
     const uint v = (major + 2u) % 3u;
     const float size = rc_cell_size(p_c, p_level);
-    const vec2 g = vec2(p_world[u], p_world[v]) / size - 0.5;
+    const vec2 g = vec2(p_world[u], p_world[v]) / size;
     const vec2 base = floor(g);
-    const vec2 f = g - base;
     vec3 sum = vec3(0.0);
     float wsum = 0.0;
-    for (uint c = 0u; c < 4u; c++) {
-        const vec2 corner = vec2(float(c & 1u), float(c >> 1u));
-        const vec2 w2 = mix(1.0 - f, f, corner);
-        const float w = w2.x * w2.y;
-        if (w <= 0.0) continue;
-        vec3 pos = p_world;
-        pos[u] = (base.x + corner.x + 0.5) * size;
-        pos[v] = (base.y + corner.y + 0.5) * size;
-        vec3 value;
-        if (rc_fetch(p_c, pos, p_n, p_level, p_fast, value) <= 0.0) continue;
-        sum += value * w;
-        wsum += w;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            const vec2 cell = base + vec2(float(x), float(y));
+            const vec2 d = abs(g - (cell + 0.5));
+            const vec2 w2 = max(1.0 - d / RC_TENT_RADIUS, 0.0);
+            const float w = w2.x * w2.y;
+            if (w <= 0.0) continue;
+            vec3 pos = p_world;
+            pos[u] = (cell.x + 0.5) * size;
+            pos[v] = (cell.y + 0.5) * size;
+            vec3 value;
+            if (rc_fetch(p_c, pos, p_n, p_level, p_recent, value) <= 0.0) continue;
+            sum += value * w;
+            wsum += w;
+        }
     }
     if (wsum > RC_SMOOTH_MIN_WEIGHT) {
         r_radiance = sum / wsum;
         return true;
     }
-    return rc_lookup_at(p_c, p_world, p_n, p_level, p_fast, r_radiance);
+    return rc_lookup_at(p_c, p_world, p_n, p_level, p_recent, r_radiance);
 }
 
-bool rc_lookup(RadianceCache p_c, vec3 p_world, vec3 p_n, bool p_fast, out vec3 r_radiance) {
-    return rc_lookup_at(p_c, p_world, p_n, rc_level(p_c, p_world), p_fast, r_radiance);
+bool rc_lookup(RadianceCache p_c, vec3 p_world, vec3 p_n, bool p_recent, out vec3 r_radiance) {
+    return rc_lookup_at(p_c, p_world, p_n, rc_level(p_c, p_world), p_recent, r_radiance);
 }
 
-bool rc_lookup_dither(RadianceCache p_c, vec3 p_world, vec3 p_n, float p_rand, bool p_fast, out vec3 r_radiance) {
-    return rc_lookup_smooth(p_c, p_world, p_n, rc_level_dither(p_c, p_world, p_rand), p_fast, r_radiance);
+bool rc_lookup_dither(RadianceCache p_c, vec3 p_world, vec3 p_n, float p_rand, bool p_recent, out vec3 r_radiance) {
+    return rc_lookup_smooth(p_c, p_world, p_n, rc_level_dither(p_c, p_world, p_rand), p_recent, r_radiance);
 }
 
 void rc_touch_level(RadianceCache p_c, vec3 p_world, vec3 p_n, uint p_level) {
@@ -292,7 +322,7 @@ void rc_touch_level(RadianceCache p_c, vec3 p_world, vec3 p_n, uint p_level) {
     RcEntryBuffer entries = p_c.entries;
     if (created) {
         vec3 seed;
-        if (rc_lookup_at(p_c, p_world, p_n, min(p_level + 1u, uint(RC_LEVEL_MAX)), false, seed)) entries.data[s] = RcEntry(seed, RC_SEED_SAMPLES, seed, p_c.frame);
+        if (rc_lookup_at(p_c, p_world, p_n, min(p_level + 1u, uint(RC_LEVEL_MAX)), false, seed)) entries.data[s] = RcEntry(seed, RC_SEED_SAMPLES, seed, p_c.frame, seed, rc_luma(seed) * rc_luma(seed), rc_luma(seed), rc_luma(seed), 0.0, rc_luma(seed) * rc_luma(seed));
         else entries.data[s].last_seen = p_c.frame;
     } else {
         entries.data[s].last_seen = p_c.frame;

@@ -1,0 +1,116 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+#include "lighting/ss_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    uint sample_index;
+    uint guide_index;
+    uint prev_guide_index;
+    uint prev_history_index;
+    uint motion_index;
+    uint history_slot;
+    uint flags;
+    ivec2 full_size;
+    ivec2 half_size;
+} pc;
+
+const uint FLAG_HISTORY = 1u << 0u;
+const float AO_FRAMES = 16.0;
+const float AO_CLAMP_PAD = 0.05;
+const float NORMAL_POWER = 8.0;
+const float REPROJECT_TOLERANCE = 0.02;
+const float GRAZING_MIN = 0.1;
+const float MIN_WEIGHT = 0.05;
+
+bool history_at(vec2 p_prev_uv, float p_expected, float p_tolerance, vec3 p_n, out vec2 r_history) {
+    r_history = vec2(0.0);
+    if (any(lessThan(p_prev_uv, vec2(0.0))) || any(greaterThanEqual(p_prev_uv, vec2(1.0)))) return false;
+    const vec2 hq = p_prev_uv * vec2(pc.full_size) * 0.5 - 0.5;
+    const ivec2 base = ivec2(floor(hq));
+    const vec2 f = hq - vec2(base);
+    const vec4 bilinear = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    const ivec2 offsets[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
+    float weight = 0.0;
+    for (int i = 0; i < 4; i++) {
+        const ivec2 t = base + offsets[i];
+        if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.half_size))) continue;
+        const vec4 g = texelFetch(u_textures[pc.prev_guide_index], t, 0);
+        if (g.x == SS_DEPTH_SKY) continue;
+        if (abs(g.x - p_expected) > p_expected * p_tolerance || dot(gbuffer_decode_normal(g.yz), p_n) < SS_SAME_NORMAL) continue;
+        const vec4 c = texelFetch(u_textures[pc.prev_history_index], t, 0);
+        if (c.a <= 0.0 || !ss_finite(c)) continue;
+        r_history += vec2(c.r, c.a) * bilinear[i];
+        weight += bilinear[i];
+    }
+    if (weight <= MIN_WEIGHT) return false;
+    r_history /= weight;
+    return true;
+}
+
+void main() {
+    const ivec2 h = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(h, pc.half_size))) return;
+    const vec4 guide = texelFetch(u_textures[pc.guide_index], h, 0);
+    if (guide.x == SS_DEPTH_SKY) {
+        imageStore(u_storage_rgba16f[pc.history_slot], h, vec4(1.0, 1.0, 1.0, 0.0));
+        return;
+    }
+    const vec3 n = gbuffer_decode_normal(guide.yz);
+    float sum = 0.0;
+    float wsum = 0.0;
+    float lo = 1.0;
+    float hi = 0.0;
+    const ivec2 TAPS[5] = ivec2[5](ivec2(0, 0), ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+    for (int k = 0; k < 5; k++) {
+        const ivec2 t = h + TAPS[k];
+        if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.half_size))) continue;
+        const vec4 s = texelFetch(u_textures[pc.sample_index], t, 0);
+        if (s.a <= 0.0) continue;
+        const vec4 g = texelFetch(u_textures[pc.guide_index], t, 0);
+        if (abs(g.x - guide.x) > guide.x * SS_SAME_DEPTH) continue;
+        const float w = pow(max(dot(gbuffer_decode_normal(g.yz), n), 0.0), NORMAL_POWER);
+        if (w <= 0.0) continue;
+        sum += s.r * w;
+        wsum += w;
+        lo = min(lo, s.r);
+        hi = max(hi, s.r);
+    }
+    if (wsum <= 0.0) {
+        imageStore(u_storage_rgba16f[pc.history_slot], h, vec4(1.0, 1.0, 1.0, 0.0));
+        return;
+    }
+    const float current = sum / wsum;
+    vec2 history = vec2(0.0);
+    bool found = false;
+    if ((pc.flags & FLAG_HISTORY) != 0u) {
+        const ivec2 pg = ss_guide_pixel(h, guide.w, pc.full_size);
+        const vec2 uv = (vec2(pg) + 0.5) / vec2(pc.full_size);
+        const vec2 prev_uv = uv - texelFetch(u_textures[pc.motion_index], pg, 0).rg;
+        const vec3 cam = pc.camera.position.xyz;
+        const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), pg, guide.x, pc.full_size);
+        const float expected = (pc.camera.prev_view_proj * vec4(pos, 1.0)).w;
+        const float tolerance = REPROJECT_TOLERANCE / max(abs(dot(n, normalize(cam - pos))), GRAZING_MIN);
+        if (expected > 0.0) found = history_at(prev_uv, expected, tolerance, n, history);
+    }
+    float ao = current;
+    float frames = 1.0;
+    if (found) {
+        frames = min(history.y + 1.0, AO_FRAMES);
+        ao = mix(clamp(history.x, lo - AO_CLAMP_PAD, hi + AO_CLAMP_PAD), current, 1.0 / frames);
+    }
+    ao = clamp(ao, 0.0, 1.0);
+    imageStore(u_storage_rgba16f[pc.history_slot], h, vec4(ao, ao, ao, frames));
+}

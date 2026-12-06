@@ -8,6 +8,7 @@ static constexpr uint32_t FLAG_HISTORY = 1u << 0;
 static constexpr uint32_t FLAG_REFLECTION = 1u << 1;
 static constexpr const char* GUIDE_NAMES[2] = { "SS_Guide", "SS_GuidePrev" };
 static constexpr const char* RF_HISTORY_NAMES[2] = { "SS_RfHistory", "SS_RfHistoryPrev" };
+static constexpr const char* AO_HISTORY_NAMES[2] = { "SS_AoHistory", "SS_AoHistoryPrev" };
 static constexpr VkPipelineStageFlags2 COMPUTE = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 
 static void _read_compute(RenderGraph::Builder& b, const char* p_name)
@@ -199,6 +200,66 @@ void ScreenSpaceFeature::_create_passes()
         cl.dispatch("SSR filter", _groups(pc.half_size[0]), _groups(pc.half_size[1]));
     };
 
+    ao_trace_pass.name = "SsAoTrace";
+    ao_trace_pass.category = PASS_CATEGORY_GI;
+    ao_trace_pass.setup = [](RenderGraph::Builder& b) {
+        b.create_image("SS_AoSample", _half("SS_AoSample"));
+        _read_compute(b, GUIDE_NAMES[0]);
+        b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+        _write_compute(b, "SS_AoSample");
+    };
+    ao_trace_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* guide_img = cl.graph->image(GUIDE_NAMES[0]);
+        auto* out = cl.graph->image("SS_AoSample");
+        auto* camera = cl.graph->buffer("Camera");
+        if (!guide_img || !out || !camera) return;
+        struct Push {
+            VkDeviceAddress camera;
+            uint32_t guide_index;
+            uint32_t out_slot;
+            uint32_t frame;
+            int32_t full_size[2];
+            int32_t half_size[2];
+        } pc{ camera->device_address, guide_img->bindless_sampled, out->bindless_storage, frame, { (int32_t)cl.graph->width, (int32_t)cl.graph->height }, { _min_width({ guide_img, out }), _min_height({ guide_img, out }) } };
+        cl.dd->command_bind_pipeline(cl.cmd, ao_trace_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("SSAO trace", _groups(pc.half_size[0]), _groups(pc.half_size[1]));
+    };
+
+    ao_temporal_pass.name = "SsAoTemporal";
+    ao_temporal_pass.category = PASS_CATEGORY_GI;
+    ao_temporal_pass.setup = [](RenderGraph::Builder& b) {
+        for (const char* name : { "SS_AoSample", GUIDE_NAMES[0], GUIDE_NAMES[1], AO_HISTORY_NAMES[1], "G_Motion" }) _read_compute(b, name);
+        b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+        _write_compute(b, AO_HISTORY_NAMES[0]);
+    };
+    ao_temporal_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* sample = cl.graph->image("SS_AoSample");
+        auto* guide_img = cl.graph->image(GUIDE_NAMES[0]);
+        auto* prev_guide = cl.graph->image(GUIDE_NAMES[1]);
+        auto* prev_history = cl.graph->image(AO_HISTORY_NAMES[1]);
+        auto* motion = cl.graph->image("G_Motion");
+        auto* out = cl.graph->image(AO_HISTORY_NAMES[0]);
+        auto* camera = cl.graph->buffer("Camera");
+        if (!sample || !guide_img || !prev_guide || !prev_history || !motion || !out || !camera) return;
+        struct Push {
+            VkDeviceAddress camera;
+            uint32_t sample_index;
+            uint32_t guide_index;
+            uint32_t prev_guide_index;
+            uint32_t prev_history_index;
+            uint32_t motion_index;
+            uint32_t history_slot;
+            uint32_t flags;
+            int32_t full_size[2];
+            int32_t half_size[2];
+        } pc{ camera->device_address, sample->bindless_sampled, guide_img->bindless_sampled, prev_guide->bindless_sampled, prev_history->bindless_sampled, motion->bindless_sampled, out->bindless_storage, (ao_valid && guide_valid && ctx->frame->hiz_history_valid) ? FLAG_HISTORY : 0u, { (int32_t)cl.graph->width, (int32_t)cl.graph->height }, { _min_width({ sample, guide_img, out }), _min_height({ sample, guide_img, out }) } };
+        cl.dd->command_bind_pipeline(cl.cmd, ao_temporal_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("SSAO temporal", _groups(pc.half_size[0]), _groups(pc.half_size[1]));
+        ao_written = true;
+    };
+
     capture_pass.name = "SsCapture";
     capture_pass.category = PASS_CATEGORY_GI;
     capture_pass.never_cull = true;
@@ -249,8 +310,9 @@ void ScreenSpaceFeature::_histories_fit(RenderGraph& g)
         for (uint32_t i = 0; i < 2; i++) {
             make(guide[i], "ss_guide", w, h);
             make(rf_history[i], "ss_rf_history", w, h);
+            make(ao_history[i], "ss_ao_history", w, h);
         }
-        rf_written = rf_valid = guide_written = false;
+        rf_written = rf_valid = guide_written = ao_written = ao_valid = false;
     }
     if (!full_ok) {
         make(prev_color, "ss_prev_color", g.width, g.height);
@@ -284,25 +346,27 @@ Error ScreenSpaceFeature::create_pipelines()
     temporal_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SS_TEMPORAL_COMP", "lighting/ss_temporal.comp");
     filter_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SS_FILTER_COMP", "lighting/ss_filter.comp");
     capture_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SS_CAPTURE_COMP", "lighting/ss_capture.comp");
+    ao_trace_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SS_AO_TRACE_COMP", "lighting/ss_ao_trace.comp");
+    ao_temporal_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SS_AO_TEMPORAL_COMP", "lighting/ss_ao_temporal.comp");
     return Error::OK;
 }
 
 void ScreenSpaceFeature::destroy_resources()
 {
-    for (drivers::DeviceDriverVulkan::Pipeline* p : { &guide_pipe, &rf_trace_pipe, &temporal_pipe, &filter_pipe, &capture_pipe }) {
+    for (drivers::DeviceDriverVulkan::Pipeline* p : { &guide_pipe, &rf_trace_pipe, &temporal_pipe, &filter_pipe, &capture_pipe, &ao_trace_pipe, &ao_temporal_pipe }) {
         ctx->dd->pipeline_free(*p);
         *p = {};
     }
     _collect(0, true);
     for (uint32_t i = 0; i < 2; i++) {
-        for (drivers::DeviceDriverVulkan::Image* img : { &guide[i], &rf_history[i] }) {
+        for (drivers::DeviceDriverVulkan::Image* img : { &guide[i], &rf_history[i], &ao_history[i] }) {
             if (img->image) ctx->dd->image_free(*img);
             *img = {};
         }
     }
     if (prev_color.image) ctx->dd->image_free(prev_color);
     prev_color = {};
-    rf_written = rf_valid = guide_written = captured = color_ready = active = false;
+    rf_written = rf_valid = guide_written = captured = color_ready = active = ao_written = ao_valid = false;
 }
 
 void ScreenSpaceFeature::build(RenderGraph& g)
@@ -310,20 +374,21 @@ void ScreenSpaceFeature::build(RenderGraph& g)
     active = false;
     rf_active = false;
     FrameData* f = ctx->frame;
-    if (!f || !f->lit || !(rf_enabled || gi_guide) || !g.image_resource("G_Depth") || !g.image_resource("G_Normal") || !g.image_resource("G_Motion") || !g.image_resource("G_Surface") || g.width == 0 || g.height == 0) {
-        rf_written = guide_written = captured = false;
+    if (!f || !f->lit || !(rf_enabled || gi_guide || ao_enabled) || !g.image_resource("G_Depth") || !g.image_resource("G_Normal") || !g.image_resource("G_Motion") || !g.image_resource("G_Surface") || g.width == 0 || g.height == 0) {
+        rf_written = guide_written = captured = ao_written = false;
         return;
     }
     _collect(g.epoch, false);
     _histories_fit(g);
-    if (!guide[0].image || !rf_history[0].image || !prev_color.image || !guide_pipe.pipeline || !rf_trace_pipe.pipeline || !temporal_pipe.pipeline || !filter_pipe.pipeline || !capture_pipe.pipeline) {
-        rf_written = guide_written = captured = false;
+    if (!guide[0].image || !rf_history[0].image || !ao_history[0].image || !prev_color.image || !guide_pipe.pipeline || !rf_trace_pipe.pipeline || !temporal_pipe.pipeline || !filter_pipe.pipeline || !capture_pipe.pipeline || !ao_trace_pipe.pipeline || !ao_temporal_pipe.pipeline) {
+        rf_written = guide_written = captured = ao_written = false;
         return;
     }
 
     rf_valid = rf_written && guide_written;
     guide_valid = guide_written;
-    rf_written = guide_written = false;
+    ao_valid = ao_written && guide_written;
+    rf_written = guide_written = ao_written = false;
     color_ready = captured;
     captured = false;
     active = true;
@@ -334,9 +399,14 @@ void ScreenSpaceFeature::build(RenderGraph& g)
         const uint32_t slot = parity ^ i;
         g.import_image(GUIDE_NAMES[i], &guide[slot], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
         g.import_image(RF_HISTORY_NAMES[i], &rf_history[slot], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
+        if (ao_enabled) g.import_image(AO_HISTORY_NAMES[i], &ao_history[slot], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
     }
     g.import_image("PrevSceneColor", &prev_color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
     g.add(&guide_pass);
+    if (ao_enabled) {
+        g.add(&ao_trace_pass);
+        g.add(&ao_temporal_pass);
+    }
     if (!rf_enabled) {
         captured = color_ready = false;
         return;

@@ -1,0 +1,86 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+#include "lighting/ss_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    uint guide_index;
+    uint out_slot;
+    uint frame;
+    ivec2 full_size;
+    ivec2 half_size;
+} pc;
+
+const float AO_RADIUS = 0.75;
+const uint AO_STEPS = 3u;
+const float AO_BIAS = 0.05;
+const float AO_POWER = 2.0;
+const float AO_MIN_PIXELS = 2.0;
+const float AO_MAX_PIXELS = 96.0;
+
+vec3 view_ray(ivec2 p_pixel, vec3 p_cam, vec3 p_forward) {
+    const vec2 ndc = (vec2(p_pixel) + 0.5) * (2.0 / vec2(pc.full_size)) - 1.0;
+    const vec4 h = pc.camera.inv_view_proj * vec4(ndc, 0.5, 1.0);
+    const vec3 dir = normalize(h.xyz / h.w - p_cam);
+    return dir / max(dot(dir, p_forward), 1e-4);
+}
+
+void main() {
+    const ivec2 h = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(h, pc.half_size))) return;
+    const vec4 guide = texelFetch(u_textures[pc.guide_index], h, 0);
+    if (guide.x == SS_DEPTH_SKY) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(1.0, 1.0, 1.0, 0.0));
+        return;
+    }
+    const ivec2 pg = ss_guide_pixel(h, guide.w, pc.full_size);
+    const vec3 n = gbuffer_decode_normal(guide.yz);
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 forward = ss_camera_forward(pc.camera.inv_view_proj, cam);
+    const vec3 ray = view_ray(pg, cam, forward);
+    const vec3 ray_dx = view_ray(pg + ivec2(1, 0), cam, forward) - ray;
+    const vec3 ray_dy = view_ray(pg + ivec2(0, 1), cam, forward) - ray;
+    const vec3 pos = cam + ray * guide.x;
+    const float radius_px = min(AO_RADIUS / max(length(ray_dx) * guide.x, 1e-5), AO_MAX_PIXELS);
+    if (radius_px < AO_MIN_PIXELS) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(1.0));
+        return;
+    }
+    const float radius_half = radius_px * 0.5;
+    const vec2 rnd = ss_random(pg, pc.frame, 5u);
+    const float angle = rnd.x * SS_PI;
+    const vec2 dir = vec2(cos(angle), sin(angle));
+    float occlusion = 0.0;
+    for (int side = -1; side <= 1; side += 2) {
+        float horizon = 0.0;
+        for (uint i = 0u; i < AO_STEPS; i++) {
+            const float t = (float(i) + rnd.y) / float(AO_STEPS);
+            const ivec2 q = ivec2(vec2(h) + 0.5 + dir * float(side) * max(t * t * radius_half, 1.0));
+            if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, pc.half_size))) break;
+            const vec4 g = texelFetch(u_textures[pc.guide_index], q, 0);
+            if (g.x == SS_DEPTH_SKY) continue;
+            const vec2 dp = vec2(ss_guide_pixel(q, g.w, pc.full_size) - pg);
+            const vec3 d = cam + (ray + dp.x * ray_dx + dp.y * ray_dy) * g.x - pos;
+            const float len = length(d);
+            if (len < 1e-4) continue;
+            const float s = clamp((dot(n, d) / len - AO_BIAS) / (1.0 - AO_BIAS), 0.0, 1.0);
+            const float r = len / AO_RADIUS;
+            horizon = max(horizon, s * clamp(1.0 - r * r, 0.0, 1.0));
+        }
+        occlusion += horizon * horizon;
+    }
+    const float ao = pow(1.0 - 0.5 * occlusion, AO_POWER);
+    imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(ao, ao, ao, 1.0));
+}

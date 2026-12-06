@@ -265,6 +265,9 @@ void main() {
         const float len = length(motion_px);
         const float hue = len > 0.0 ? atan(motion_px.y, motion_px.x) / (2.0 * 3.14159265) + 0.5 : 0.0;
         color = srgb_to_linear(hsv_to_rgb(vec3(hue, 1.0, clamp(len / 16.0, 0.0, 1.0))));
+    } else if (pc.op == OP_AO) {
+        const ivec2 src_size = textureSize(u_textures[nonuniformEXT(pc.src_index)], 0);
+        color = vec3(texelFetch(u_textures[nonuniformEXT(pc.src_index)], min(coord * src_size / size, src_size - 1), 0).r);
     } else if (pc.op == OP_GI_RADIANCE || pc.op == OP_GI_HISTORY) {
         const ivec2 src_size = textureSize(u_textures[nonuniformEXT(pc.src_index)], 0);
         const vec4 v = texelFetch(u_textures[nonuniformEXT(pc.src_index)], min(coord * src_size / size, src_size - 1), 0);

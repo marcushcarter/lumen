@@ -379,6 +379,7 @@ void Viewport::draw_bar(ImVec2 p_min, ImVec2 p_max, bool p_overlay)
         bar.end_combo();
     }
     if (view.gi && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("GI rays traced per pixel each frame (full resolution terms). Hits use the radiance cache for further bounces. Cache only skips pixel rays.");
+    if (bar.toggle("##ao", "AO", view.ao ? "Screen space ambient occlusion on" : "Screen space ambient occlusion off", view.ao)) view.ao = !view.ao;
     if (bar.toggle("##ssr", "SSR", view.ssr ? "Screen space reflections on" : "Screen space reflections off", view.ssr)) view.ssr = !view.ssr;
     if (bar.toggle("##freeze_culling", ICON_FA_SNOWFLAKE "  Freeze Culling", view.culling_paused ? "Culling is frozen where you paused it" : "Freeze culling", view.culling_paused)) view.culling_paused = !view.culling_paused;
     if (bar.toggle("##stats", "IM", "Frame stats", view.stats)) view.stats = !view.stats;
@@ -583,6 +584,7 @@ void Viewport::_draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size)
         ctx.render_path->gi.enabled = view.gi;
         ctx.render_path->gi.pixel_rays = (uint32_t)std::clamp(view.gi_rays, 0, (int)GiFeature::PIXEL_RAYS_COUNT - 1);
         ctx.render_path->screen_space.rf_enabled = view.ssr;
+        ctx.render_path->screen_space.ao_enabled = view.ao;
         ctx.render_path->screen_space.gi_guide = view.gi;
     }
 }

@@ -29,6 +29,7 @@ struct ViewportView
     bool gi = true;
     int gi_rays = 4;
     bool ssr = true;
+    bool ao = true;
     bool stats = false;
     ViewAction action = ViewAction::MOVE;
     SimTool sim_tool = SimTool::GRAB;

@@ -21,6 +21,7 @@ enum class DebugViewOp : uint32_t {
     VELOCITY,
     GI_RADIANCE,
     GI_HISTORY,
+    AO,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -82,6 +83,7 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "GI Accumulated", &DV_CAT_GI, "GI_Accum", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "GI Filtered", &DV_CAT_GI, "GI_Filtered", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "GI History Length", &DV_CAT_GI, "GI_History", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Ambient Occlusion", &DV_CAT_GI, "SS_AoHistory", DebugViewOp::AO, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "SSR Samples", &DV_CAT_GI, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "SSR Filtered", &DV_CAT_GI, "SS_RfFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "SSR History Length", &DV_CAT_GI, "SS_RfHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },

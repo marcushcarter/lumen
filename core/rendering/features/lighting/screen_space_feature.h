@@ -13,20 +13,28 @@ struct ScreenSpaceFeature : Feature
     RenderGraph::Pass rf_temporal_pass;
     RenderGraph::Pass rf_filter_pass;
     RenderGraph::Pass capture_pass;
+    RenderGraph::Pass ao_trace_pass;
+    RenderGraph::Pass ao_temporal_pass;
     drivers::DeviceDriverVulkan::Pipeline guide_pipe;
     drivers::DeviceDriverVulkan::Pipeline rf_trace_pipe;
     drivers::DeviceDriverVulkan::Pipeline temporal_pipe;
     drivers::DeviceDriverVulkan::Pipeline filter_pipe;
     drivers::DeviceDriverVulkan::Pipeline capture_pipe;
+    drivers::DeviceDriverVulkan::Pipeline ao_trace_pipe;
+    drivers::DeviceDriverVulkan::Pipeline ao_temporal_pipe;
 
     drivers::DeviceDriverVulkan::Image guide[2];
     drivers::DeviceDriverVulkan::Image rf_history[2];
+    drivers::DeviceDriverVulkan::Image ao_history[2];
     drivers::DeviceDriverVulkan::Image prev_color;
     std::vector<std::pair<uint64_t, drivers::DeviceDriverVulkan::Image>> retired;
     uint32_t parity = 0;
     uint32_t frame = 0;
     bool rf_enabled = true;
     bool gi_guide = true;
+    bool ao_enabled = true;
+    bool ao_written = false;
+    bool ao_valid = false;
     bool guide_valid = false;
     bool rf_active = false;
     bool rf_written = false;

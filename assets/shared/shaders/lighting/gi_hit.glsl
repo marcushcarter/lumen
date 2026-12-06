@@ -19,12 +19,14 @@ const uint NEAR_STEP_CAP = 32u;
 const uint GLOBAL_STEP_CAP = 32u;
 const float CONE = 0.02;
 const float BOUNCE_FEEDBACK = 0.9;
+const uint BOUNCE_LEVEL_BIAS = 1u;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
 vec3 g_hit_default = vec3(0.0);
 vec2 g_rc_rand = vec2(0.5);
 bool g_hit_missed = false;
-bool g_bounce_recent = true;
+uint g_hit_level = 0u;
+uint g_bounce_value = RC_VALUE_RECENT;
 
 bool sun_occluded(Vertex p_x, vec3 p_l) {
     if (pc.info.level_count == 0u) return false;
@@ -40,13 +42,15 @@ vec3 hit_radiance(Vertex p_x) {
     const float n_dot_l = dot(p_x.normal, l);
     float lit = 0.0;
     if (n_dot_l > 0.0) {
-        if (!bounce_shadow_map(p_x.position, p_x.normal, lit)) lit = sun_occluded(p_x, l) ? 0.0 : 1.0;
+        lit = sun_occluded(p_x, l) ? 0.0 : 1.0;
         if (lit > 0.0) lit = min(lit, heightfield_shadow(p_x.position, p_x.normal));
     }
     vec3 bounce;
-    g_hit_missed = !rc_lookup(pc.cache, rc_jitter(pc.cache, p_x.position, p_x.normal, g_rc_rand), p_x.normal, g_bounce_recent, bounce);
+    const uint bounce_level = min(rc_level(pc.cache, p_x.position) + BOUNCE_LEVEL_BIAS, uint(RC_LEVEL_MAX));
+    g_hit_missed = !rc_lookup_at(pc.cache, rc_jitter_level(pc.cache, p_x.position, p_x.normal, bounce_level, g_rc_rand), p_x.normal, bounce_level, g_bounce_value, bounce);
     if (g_hit_missed) bounce = g_hit_default;
     bounce *= BOUNCE_FEEDBACK;
+    g_hit_level = bounce_level;
     return diffuse * (pc.direct_light.illuminance * (max(n_dot_l, 0.0) * lit / PI) + bounce) + p_x.emissive;
 }
 

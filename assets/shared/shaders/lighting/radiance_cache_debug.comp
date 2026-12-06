@@ -48,7 +48,7 @@ void main() {
         color = METAL_COLOR;
     } else if (pc.mode == MODE_RADIANCE) {
         vec3 radiance;
-        if (rc_lookup(pc.cache, pos, n, false, radiance)) color = display_output(radiance * pc.camera.pre_exposure, p).rgb;
+        if (rc_lookup(pc.cache, pos, n, RC_VALUE_SLOW, radiance)) color = display_output(radiance * pc.camera.pre_exposure, p).rgb;
     } else {
         uint hsh;
         uint check;

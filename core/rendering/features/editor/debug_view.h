@@ -79,7 +79,7 @@ static constexpr DebugView DEBUG_VIEWS[] = {
 
     { nullptr, "Radiance Cache", &DV_CAT_GI, "RadianceCache_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::CACHE_RADIANCE },
     { nullptr, "Radiance Cache Cells", &DV_CAT_GI, "RadianceCache_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::CACHE_CELLS },
-    { nullptr, "GI Samples", &DV_CAT_GI, "GI_Sample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "GI Accumulated", &DV_CAT_GI, "GI_Accum", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "GI Filtered", &DV_CAT_GI, "GI_Filtered", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "GI History Length", &DV_CAT_GI, "GI_History", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "SSR Samples", &DV_CAT_GI, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },

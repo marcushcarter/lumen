@@ -25,13 +25,15 @@ struct GiFeature : Feature
     static constexpr float WAKE_RADIUS = 8.0f;
     static constexpr VkDeviceSize CELL_LIST_OFFSET = 32;
 
-    enum PixelRays : uint32_t { PIXEL_RAYS_OFF, PIXEL_RAYS_1, PIXEL_RAYS_1_4, PIXEL_RAYS_1_16, PIXEL_RAYS_1_64, PIXEL_RAYS_COUNT };
+    enum PixelRays : uint32_t { PIXEL_RAYS_OFF, PIXEL_RAYS_1, PIXEL_RAYS_1_4, PIXEL_RAYS_1_8, PIXEL_RAYS_1_16, PIXEL_RAYS_1_64, PIXEL_RAYS_COUNT };
     struct PixelRaysMode {
-        uint32_t block;
+        uint32_t block_x;
+        uint32_t block_y;
         uint32_t rays;
         uint32_t frames;
+        uint32_t frames_changing;
     };
-    static constexpr PixelRaysMode PIXEL_RAYS_MODES[PIXEL_RAYS_COUNT] = { { 0, 0, 3 }, { 1, 4, 3 }, { 1, 1, 4 }, { 2, 1, 6 }, { 4, 1, 8 } };
+    static constexpr PixelRaysMode PIXEL_RAYS_MODES[PIXEL_RAYS_COUNT] = { { 0, 0, 0, 4, 2 }, { 1, 1, 4, 16, 3 }, { 1, 1, 1, 24, 4 }, { 2, 1, 1, 48, 5 }, { 2, 2, 1, 96, 6 }, { 4, 4, 1, 192, 8 } };
 
     struct CacheGpu {
         uint64_t checksums;
@@ -56,25 +58,23 @@ struct GiFeature : Feature
     RenderGraph::Pass clear_pass;
     RenderGraph::Pass cell_trace_pass;
     RenderGraph::Pass discover_pass;
-    RenderGraph::Pass gather_pass;
     RenderGraph::Pass pixel_trace_pass;
-    RenderGraph::Pass pixel_resolve_pass;
     RenderGraph::Pass resolve_pass;
     RenderGraph::Pass args_pass;
     RenderGraph::Pass temporal_pass;
-    RenderGraph::Pass filter_pass[3];
+    static constexpr uint32_t FILTER_PASSES = 3;
+    RenderGraph::Pass filter_pass[FILTER_PASSES];
     RenderGraph::Pass debug_pass;
     drivers::DeviceDriverVulkan::Pipeline cell_trace_pipe;
     drivers::DeviceDriverVulkan::Pipeline discover_pipe;
-    drivers::DeviceDriverVulkan::Pipeline gather_pipe;
     drivers::DeviceDriverVulkan::Pipeline pixel_trace_pipe;
-    drivers::DeviceDriverVulkan::Pipeline pixel_resolve_pipe;
     drivers::DeviceDriverVulkan::Pipeline resolve_pipe;
     drivers::DeviceDriverVulkan::Pipeline args_pipe;
     drivers::DeviceDriverVulkan::Pipeline temporal_pipe;
     drivers::DeviceDriverVulkan::Pipeline filter_pipe;
     drivers::DeviceDriverVulkan::Pipeline debug_pipe;
     drivers::DeviceDriverVulkan::Image gi_history[2];
+    drivers::DeviceDriverVulkan::Image gi_moments[2];
     std::vector<std::pair<uint64_t, drivers::DeviceDriverVulkan::Image>> retired;
     drivers::DeviceDriverVulkan::Sampler shadow_sampler;
     drivers::DeviceDriverVulkan::Sampler point_sampler;

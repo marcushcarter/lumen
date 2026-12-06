@@ -101,7 +101,7 @@ void main() {
     if (trace_vertex(origin, dir, RANGE, NEAR_RANGE, CELL_NEAR_STEPS, CELL_GLOBAL_STEPS, CONE, y)) {
         if (g_trace_exhausted || dot(y.normal, dir) > 0.0 || distance(y.position, origin) < y.offset * CELL_SELF_HIT) return;
         incoming = hit_radiance(y);
-        if (g_hit_missed) rc_touch(pc.cache, y.position, y.normal);
+        if (g_hit_missed) rc_touch_level(pc.cache, y.position, y.normal, g_hit_level);
     } else {
         incoming = sky_radiance(dir, -pc.direct_light.direction, pc.direct_light.angular_radius, false);
     }
@@ -109,7 +109,9 @@ void main() {
     const RcEntry e = pc.cache.entries.data[s];
     if (abs(e.samples) >= RC_MIN_SAMPLES) {
         const bool settled = e.samples >= RC_SLOW_SAMPLES || (e.trend == 0.0 && e.samples > 0.0);
-        const float reference = settled ? rc_luma(e.slow) : max(rc_luma(e.slow), rc_luma(e.fast));
+        vec3 parent;
+        const float parent_l = rc_lookup_at(pc.cache, pos, n, min(rc_anchor_level(floatBitsToUint(anchor.w)) + 1u, uint(RC_LEVEL_MAX)), RC_VALUE_SLOW, parent) ? rc_luma(parent) : 0.0;
+        const float reference = max(settled ? rc_luma(e.slow) : max(rc_luma(e.slow), rc_luma(e.fast)), parent_l);
         const float scale = settled ? RC_FIREFLY_SCALE : RC_FIREFLY_SCALE_ACTIVE;
         incoming = ss_clamp_luminance(incoming, max(reference * scale, RC_FIREFLY_FLOOR));
     }

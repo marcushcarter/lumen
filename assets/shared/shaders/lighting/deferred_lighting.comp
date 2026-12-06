@@ -187,7 +187,7 @@ void main() {
             irradiance = traced;
         } else {
             vec3 cached;
-            if (rc_lookup(pc.cache, world, n, false, cached)) irradiance = cached;
+            if (rc_lookup(pc.cache, world, n, RC_VALUE_SLOW, cached)) irradiance = cached;
         }
     }
     const vec3 specular_light = has_rf ? mix(irradiance, reflected, rf) : irradiance;

@@ -17,13 +17,17 @@ layout(push_constant, scalar) uniform Push {
     uint width;
     uint height;
     float exposure_scale;
+    float contrast;
 } pc;
+
+const float CONTRAST_PIVOT = 0.18;
 
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (p.x >= int(pc.width) || p.y >= int(pc.height)) return;
 
     const vec2 uv = (vec2(p) + 0.5) / vec2(pc.width, pc.height);
-    const vec3 hdr = max(textureLod(sampler2D(u_textures[pc.src_index], u_samplers[pc.sampler_index]), uv, 0.0).rgb, vec3(0.0)) * pc.exposure_scale;
+    vec3 hdr = max(textureLod(sampler2D(u_textures[pc.src_index], u_samplers[pc.sampler_index]), uv, 0.0).rgb, vec3(0.0)) * pc.exposure_scale;
+    hdr = CONTRAST_PIVOT * pow(max(hdr, vec3(1e-6)) / CONTRAST_PIVOT, vec3(pc.contrast));
     imageStore(u_storage_rgba16f[pc.out_slot], p, display_output(hdr, p));
 }

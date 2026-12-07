@@ -49,6 +49,15 @@ struct StaticInstances
 
 struct PoseComponent;
 
+struct ShadowTuning
+{
+    uint32_t cascade_size = SUN_CASCADE_SIZE;
+    uint32_t player_size = PLAYER_SHADOW_SIZE;
+    float splits[SUN_CASCADE_COUNT] = { 8.0f, 80.0f };
+    float caster_lod_distance[SUN_CASCADE_COUNT] = { 5.0f, 25.0f };
+    float min_caster_texels = 2.0f;
+};
+
 struct FrameData
 {
     static constexpr uint32_t JOINT_FRAMES = 4;
@@ -78,7 +87,6 @@ struct FrameData
     float aspect = 1.0f;
 
     vec4 sun_cascade_sphere[SUN_CASCADE_COUNT] = {};
-    bool sun_cascade_reuse[SUN_CASCADE_COUNT] = {};
     bool sun_cascade_history[SUN_CASCADE_COUNT] = {};
     bool sun_heightfield = false;
     bool plain_materials = false;
@@ -90,6 +98,8 @@ struct FrameData
     uint32_t output_width = 0;
     uint32_t output_height = 0;
     float texture_grad_scale = 1.0f;
+    float contrast = 1.0f;
+    ShadowTuning shadow;
 
     CameraUniform camera{};
 

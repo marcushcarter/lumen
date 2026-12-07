@@ -21,6 +21,7 @@ struct WindowDriverWin32
     bool wait_events(uint32_t p_timeout_ms);
 
     static std::wstring utf8_to_wide(std::string_view p_text);
+    static std::string wide_to_utf8(std::wstring_view p_text);
 
     /****************/
     /**** WINDOW ****/
@@ -31,6 +32,7 @@ struct WindowDriverWin32
     static constexpr long CAPTION_BUTTON_HEIGHT = 34;
 
     enum class Frame : uint8_t { SYSTEM, CUSTOM, BORDERLESS };
+    enum class Fullscreen : uint8_t { OFF, BORDERLESS, EXCLUSIVE };
 
     struct WindowCreateInfo {
         std::string title;
@@ -71,6 +73,12 @@ struct WindowDriverWin32
 
         HICON owned_icon_big = nullptr;
         HICON owned_icon_small = nullptr;
+
+        Fullscreen fullscreen = Fullscreen::OFF;
+        HMONITOR fullscreen_monitor = nullptr;
+        LONG_PTR windowed_style = 0;
+        LONG_PTR windowed_ex_style = 0;
+        WINDOWPLACEMENT windowed_placement{ sizeof(WINDOWPLACEMENT) };
     };
 
     static LRESULT CALLBACK _wnd_proc(HWND p_hwnd, UINT p_msg, WPARAM p_wparam, LPARAM p_lparam);
@@ -94,6 +102,8 @@ struct WindowDriverWin32
     void window_set_minimum_size(Window& r_window, int w, int h);
     void window_minimize(Window& r_window);
     void window_toggle_maximize(Window& r_window);
+    void window_set_fullscreen(Window& r_window, Fullscreen p_mode, HMONITOR p_monitor = nullptr);
+    void window_move_to_monitor(Window& r_window, HMONITOR p_monitor);
 
     bool window_should_close(const Window& p_window) const;
     bool window_is_maximized(const Window& p_window) const;
@@ -135,6 +145,13 @@ struct WindowDriverWin32
         std::string locale;
     };
 
+    struct Monitor {
+        std::string name;
+        HMONITOR handle = nullptr;
+        bool primary = false;
+    };
+
+    static std::vector<Monitor> monitors();
     static SystemInfo get_system_info();
     static bool system_accent_color(float& r_r, float& r_g, float& r_b);
 };

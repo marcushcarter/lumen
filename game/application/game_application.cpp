@@ -60,6 +60,13 @@ Error GameApplication::on_init()
 
     win32.window_set_title(main_window, project.window_title());
     win32.window_set_size(main_window, project.settings.width, project.settings.height);
+    monitors = drivers::WindowDriverWin32::monitors();
+    if (Setting* display = settings_find(&UserSettings::display); display && !monitors.empty()) {
+        display->levels.clear();
+        for (const drivers::WindowDriverWin32::Monitor& m : monitors) display->levels.push_back(m.name);
+    }
+    settings_menu.load(Paths::local_data(L"games/" + drivers::WindowDriverWin32::utf8_to_wide(project.name)) / UserSettings::FILE_NAME);
+    _apply_settings(settings_menu.applied);
 
     std::error_code ec;
     const std::filesystem::path icon = project.icon_path();
@@ -68,6 +75,36 @@ Error GameApplication::on_init()
     }
 
     return OK;
+}
+
+void GameApplication::_apply_settings(const UserSettings& p_settings)
+{
+    using Fullscreen = drivers::WindowDriverWin32::Fullscreen;
+    const HMONITOR monitor = p_settings.display >= 0 && p_settings.display < (int)monitors.size() ? monitors[p_settings.display].handle : nullptr;
+    switch (p_settings.screen_mode) {
+        case 0: win32.window_set_fullscreen(main_window, Fullscreen::EXCLUSIVE, monitor); break;
+        case 1: win32.window_set_fullscreen(main_window, Fullscreen::BORDERLESS, monitor); break;
+        default:
+            win32.window_set_fullscreen(main_window, Fullscreen::OFF);
+            win32.window_move_to_monitor(main_window, monitor);
+            break;
+    }
+}
+
+void GameApplication::_apply_render_settings()
+{
+    const UserSettings& s = settings_menu.applied;
+    RenderView& view = renderer.main_view;
+
+    switch (s.upscale_resolution) {
+        case 0: view.render_scale = 1.0f; break;
+        case 1: view.render_scale = 0.667f; break;
+        case 2: view.render_scale = 0.58f; break;
+        case 3: view.render_scale = 0.5f; break;
+        case 4: view.render_scale = 0.333f; break;
+    }
+
+    view.contrast = 1.0f + ((float)s.contrast - 50.0f) / 100.0f;
 }
 
 void GameApplication::_open_splash()
@@ -119,6 +156,8 @@ void GameApplication::_check_splash_close()
 void GameApplication::on_update(float p_dt)
 {
     (void)p_dt;
+    if (settings_menu.draw() && settings_menu.close()) _apply_settings(settings_menu.applied);
+    _apply_render_settings();
     renderer.request_size(main_window.width, main_window.height);
     if (frame_stats.frame_avg > 0.0f && frame_stats.frame_avg != title_frame_avg) {
         title_frame_avg = frame_stats.frame_avg;
@@ -131,15 +170,17 @@ void GameApplication::on_update(float p_dt)
 void GameApplication::on_simulate(float p_dt)
 {
     const bool focused = win32.window_is_focused(main_window);
-    if (mouse_released && focused && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) mouse_released = false;
-    if (!mouse_captured && focused && !mouse_released) {
-        cursor_lock.begin_at(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
-        mouse_captured = true;
+    if (focused && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        if (!settings_menu.open) settings_menu.show();
+        else if (settings_menu.close()) _apply_settings(settings_menu.applied);
     }
-    if (mouse_captured && (!focused || ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+    if (mouse_captured && (!focused || settings_menu.open)) {
         cursor_lock.end();
         mouse_captured = false;
-        mouse_released = focused;
+    }
+    if (!mouse_captured && focused && !settings_menu.open) {
+        cursor_lock.begin_at(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
+        mouse_captured = true;
     }
     float dx = 0.0f;
     float dy = 0.0f;

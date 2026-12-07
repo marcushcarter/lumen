@@ -138,8 +138,7 @@ void TerrainCache::_activate(Guid p_terrain)
     tiles.assign(source.tile_count(), Tile{});
     origin = source.origin();
     coarse_pending = true;
-    const float base = (float)TERRAIN_PATCH_QUADS * h.spacing * LOD_RANGE_SCALE;
-    for (uint32_t l = 0; l < TERRAIN_LEVELS; l++) ranges[l] = base * (float)(1u << l);
+    _compute_ranges();
 
     tile_table.assign(source.tile_count(), TerrainTileGpu{ 0u, TERRAIN_LOD_NONE });
     free_fine.clear();
@@ -150,6 +149,19 @@ void TerrainCache::_activate(Guid p_terrain)
     height_lo = h.height_min;
     height_hi = h.height_max;
     signature = hash_combine(p_terrain.value, ++_activations);
+}
+
+void TerrainCache::_compute_ranges()
+{
+    const float base = (float)TERRAIN_PATCH_QUADS * source.header.spacing * lod_range_scale;
+    for (uint32_t l = 0; l < TERRAIN_LEVELS; l++) ranges[l] = base * (float)(1u << l);
+}
+
+void TerrainCache::set_lod_range_scale(float p_scale)
+{
+    if (p_scale == lod_range_scale) return;
+    lod_range_scale = p_scale;
+    if (source.valid()) _compute_ranges();
 }
 
 void TerrainCache::_deactivate()

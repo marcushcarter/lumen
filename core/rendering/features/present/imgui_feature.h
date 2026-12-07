@@ -8,6 +8,7 @@ struct ImGuiFeature : Feature
 {
     const char* viewport = nullptr;
     const char* viewport_fallback = nullptr;
+    bool overlay = false;
     RenderGraph::Pass ui_pass;
 
     ImGuiFeature() { scene = false; }

@@ -82,6 +82,7 @@ struct TerrainCache
     bool frame_active = false;
     const void* owner = nullptr;
     bool freeze = false;
+    float lod_range_scale = LOD_RANGE_SCALE;
     bool frozen = false;
     vec3 frozen_camera = vec3(0.0f);
     uint32_t frozen_count = 0;
@@ -105,6 +106,9 @@ struct TerrainCache
     bool active() const { return frame_active && patch_count > 0; }
     bool loaded() const { return source.valid(); }
 
+    void set_lod_range_scale(float p_scale);
+
+    void _compute_ranges();
     void _activate(Guid p_terrain);
     void _deactivate();
     void _plan_streaming(const vec3& p_camera);

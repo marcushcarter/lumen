@@ -2,6 +2,7 @@
 #include <core/application/application.h>
 #include <core/rendering/render_path/game_render_path.h>
 #include <game/application/boot_splash.h>
+#include <game/application/settings_menu.h>
 #include <core/game/game_session.h>
 #include <core/game/physics_system.h>
 #include <core/game/camera_system.h>
@@ -11,6 +12,7 @@
 #include <drivers/windows/cursor_lock_win32.h>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace lumen {
 
@@ -35,9 +37,12 @@ struct GameApplication : Application
     LookAtSystem look_at_system;
     drivers::CursorLockWin32 cursor_lock;
     bool mouse_captured = false;
-    bool mouse_released = false;
+    SettingsMenu settings_menu;
+    std::vector<drivers::WindowDriverWin32::Monitor> monitors;
 
     void _load_world();
+    void _apply_settings(const UserSettings& p_settings);
+    void _apply_render_settings();
 
     Error _resolve_project_root();
     void _check_splash_close();
@@ -49,6 +54,7 @@ struct GameApplication : Application
     void on_shutdown() override;
 
     bool wants_docking() const override { return false; }
+    VsyncMode vsync_mode() const override { return settings_menu.applied.vsync ? VsyncMode::ON : VsyncMode::OFF; }
     RenderPath* create_render_path() override { return new GameRenderPath(); }
 
     void on_simulate(float p_dt) override;

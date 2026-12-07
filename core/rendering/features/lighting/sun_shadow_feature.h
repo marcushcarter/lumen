@@ -47,8 +47,6 @@ struct SunShadowFeature : Feature
     static constexpr uint32_t CASCADE_SHRINK_FRAMES = 300;
     static constexpr float CASCADE_MASK_MIP_BIAS[SUN_CASCADE_COUNT] = { 0.0f, 1.0f };
     static constexpr uint32_t CASCADE_DISPATCH_MAX = 65535;
-    static constexpr float CASCADE_LOD_DISTANCE[SUN_CASCADE_COUNT] = { 5.0f, 25.0f };
-    static constexpr float MIN_CASTER_TEXELS = 2.0f;
 
     static constexpr uint32_t HEIGHTFIELD_LEVELS = 2;
     static constexpr uint32_t HEIGHTFIELD_LINE = 2048;
@@ -213,6 +211,8 @@ struct SunShadowFeature : Feature
     bool _heightfield_dirty(uint32_t p_level, const vec2& p_center, const vec3& p_sun) const;
     void _heightfield_start(uint32_t p_level, const vec2& p_center, const vec3& p_sun);
     void _build_player(RenderGraph& g);
+    Error _create_cascade_image(uint32_t p_cascade, uint32_t p_size);
+    void _resize_cascades(uint32_t p_size);
     void _build_cascades(RenderGraph& g);
     void _build_heightfield(RenderGraph& g);
     bool _slot_stale(const Slot& p_slot) const;

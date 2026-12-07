@@ -87,6 +87,15 @@ bool WindowDriverWin32::wait_events(uint32_t p_timeout_ms)
     return r == WAIT_OBJECT_0;
 }
 
+std::string WindowDriverWin32::wide_to_utf8(std::wstring_view p_text)
+{
+    if (p_text.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, p_text.data(), (int)p_text.size(), nullptr, 0, nullptr, nullptr);
+    std::string out((size_t)(std::max)(n, 0), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, p_text.data(), (int)p_text.size(), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
 Error WindowDriverWin32::window_create(Window& r_window, const WindowCreateInfo& p_ci)
 {
     using enum Error;
@@ -269,6 +278,55 @@ void WindowDriverWin32::window_set_size(Window& r_window, int w, int h)
     DWORD ex_style = (DWORD)GetWindowLongPtrW(r_window.hwnd, GWL_EXSTYLE);
     AdjustWindowRectEx(&rect, style, FALSE, ex_style);
     SetWindowPos(r_window.hwnd, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void WindowDriverWin32::window_set_fullscreen(Window& r_window, Fullscreen p_mode, HMONITOR p_monitor)
+{
+    if (!r_window.hwnd) return;
+    const HWND hwnd = r_window.hwnd;
+    if (!p_monitor) p_monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    if (r_window.fullscreen == p_mode && (p_mode == Fullscreen::OFF || r_window.fullscreen_monitor == p_monitor)) return;
+    if (r_window.fullscreen == Fullscreen::OFF) {
+        r_window.windowed_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        r_window.windowed_ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        GetWindowPlacement(hwnd, &r_window.windowed_placement);
+    }
+    r_window.fullscreen = p_mode;
+    r_window.fullscreen_monitor = p_mode == Fullscreen::OFF ? nullptr : p_monitor;
+
+    if (p_mode == Fullscreen::OFF) {
+        SetWindowLongPtrW(hwnd, GWL_STYLE, r_window.windowed_style);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, r_window.windowed_ex_style);
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPlacement(hwnd, &r_window.windowed_placement);
+        return;
+    }
+
+    MONITORINFO monitor{ sizeof(MONITORINFO) };
+    GetMonitorInfoW(p_monitor, &monitor);
+    const RECT& rc = monitor.rcMonitor;
+    const LONG_PTR style = (r_window.windowed_style & ~(LONG_PTR)(WS_OVERLAPPEDWINDOW | WS_MAXIMIZE)) | WS_POPUP;
+    SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, r_window.windowed_ex_style & ~(LONG_PTR)(WS_EX_CLIENTEDGE | WS_EX_WINDOWEDGE | WS_EX_DLGMODALFRAME));
+    SetWindowPos(hwnd, p_mode == Fullscreen::EXCLUSIVE ? HWND_TOPMOST : HWND_NOTOPMOST, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+}
+
+void WindowDriverWin32::window_move_to_monitor(Window& r_window, HMONITOR p_monitor)
+{
+    if (!r_window.hwnd || !p_monitor || r_window.fullscreen != Fullscreen::OFF) return;
+    const HWND hwnd = r_window.hwnd;
+    if (MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) == p_monitor) return;
+    MONITORINFO monitor{ sizeof(MONITORINFO) };
+    if (!GetMonitorInfoW(p_monitor, &monitor)) return;
+    if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    RECT rect{};
+    GetWindowRect(hwnd, &rect);
+    const RECT& work = monitor.rcWork;
+    const int w = rect.right - rect.left;
+    const int h = rect.bottom - rect.top;
+    const int x = work.left + (std::max)(0L, ((work.right - work.left) - w) / 2);
+    const int y = work.top + (std::max)(0L, ((work.bottom - work.top) - h) / 2);
+    SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 void WindowDriverWin32::window_set_minimum_size(Window& r_window, int w, int h)
@@ -553,6 +611,7 @@ LRESULT CALLBACK WindowDriverWin32::_wnd_proc(HWND p_hwnd, UINT p_msg, WPARAM p_
 
         case WM_ACTIVATE: {
             if (LOWORD(p_wparam) != WA_INACTIVE) window->focus_gained = true;
+            else if (window->fullscreen == Fullscreen::EXCLUSIVE && IsWindowVisible(p_hwnd)) ShowWindow(p_hwnd, SW_MINIMIZE);
             break;
         }
 
@@ -607,6 +666,59 @@ LRESULT CALLBACK WindowDriverWin32::_wnd_proc(HWND p_hwnd, UINT p_msg, WPARAM p_
     }
 
     return DefWindowProcW(p_hwnd, p_msg, p_wparam, p_lparam);
+}
+
+static std::wstring _monitor_friendly_name(const wchar_t* p_device)
+{
+    UINT32 path_count = 0;
+    UINT32 mode_count = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count) != ERROR_SUCCESS) return {};
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(path_count);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes(mode_count);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths.data(), &mode_count, modes.data(), nullptr) != ERROR_SUCCESS) return {};
+    for (UINT32 i = 0; i < path_count; ++i) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+        source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        source.header.size = sizeof(source);
+        source.header.adapterId = paths[i].sourceInfo.adapterId;
+        source.header.id = paths[i].sourceInfo.id;
+        if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS || wcscmp(source.viewGdiDeviceName, p_device) != 0) continue;
+        DISPLAYCONFIG_TARGET_DEVICE_NAME target{};
+        target.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+        target.header.size = sizeof(target);
+        target.header.adapterId = paths[i].targetInfo.adapterId;
+        target.header.id = paths[i].targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&target.header) != ERROR_SUCCESS) continue;
+        return target.monitorFriendlyDeviceName;
+    }
+    return {};
+}
+
+std::vector<WindowDriverWin32::Monitor> WindowDriverWin32::monitors()
+{
+    std::vector<Monitor> list;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR p_monitor, HDC, LPRECT, LPARAM p_data) -> BOOL {
+        auto& out = *reinterpret_cast<std::vector<Monitor>*>(p_data);
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof(info);
+        if (!GetMonitorInfoW(p_monitor, &info)) return TRUE;
+        Monitor m;
+        m.handle = p_monitor;
+        m.primary = (info.dwFlags & MONITORINFOF_PRIMARY) != 0;
+        m.name = wide_to_utf8(_monitor_friendly_name(info.szDevice));
+        if (m.name.empty()) m.name = "Display " + std::to_string(out.size() + 1);
+        out.push_back(std::move(m));
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&list));
+    std::stable_partition(list.begin(), list.end(), [](const Monitor& p_m) { return p_m.primary; });
+    std::vector<std::string> base;
+    for (const Monitor& m : list) base.push_back(m.name);
+    for (size_t i = 0; i < list.size(); ++i) {
+        int same = 1;
+        for (size_t j = 0; j < i; ++j) if (base[j] == base[i]) ++same;
+        if (same > 1) list[i].name += " (" + std::to_string(same) + ")";
+    }
+    return list;
 }
 
 WindowDriverWin32::SystemInfo WindowDriverWin32::get_system_info()

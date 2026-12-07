@@ -555,7 +555,7 @@ void GlobalSdfFeature::build(RenderGraph& g)
 {
     active = false;
     FrameData* f = ctx->frame;
-    if (!f || !(f->sdf_view || f->lit) || !ctx->geometry || !sdf.buffer || !clear_pipe.pipeline || !stamp_pipe.pipeline || info_buffers.empty()) {
+    if (!enabled || !f || !(f->sdf_view || f->lit) || !ctx->geometry || !sdf.buffer || !clear_pipe.pipeline || !stamp_pipe.pipeline || info_buffers.empty()) {
         valid = false;
         return;
     }

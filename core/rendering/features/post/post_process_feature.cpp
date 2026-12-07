@@ -35,6 +35,7 @@ void PostProcessFeature::_create_composite_pass()
             uint32_t width;
             uint32_t height;
             float exposure_scale;
+            float contrast;
         } pc{};
         pc.src_index = src->bindless_sampled;
         pc.sampler_index = linear_sampler.bindless_sampler;
@@ -42,6 +43,7 @@ void PostProcessFeature::_create_composite_pass()
         pc.width = out->extent.width;
         pc.height = out->extent.height;
         pc.exposure_scale = std::exp2(exposure_compensation_ev);
+        pc.contrast = ctx->frame->contrast;
 
         cl.dd->command_bind_pipeline(cl.cmd, composite_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);

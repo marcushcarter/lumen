@@ -142,15 +142,15 @@ void SunShadowFeature::_create_draw_pass()
 {
     draw_pass.name = "PlayerShadow";
     draw_pass.category = PASS_CATEGORY_SHADOWS;
-    draw_pass.setup = [](RenderGraph::Builder& b) {
+    draw_pass.setup = [this](RenderGraph::Builder& b) {
         drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
         ci.name = "PlayerShadow";
         ci.format = VK_FORMAT_D16_UNORM;
         ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         ci.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
         ci.sizing = drivers::DeviceDriverVulkan::ImageCreateInfo::Sizing::FIXED;
-        ci.fixed_width = PLAYER_SHADOW_SIZE;
-        ci.fixed_height = PLAYER_SHADOW_SIZE;
+        ci.fixed_width = ctx->frame->shadow.player_size;
+        ci.fixed_height = ctx->frame->shadow.player_size;
         b.create_image("PlayerShadow", ci);
         b.depth_attachment("PlayerShadow", VK_ATTACHMENT_LOAD_OP_CLEAR, [] { VkClearValue v{}; v.depthStencil = { 1.0f, 0 }; return v; }());
         b.read_buffer("PlayerShadowList", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
@@ -310,7 +310,7 @@ void SunShadowFeature::_create_cascade_passes(uint32_t p_cascade)
         pc.receivers_addr = receivers ? receivers->device_address : 0;
         pc.cascade = c;
         pc.work_count = cascade_work_count[c];
-        pc.density = ctx->frame->px_per_unit / CASCADE_LOD_DISTANCE[c];
+        pc.density = ctx->frame->px_per_unit / ctx->frame->shadow.caster_lod_distance[c];
 
         const uint32_t groups_x = std::min(pc.work_count, CASCADE_DISPATCH_MAX);
         const uint32_t groups_y = (pc.work_count + CASCADE_DISPATCH_MAX - 1) / CASCADE_DISPATCH_MAX;
@@ -712,17 +712,8 @@ Error SunShadowFeature::create_resources()
     for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
         _create_cascade_passes(c);
         if (c == 0) _create_receiver_passes();
-        drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
-        ci.name = cascade_names[c][NAME_IMAGE].c_str();
-        ci.format = VK_FORMAT_D16_UNORM;
-        ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        ci.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
-        ci.sizing = drivers::DeviceDriverVulkan::ImageCreateInfo::Sizing::FIXED;
-        ci.fixed_width = SUN_CASCADE_SIZE;
-        ci.fixed_height = SUN_CASCADE_SIZE;
-        ci.pool = ctx->dd->image_persistent_pool;
-        cascade_images[c] = ctx->dd->image_create_dedicated(ci, { SUN_CASCADE_SIZE, SUN_CASCADE_SIZE });
-        LUMEN_ERR_FAIL_COND_V(!cascade_images[c].image, Error::FAILED);
+        const Error err = _create_cascade_image(c, ShadowTuning{}.cascade_size);
+        LUMEN_ERR_FAIL_COND_V(err != Error::OK, err);
     }
     for (uint32_t l = 0; l < HEIGHTFIELD_LEVELS; l++) {
         HeightfieldLevel& level = heightfield[l];
@@ -965,8 +956,8 @@ void SunShadowFeature::_cascade_casters(uint32_t p_cascade)
     FrameData& f = *ctx->frame;
     const vec4* planes = f.direct_light.cascade_planes[p_cascade];
     const uint32_t plane_count = f.direct_light.cascade_plane_count[p_cascade];
-    const float texel = 2.0f * f.sun_cascade_sphere[p_cascade].w / (float)SUN_CASCADE_SIZE;
-    const float min_radius = p_cascade == 0 ? 0.0f : texel * MIN_CASTER_TEXELS;
+    const float texel = 2.0f * f.sun_cascade_sphere[p_cascade].w / (float)f.shadow.cascade_size;
+    const float min_radius = p_cascade == 0 ? 0.0f : texel * f.shadow.min_caster_texels;
     work_scratch.clear();
 
     auto add = [&](uint32_t p_instance, uint32_t p_mesh) {
@@ -1023,10 +1014,40 @@ bool SunShadowFeature::_cascade_upload(uint32_t p_cascade)
     return true;
 }
 
+Error SunShadowFeature::_create_cascade_image(uint32_t p_cascade, uint32_t p_size)
+{
+    drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
+    ci.name = cascade_names[p_cascade][NAME_IMAGE].c_str();
+    ci.format = VK_FORMAT_D16_UNORM;
+    ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    ci.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+    ci.sizing = drivers::DeviceDriverVulkan::ImageCreateInfo::Sizing::FIXED;
+    ci.fixed_width = p_size;
+    ci.fixed_height = p_size;
+    ci.pool = ctx->dd->image_persistent_pool;
+    cascade_images[p_cascade] = ctx->dd->image_create_dedicated(ci, { p_size, p_size });
+    LUMEN_ERR_FAIL_COND_V(!cascade_images[p_cascade].image, Error::FAILED);
+    return Error::OK;
+}
+
+void SunShadowFeature::_resize_cascades(uint32_t p_size)
+{
+    if (p_size == 0 || !cascade_images[0].image || cascade_images[0].extent.width == p_size) return;
+    ctx->dd->device_wait_idle();
+    _cascade_frozen_free();
+    for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
+        if (cascade_images[c].image) ctx->dd->image_free(cascade_images[c]);
+        cascade_images[c] = {};
+        ctx->frame->sun_cascade_history[c] = false;
+        if (_create_cascade_image(c, p_size) != Error::OK) log_write("Shadows: couldn't create a %ux%u cascade map.", p_size, p_size);
+    }
+}
+
 void SunShadowFeature::_build_cascades(RenderGraph& g)
 {
     const FrameData& f = *ctx->frame;
     if (cascade_work.empty()) return;
+    _resize_cascades(f.shadow.cascade_size);
     if (!freeze) {
         for (CascadeFrozen& fr : cascade_frozen) fr.ready = false;
     }
@@ -1034,7 +1055,6 @@ void SunShadowFeature::_build_cascades(RenderGraph& g)
     bool selecting = false;
     for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
         if (f.direct_light.cascade_params[c].z == 0.0f || !cascade_images[c].image) continue;
-        if (f.sun_cascade_reuse[c] && f.sun_cascade_history[c]) continue;
         if (freeze && cascade_frozen[c].ready && freeze_valid) continue;
         selecting = true;
     }
@@ -1053,10 +1073,6 @@ void SunShadowFeature::_build_cascades(RenderGraph& g)
         auto import_image = [&]() {
             g.import_image(cascade_names[c][NAME_IMAGE], &cascade_images[c], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
         };
-        if (f.sun_cascade_reuse[c] && frame.sun_cascade_history[c]) {
-            import_image();
-            continue;
-        }
         frame.sun_cascade_history[c] = false;
         CascadeFrozen& fr = cascade_frozen[c];
         if (freeze && fr.ready && freeze_valid) {

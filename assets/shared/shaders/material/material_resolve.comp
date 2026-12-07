@@ -324,6 +324,7 @@ bool resolve_surface(uint p_vis, vec2 p_ndc, vec3 p_dir, vec3 p_dir_dx, vec3 p_d
     r_s.normal = side_n;
     if (material_model(m) == MODEL_UNLIT) r_s.bits = GB_MODEL_UNLIT;
     if (max(r_s.emissive.r, max(r_s.emissive.g, r_s.emissive.b)) > 0.0) r_s.bits |= GB_FLAG_EMISSIVE;
+    if (o.skin_id != SKIN_NONE) r_s.bits |= GB_FLAG_SKINNED;
     return true;
 }
 

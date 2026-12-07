@@ -210,6 +210,8 @@ float gsdf_skip_distance(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, uint p_lev
     return best;
 }
 
+bool g_trace_exhausted = false;
+
 bool gsdf_trace(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, vec3 p_origin, vec3 p_dir, float p_tmax, out float r_t, out uint r_level) {
     r_t = 0.0;
     r_level = 0u;
@@ -228,10 +230,9 @@ bool gsdf_trace(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, vec3 p_origin, vec3
         t += max(gsdf_skip_distance(p_sdf, p_info, uint(level), p, d), voxel * GSDF_MIN_STEP_VOXELS);
         if (t > p_tmax) return false;
     }
+    g_trace_exhausted = true;
     return false;
 }
-
-bool g_trace_exhausted = false;
 
 bool gsdf_trace_cone(GlobalSdfBuffer p_sdf, GlobalSdfInfo p_info, vec3 p_origin, vec3 p_dir, float p_tmax, uint p_steps, float p_cone, out float r_t, out uint r_level) {
     r_t = 0.0;

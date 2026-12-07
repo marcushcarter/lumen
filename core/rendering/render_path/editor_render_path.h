@@ -32,11 +32,13 @@ struct EditorRenderPath : SceneRenderPath
         if (d.inputs & DebugViewInputs::SDF_ALBEDO) return 2;
         return (d.inputs & DebugViewInputs::SDF_GBUFFER) ? 3 : 0;
     }
-    uint32_t cache_view() const override {
+    uint32_t surfel_view() const override {
         if (!debug.enabled) return 0;
         const DebugView& d = DEBUG_VIEWS[debug.view < (uint32_t)DEBUG_VIEW_COUNT ? debug.view : 0];
-        if (d.inputs & DebugViewInputs::CACHE_RADIANCE) return 1;
-        return (d.inputs & DebugViewInputs::CACHE_CELLS) ? 2 : 0;
+        if (d.inputs & DebugViewInputs::SURFEL_IRRADIANCE) return 2;
+        if (d.inputs & DebugViewInputs::SURFEL_SAMPLES) return 3;
+        if (d.inputs & DebugViewInputs::SURFEL_BLENDED) return 4;
+        return (d.inputs & DebugViewInputs::SURFELS) ? 1 : 0;
     }
     void _register_features() override {
         SceneRenderPath::_register_features();

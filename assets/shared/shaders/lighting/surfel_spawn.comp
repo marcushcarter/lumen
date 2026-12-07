@@ -1,0 +1,277 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "common/visbuffer.glsl"
+#include "lighting/surfel_anchor.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 0) uniform utexture2D u_textures_uint[];
+
+#include "lighting/surfel_depth_normal.glsl"
+
+layout(local_size_x = 4, local_size_y = 4) in;
+
+layout(buffer_reference, scalar) readonly buffer ClusterRefsBuffer { uint count; uint _pad; uvec2 data[]; };
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    GeometryBuffer geometry;
+    InstanceBuffer instances;
+    TransformBuffer transforms;
+    ClusterRefsBuffer cluster_refs;
+    SurfelAnchorBuffer anchors;
+    SurfelBuffer surfels;
+    SurfelPoolBuffer pool;
+    SurfelTileBuffer tiles;
+    SurfelIrradianceBuffer irradiance;
+    uint depth_index;
+    uint normal_index;
+    uint vis_index;
+    uvec2 size;
+    uint tiles_x;
+    uint tiles_y;
+    uint frame;
+    uint surface_index;
+} pc;
+
+const uint KEY_NONE = 0xFFFFFFFFu;
+const uint THREADS = 16u;
+const uint BAYER4[16] = uint[16](0u, 10u, 2u, 8u, 5u, 15u, 7u, 13u, 1u, 11u, 3u, 9u, 4u, 14u, 6u, 12u);
+const float PLACEMENT_THRESHOLD = 0.5;
+const float REMOVAL_THRESHOLD = 3.0;
+const float INHERIT_RADIUS = 2.0;
+const float TRIANGLE_AGREEMENT = 0.7;
+const float PLANE_TOLERANCE = 0.02;
+const float SPAWN_CHANCE = 0.5;
+
+shared uint s_min;
+shared uint s_max;
+shared uint s_index[THREADS];
+shared vec4 s_position[THREADS];
+shared vec4 s_normal[THREADS];
+
+uvec3 triangle_locals(uint p_cluster, uint p_tri) {
+    const uint lt = pc.geometry.local_triangles.data[pc.geometry.clusters.data[p_cluster].index_base / 3u + p_tri];
+    return uvec3(lt & 0xFFu, (lt >> 8u) & 0xFFu, (lt >> 16u) & 0xFFu);
+}
+
+bool make_anchor(uint p_vis, vec3 p_position, inout vec3 p_normal, float p_radius, out SurfelAnchor a) {
+    a.position = p_position;
+    a.radius = p_radius;
+    a.normal = p_normal;
+    a.entity = SURFEL_WORLD;
+    a.joints = uvec2(0u);
+    a.weights = 0u;
+    a.mesh = 0u;
+    a.seen = pc.frame;
+    a.retired = 0u;
+    a._pad1 = 0u;
+    a._pad2 = 0u;
+    if (vis_is_empty(p_vis) || vis_is_terrain(p_vis)) return true;
+
+    const uvec2 ref = pc.cluster_refs.data[vis_cluster_ref(p_vis)];
+    const Instance inst = pc.instances.data[ref.x];
+    const mat4 m = pc.transforms.data[inst.transform_id].curr_mtx;
+    vec3 lp = (inverse(m) * vec4(p_position, 1.0)).xyz;
+    const bool skinned = inst.skin_id != SKIN_NONE;
+    const uint base = skinned ? skin_view_base(pc.camera.skins.data[inst.skin_id]) : 0u;
+    const uvec3 lv = triangle_locals(ref.y, vis_triangle(p_vis));
+    const ClusterStreams streams = cluster_streams(pc.geometry, ref.y);
+    const vec3 pos_min = pc.geometry.meshes.data[inst.mesh_id].pos_min;
+    const vec3 pos_extent = pc.geometry.meshes.data[inst.mesh_id].pos_extent;
+    vec3 sk[3];
+    uvec4 vj[3];
+    vec4 vw[3];
+    for (uint k = 0u; k < 3u; k++) {
+        sk[k] = stream_position(pc.geometry, streams, lv[k], pos_min, pos_extent);
+        if (skinned) {
+            stream_skin(pc.geometry, streams, lv[k], vj[k], vw[k]);
+            sk[k] = skin_point(skin_blend(pc.camera, base, vj[k], vw[k], SKIN_CURR), sk[k]);
+        }
+    }
+    const vec3 e0 = sk[1] - sk[0];
+    const vec3 e1 = sk[2] - sk[0];
+    const vec3 face = cross(e0, e1);
+    if (dot(face, face) < 1e-20) return false;
+    vec3 ln = normalize(face);
+    vec3 wn = normalize(transpose(inverse(mat3(m))) * ln);
+    if (dot(wn, pc.camera.position.xyz - p_position) < 0.0) {
+        ln = -ln;
+        wn = -wn;
+    }
+    if (dot(wn, p_normal) < TRIANGLE_AGREEMENT) return false;
+    if (abs(dot(lp - sk[0], ln)) * length(mat3(m) * ln) > max(PLANE_TOLERANCE, p_radius * 0.25)) return false;
+    p_normal = wn;
+
+    if (skinned) {
+        const vec3 ep = lp - sk[0];
+        const float d00 = dot(e0, e0);
+        const float d01 = dot(e0, e1);
+        const float d11 = dot(e1, e1);
+        const float den = d00 * d11 - d01 * d01;
+        vec3 bary = vec3(1.0, 0.0, 0.0);
+        if (abs(den) > 1e-12) {
+            const float v = (d11 * dot(ep, e0) - d01 * dot(ep, e1)) / den;
+            const float w = (d00 * dot(ep, e1) - d01 * dot(ep, e0)) / den;
+            bary = clamp(vec3(1.0 - v - w, v, w), 0.0, 1.0);
+            bary /= max(bary.x + bary.y + bary.z, 1e-6);
+        }
+        uvec4 best_joints = uvec4(0u);
+        vec4 best_weights = vec4(0.0);
+        for (uint k = 0u; k < 3u; k++) {
+            for (uint c = 0u; c < 4u; c++) {
+                const float w = vw[k][c] * bary[k];
+                if (w <= 0.0) continue;
+                const uint j = vj[k][c];
+                bool merged = false;
+                for (uint q = 0u; q < 4u; q++) {
+                    if (best_weights[q] > 0.0 && best_joints[q] == j) {
+                        best_weights[q] += w;
+                        merged = true;
+                        break;
+                    }
+                }
+                if (merged) continue;
+                uint lowest = 0u;
+                for (uint q = 1u; q < 4u; q++) {
+                    if (best_weights[q] < best_weights[lowest]) lowest = q;
+                }
+                if (w > best_weights[lowest]) {
+                    best_weights[lowest] = w;
+                    best_joints[lowest] = j;
+                }
+            }
+        }
+        best_weights /= max(best_weights.x + best_weights.y + best_weights.z + best_weights.w, 1e-6);
+        const SkinRows best_rows = skin_blend(pc.camera, base, best_joints, best_weights, SKIN_CURR);
+        const mat3 rows_t = mat3(best_rows.r0.xyz, best_rows.r1.xyz, best_rows.r2.xyz);
+        const vec3 t = vec3(best_rows.r0.w, best_rows.r1.w, best_rows.r2.w);
+        lp = inverse(transpose(rows_t)) * (lp - t);
+        ln = normalize(rows_t * ln);
+        a.joints = surfel_pack_joints(best_joints);
+        a.weights = surfel_pack_weights(best_weights);
+    }
+    a.position = lp;
+    a.normal = ln;
+    a.entity = inst.entity_id;
+    a.mesh = inst.mesh_id;
+    return true;
+}
+
+float random01(uint p_seed) {
+    return float(surfel_hash(p_seed) & 0xFFFFFFu) / 16777216.0;
+}
+
+void main() {
+    const uvec2 tile_xy = gl_WorkGroupID.xy;
+    if (((tile_xy.x + tile_xy.y + pc.frame) & 1u) != 0u) return;
+    const uint tile = tile_xy.y * pc.tiles_x + tile_xy.x;
+    const bool tile_valid = tile_xy.x < pc.tiles_x && tile_xy.y < pc.tiles_y;
+    const uint li = gl_LocalInvocationIndex;
+    if (li == 0u) {
+        s_min = KEY_NONE;
+        s_max = 0u;
+    }
+    const uint count = tile_valid ? surfel_tile_count(pc.tiles, tile) : 0u;
+    const uint start = tile_valid ? surfel_tile_start(pc.tiles, tile) : 0u;
+
+    const uint pattern = BAYER4[(pc.frame >> 1u) & 15u];
+    const uvec2 p = tile_xy * SURFEL_TILE + gl_LocalInvocationID.xy * 4u + uvec2(pattern & 3u, pattern >> 2u);
+    vec3 position = vec3(0.0);
+    vec3 normal = vec3(0.0, 1.0, 0.0);
+    bool valid = false;
+    bool skinned = false;
+    if (tile_valid && all(lessThan(p, pc.size))) {
+        const float depth = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], ivec2(p), 0).r;
+        const vec4 surface = pc.surface_index != 0xFFFFFFFFu ? texelFetch(u_textures[nonuniformEXT(pc.surface_index)], ivec2(p), 0) : vec4(0.0);
+        const float metallic = surface.y;
+        skinned = (gbuffer_unpack_bits(surface.w) & GB_FLAG_SKINNED) != 0u;
+        if (depth != 0.0 && metallic < SURFEL_METALLIC_MAX) {
+            valid = true;
+            position = surfel_pixel_position(pc.camera.inv_view_proj, p, pc.size, depth);
+            normal = surfel_depth_normal(pc.depth_index, pc.camera.inv_view_proj, pc.camera.position.xyz, p, pc.size, position, gbuffer_decode_normal(texelFetch(u_textures[nonuniformEXT(pc.normal_index)], ivec2(p), 0).rg));
+        }
+    }
+
+    float coverage = 0.0;
+    float strongest_weight = 0.0;
+    uint strongest = SURFEL_NONE;
+    for (uint base = 0u; base < count; base += THREADS) {
+        barrier();
+        if (base + li < count) {
+            const uint slot = start + base + li;
+            const uint surfel_index = slot < SURFEL_TILE_SLOTS ? pc.tiles.data[SURFEL_TILE_SLOT_BASE + slot] : 0u;
+            const Surfel s = pc.surfels.data[surfel_index];
+            s_index[li] = surfel_index;
+            s_position[li] = (slot < SURFEL_TILE_SLOTS && abs(s.normal_valid.w) == SURFEL_LIVE) ? s.position_radius : vec4(0.0);
+            s_normal[li] = s.normal_valid;
+        }
+        barrier();
+        if (valid) {
+            const uint n = min(THREADS, count - base);
+            for (uint i = 0u; i < n; i++) {
+                if (surfel_tag_skinned(s_normal[i].w) != skinned) continue;
+                const float w = surfel_coverage(s_position[i], s_normal[i].xyz, position, normal);
+                coverage += w;
+                if (w > strongest_weight) {
+                    strongest_weight = w;
+                    strongest = s_index[i];
+                }
+            }
+        }
+    }
+
+    const uint rnd = surfel_hash(p.x * 1973u ^ p.y * 9277u ^ pc.frame * 26699u) & 0xFFu;
+    const uint cov16 = packHalf2x16(vec2(min(coverage, 60000.0), 0.0)) & 0xFFFFu;
+    const uint key = valid ? (cov16 << 16u) | (rnd << 8u) | li : KEY_NONE;
+    barrier();
+    if (valid) {
+        atomicMin(s_min, key);
+        atomicMax(s_max, key);
+    }
+    barrier();
+
+    if (!valid) return;
+    const float chance = random01(tile * 7919u ^ pc.frame * 104729u);
+
+    if (key == s_max && coverage > REMOVAL_THRESHOLD && strongest != SURFEL_NONE && chance < SPAWN_CHANCE) {
+        pc.anchors.data[strongest].radius = -1.0;
+    }
+
+    if (key != s_min || coverage > PLACEMENT_THRESHOLD || chance >= SPAWN_CHANCE) return;
+    const float radius = surfel_radius(position, normal, pc.camera.position.xyz, pc.camera.tan_half_fov_y);
+    const uint vis = texelFetch(u_textures_uint[nonuniformEXT(pc.vis_index)], ivec2(p), 0).x;
+    SurfelAnchor anchor;
+    if (!make_anchor(vis, position, normal, radius, anchor)) return;
+    const int top = atomicAdd(pc.pool.free_top, -1);
+    if (top <= 0) {
+        atomicAdd(pc.pool.free_top, 1);
+        return;
+    }
+    const uint index = pc.pool.free_list[top - 1];
+    pc.anchors.data[index] = anchor;
+    pc.surfels.data[index].position_radius = vec4(position, radius);
+    pc.surfels.data[index].normal_valid = vec4(normal, surfel_tag(SURFEL_LIVE, anchor.weights != 0u));
+    vec4 inherited = vec4(0.0);
+    for (uint i = 0u; i < count; i++) {
+        const uint slot = start + i;
+        if (slot >= SURFEL_TILE_SLOTS) break;
+        const uint other = pc.tiles.data[SURFEL_TILE_SLOT_BASE + slot];
+        const Surfel o = pc.surfels.data[other];
+        if (other == index || o.normal_valid.w == 0.0 || surfel_tag_skinned(o.normal_valid.w) != (anchor.weights != 0u)) continue;
+        const vec4 e = pc.irradiance.data[other];
+        if (e.w <= 0.0 || any(isnan(e)) || any(isinf(e))) continue;
+        const float w = surfel_coverage(vec4(o.position_radius.xyz, o.position_radius.w * INHERIT_RADIUS), o.normal_valid.xyz, position, normal);
+        if (w <= 0.0) continue;
+        if (surfel_depth_occluded(pc.depth_index, pc.camera.curr_view_proj, pc.camera.inv_view_proj, pc.camera.position.xyz, pc.size, position + normal * 0.05, o.position_radius.xyz + o.normal_valid.xyz * 0.05)) continue;
+        inherited += vec4(e.rgb * w, w);
+    }
+    pc.irradiance.data[index] = inherited.w > 0.0 ? vec4(inherited.rgb / inherited.w, SURFEL_INHERITED_SAMPLES) : vec4(0.0, 0.0, 0.0, SURFEL_BLACK_PRIOR);
+}

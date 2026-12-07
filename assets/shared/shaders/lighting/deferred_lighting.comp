@@ -22,7 +22,6 @@ layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
 layout(set = 0, binding = 2) uniform sampler u_samplers[];
 
 #include "lighting/heightfield_info.glsl"
-#include "lighting/radiance_cache.glsl"
 
 layout(push_constant, scalar) uniform Push {
     CameraBuffer camera;
@@ -39,24 +38,50 @@ layout(push_constant, scalar) uniform Push {
     uint point_sampler_index;
     uint albedo_index;
     HeightfieldInfo heightfield;
-    RadianceCache cache;
     uint surface_index;
     uint rf_index;
     uint ss_guide_index;
-    uint gi_index;
     uint emissive_index;
     uint ao_index;
+    uint surfel_gi_index;
 } pc;
 
 #include "lighting/ss_common.glsl"
 
 const float SS_PLANE_TOLERANCE = 0.03;
-const float METAL_SKIP = 0.99;
 const float GI_NORMAL_POWER = 8.0;
 const float RF_NORMAL_POWER = 16.0;
 const float SS_MIN_WEIGHT = 1e-3;
 const float GI_SETTLED_FRAMES = 8.0;
 const float GI_MIN_CONFIDENCE = 0.05;
+
+vec3 surfel_irradiance(ivec2 p_pixel, vec3 p_world, vec3 p_n) {
+    if (pc.surfel_gi_index == 0xFFFFFFFFu) return sky_ambient(p_n);
+    const ivec2 half_size = textureSize(u_textures[pc.surfel_gi_index], 0);
+    const vec2 f = vec2(p_pixel) * 0.5;
+    const ivec2 base = ivec2(floor(f));
+    const vec2 t = f - vec2(base);
+    const float d = distance(pc.camera.position.xyz, p_world);
+    const float tolerance = d * 0.02 + 0.05;
+    vec4 sum = vec4(0.0);
+    vec3 nearest = vec3(0.0);
+    float nearest_gap = 1e30;
+    for (int k = 0; k < 4; k++) {
+        const ivec2 o = ivec2(k & 1, k >> 1);
+        const vec4 v = texelFetch(u_textures[pc.surfel_gi_index], clamp(base + o, ivec2(0), half_size - 1), 0);
+        if (v.a <= 0.0) continue;
+        const float gap = abs(v.a - d);
+        if (gap < nearest_gap) {
+            nearest_gap = gap;
+            nearest = v.rgb;
+        }
+        const vec2 b = mix(1.0 - t, t, vec2(o));
+        const float w = b.x * b.y * exp(-gap / tolerance);
+        sum += vec4(v.rgb * w, w);
+    }
+    if (sum.w > 1e-4) return sum.rgb / sum.w;
+    return nearest_gap < 1e30 ? nearest : vec3(0.0);
+}
 
 vec3 g_camera_forward = vec3(0.0, 0.0, 1.0);
 vec3 g_ray = vec3(0.0);
@@ -258,16 +283,7 @@ void main() {
     const float rf = pc.rf_index != SS_NONE ? ss_rf_weight(roughness, metallic) : 0.0;
     vec3 reflected = vec3(0.0);
     const bool has_rf = rf > 0.0 && ss_upsample(pc.rf_index, p, linear_depth, world, n, true, reflected);
-    vec3 irradiance = sky_ambient(n);
-    if (!all(equal(uvec2(pc.cache), uvec2(0u))) && (metallic < METAL_SKIP || !has_rf || rf < 1.0)) {
-        vec3 traced = vec3(0.0);
-        if (pc.gi_index != SS_NONE && ss_upsample(pc.gi_index, p, linear_depth, world, n, false, traced)) {
-            irradiance = traced;
-        } else {
-            vec3 cached;
-            if (rc_lookup(pc.cache, world, n, RC_VALUE_SLOW, cached)) irradiance = cached;
-        }
-    }
+    const vec3 irradiance = surfel_irradiance(p, world, n);
     float occlusion = ao;
     vec3 screen_ao;
     if (pc.ao_index != SS_NONE && ss_upsample(pc.ao_index, p, linear_depth, world, n, false, screen_ao)) occlusion = min(occlusion, screen_ao.x);

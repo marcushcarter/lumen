@@ -21,6 +21,7 @@ vec3 gbuffer_decode_normal(vec2 e) {
 
 const uint GB_MODEL_UNLIT = 1u;
 const uint GB_FLAG_EMISSIVE = 2u;
+const uint GB_FLAG_SKINNED = 4u;
 
 float gbuffer_pack_bits(uint p_bits) { return float(p_bits) * (1.0 / 255.0); }
 uint gbuffer_unpack_bits(float p_v) { return uint(p_v * 255.0 + 0.5); }

@@ -1,0 +1,137 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+
+#include "common/geometry.glsl"
+#include "common/camera.glsl"
+#include "common/direct_light.glsl"
+#include "common/color.glsl"
+#include "common/sky.glsl"
+#include "sdf/global_sdf.glsl"
+#include "sdf/sdf_terrain.glsl"
+#include "lighting/surfel_gather.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer direct_light;
+    GlobalSdfBuffer sdf;
+    GlobalSdfInfo info;
+    GeometryBuffer geometry;
+    TerrainBuffer terrain;
+    SurfelBuffer surfels;
+    SurfelIrradianceBuffer irradiance;
+    SurfelTileBuffer tiles;
+    SurfelListBuffer rects;
+    uint sampler_index;
+    uint frame;
+    uvec2 size;
+    uint tiles_x;
+    uint tiles_y;
+    SurfelPoolBuffer pool;
+} pc;
+
+#include "sdf/scene_trace.glsl"
+#include "sdf/scene_vertex.glsl"
+
+const float PI = 3.14159265359;
+const uint GI_GLOBAL_STEPS = 96u;
+const float GI_CONE = 0.02;
+const uint SHADOW_GLOBAL_STEPS = 48u;
+const float SHADOW_CONE = 0.03;
+const uint HIT_GATHER_MAX = 16u;
+const vec2 R2 = vec2(0.7548776662, 0.5698402910);
+const float SAMPLE_COUNT_MAX = 65504.0;
+const float RAY_FAR = 256.0;
+const uint RAY_NEAR_STEPS = 64u;
+const float RAY_OFFSET_MIN = 0.05;
+const float RAY_OFFSET_RADIUS = 0.25;
+const float RADIANCE_MAX = 16.0;
+
+bool finite(vec4 p_v) {
+    return !any(isnan(p_v)) && !any(isinf(p_v));
+}
+
+float rand(inout uint r_seed) {
+    r_seed = surfel_hash(r_seed);
+    return float(r_seed >> 8u) * (1.0 / 16777216.0);
+}
+
+vec3 cosine_dir(vec3 p_n, float p_u, float p_v) {
+    const float r = sqrt(p_u);
+    const float phi = 2.0 * PI * p_v;
+    const vec3 up = abs(p_n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    const vec3 t = normalize(cross(up, p_n));
+    const vec3 b = cross(p_n, t);
+    return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + p_n * sqrt(max(1.0 - p_u, 0.0)));
+}
+
+vec3 cached_irradiance(vec3 p_position, vec3 p_normal) {
+    uint tile;
+    if (!surfel_screen_tile(pc.camera.curr_view_proj, pc.camera.near_z, p_position, pc.size, pc.tiles_x, pc.tiles_y, tile)) return vec3(0.0);
+    const vec4 g = surfel_gather(pc.surfels, pc.irradiance, pc.tiles, tile, p_position, p_normal, HIT_GATHER_MAX);
+    return g.w > 0.0 ? g.rgb / g.w : vec3(0.0);
+}
+
+bool sun_blocked(vec3 p_origin, vec3 p_dir) {
+    float t;
+    uint level;
+    return gsdf_trace_cone(pc.sdf, pc.info, p_origin, p_dir, RAY_FAR, SHADOW_GLOBAL_STEPS, SHADOW_CONE, t, level);
+}
+
+vec3 hit_radiance(Vertex p_x) {
+    const vec3 diffuse = p_x.base * (1.0 - p_x.metallic);
+    vec3 radiance = p_x.emissive + diffuse * cached_irradiance(p_x.position, p_x.normal);
+    const vec3 l = -pc.direct_light.direction;
+    const float n_dot_l = dot(p_x.normal, l);
+    if (n_dot_l > 0.0 && !sun_blocked(p_x.position + p_x.normal * p_x.offset, l)) radiance += diffuse / PI * pc.direct_light.illuminance * n_dot_l;
+    return radiance;
+}
+
+void main() {
+    const uint index = gl_GlobalInvocationID.x;
+    if (index >= SURFEL_CAPACITY) return;
+    if (pc.rects.data[index] == SURFEL_NONE) return;
+    const Surfel s = pc.surfels.data[index];
+    if (abs(s.normal_valid.w) != SURFEL_LIVE) return;
+    const vec3 position = s.position_radius.xyz;
+    const vec3 normal = s.normal_valid.xyz;
+    vec4 history = pc.irradiance.data[index];
+    if (!finite(history)) history = vec4(0.0);
+    uint seed = surfel_hash(index * 9781u ^ pc.frame * 6271u);
+    const float need_sum = float(pc.pool.need_sum) / SURFEL_NEED_SCALE;
+    const float share = need_sum > 0.0 ? SURFEL_RAY_BUDGET * surfel_need(max(history.w, 0.0), distance(position, pc.camera.position.xyz)) / need_sum : 1.0;
+    const float budget = min(share, SURFEL_MAX_RAYS);
+    const uint rays = uint(budget) + (rand(seed) < fract(budget) ? 1u : 0u);
+    if (rays == 0u) return;
+    const vec2 jitter = vec2(float(surfel_hash(index * 7919u) & 0xFFFFu), float(surfel_hash(index * 104729u + 1u) & 0xFFFFu)) / 65536.0;
+    const vec3 to_sun = -pc.direct_light.direction;
+    const vec3 origin = position + normal * max(RAY_OFFSET_MIN, s.position_radius.w * RAY_OFFSET_RADIUS);
+
+    vec3 sum = vec3(0.0);
+    for (uint r = 0u; r < rays; r++) {
+        const vec2 u = fract(jitter + R2 * (history.w + float(r)));
+        const vec3 dir = cosine_dir(normal, u.x, u.y);
+        Vertex x;
+        vec3 radiance = vec3(0.0);
+        g_trace_exhausted = false;
+        const bool hit = trace_vertex(origin, dir, RAY_FAR, NEAR_RANGE_GI, RAY_NEAR_STEPS, GI_GLOBAL_STEPS, GI_CONE, x);
+        if (g_trace_exhausted) radiance = vec3(0.0);
+        else if (hit) radiance = hit_radiance(x);
+        else radiance = sky_radiance(dir, to_sun, pc.direct_light.angular_radius, false);
+        if (finite(vec4(radiance, 0.0))) sum += clamp(radiance, vec3(0.0), vec3(RADIANCE_MAX));
+    }
+    const vec3 mean = sum / float(rays);
+    const float samples = history.w + float(rays);
+    const float history_samples = clamp(min(share, SURFEL_MAX_RAYS) * SURFEL_HISTORY_FRAMES, SURFEL_HISTORY_MIN, SURFEL_HISTORY_MAX);
+    const float alpha = float(rays) / min(samples, history_samples);
+    pc.irradiance.data[index] = vec4(history.w > 0.0 ? mix(history.rgb, mean, clamp(alpha, 0.0, 1.0)) : mean, min(samples, SAMPLE_COUNT_MAX));
+}

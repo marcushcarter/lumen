@@ -1,0 +1,28 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+
+#include "lighting/surfel_common.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(push_constant, scalar) uniform Push {
+    SurfelListBuffer rects;
+    SurfelTileBuffer tiles;
+    uint tiles_x;
+} pc;
+
+void main() {
+    const uint index = gl_GlobalInvocationID.x;
+    if (index >= SURFEL_CAPACITY) return;
+    const uint rect = pc.rects.data[index];
+    if (rect == SURFEL_NONE) return;
+    const uvec2 lo = uvec2(rect & 0xFFu, (rect >> 8u) & 0xFFu);
+    const uvec2 hi = uvec2((rect >> 16u) & 0xFFu, rect >> 24u);
+    for (uint y = lo.y; y <= hi.y; y++) {
+        for (uint x = lo.x; x <= hi.x; x++) {
+            const uint slot = atomicAdd(pc.tiles.data[SURFEL_TILE_OFFSETS + y * pc.tiles_x + x], 1u);
+            if (slot < SURFEL_TILE_SLOTS) pc.tiles.data[SURFEL_TILE_SLOT_BASE + slot] = index;
+        }
+    }
+}

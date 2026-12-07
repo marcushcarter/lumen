@@ -1,0 +1,45 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+#include "lighting/surfel_common.glsl"
+
+layout(local_size_x = 256) in;
+
+layout(push_constant, scalar) uniform Push {
+    SurfelTileBuffer tiles;
+    uint tile_count;
+} pc;
+
+shared uint s_sub[256];
+
+void main() {
+    const uint li = gl_LocalInvocationIndex;
+    const uint per = (pc.tile_count + 255u) / 256u;
+    const uint first = li * per;
+    uint total = 0u;
+    for (uint i = 0u; i < per; i++) {
+        const uint t = first + i;
+        if (t < pc.tile_count) total += pc.tiles.data[t];
+    }
+    const uint inclusive = subgroupInclusiveAdd(total);
+    if (gl_SubgroupInvocationID == gl_SubgroupSize - 1u) s_sub[gl_SubgroupID] = inclusive;
+    barrier();
+    if (li == 0u) {
+        uint running = 0u;
+        for (uint g = 0u; g < gl_NumSubgroups; g++) {
+            running += s_sub[g];
+            s_sub[g] = running;
+        }
+    }
+    barrier();
+    uint offset = inclusive - total + (gl_SubgroupID > 0u ? s_sub[gl_SubgroupID - 1u] : 0u);
+    for (uint i = 0u; i < per; i++) {
+        const uint t = first + i;
+        if (t >= pc.tile_count) break;
+        pc.tiles.data[SURFEL_TILE_OFFSETS + t] = offset;
+        offset += pc.tiles.data[t];
+    }
+}

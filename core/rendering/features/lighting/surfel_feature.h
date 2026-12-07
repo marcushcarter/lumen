@@ -1,0 +1,66 @@
+#pragma once
+#include <core/rendering/features/feature.h>
+#include <drivers/vulkan/device_driver_vulkan.h>
+#include <vector>
+
+namespace lumen { struct GlobalSdfFeature; }
+
+namespace lumen {
+
+struct SurfelFeature : Feature
+{
+    static constexpr uint32_t CAPACITY = 32768;
+    static constexpr uint32_t TILE = 16;
+    static constexpr uint32_t TILE_SLOTS = 1048576;
+    static constexpr uint32_t MAX_TILES = 32768;
+    static constexpr uint32_t SURFEL_BYTES = 32;
+    static constexpr uint32_t ANCHOR_BYTES = 64;
+    static constexpr uint32_t NONE = 0xFFFFFFFFu;
+    static constexpr VkDeviceSize SURFELS_SIZE = (VkDeviceSize)CAPACITY * SURFEL_BYTES;
+    static constexpr VkDeviceSize ANCHORS_SIZE = (VkDeviceSize)CAPACITY * ANCHOR_BYTES;
+    static constexpr VkDeviceSize POOL_SIZE = (VkDeviceSize)(CAPACITY + 4) * sizeof(uint32_t);
+    static constexpr VkDeviceSize IRRADIANCE_SIZE = (VkDeviceSize)CAPACITY * 16;
+    static constexpr VkDeviceSize RECTS_SIZE = (VkDeviceSize)CAPACITY * sizeof(uint32_t);
+    static constexpr uint32_t AMBIENT_SIZE = 24;
+    static constexpr VkDeviceSize AMBIENT_OFFSET = ((VkDeviceSize)MAX_TILES * 2 + TILE_SLOTS) * sizeof(uint32_t);
+    static constexpr VkDeviceSize TILES_SIZE = AMBIENT_OFFSET + AMBIENT_SIZE * sizeof(uint32_t);
+
+    RenderGraph::Pass init_pass;
+    RenderGraph::Pass update_pass;
+    RenderGraph::Pass scan_pass;
+    RenderGraph::Pass fill_pass;
+    RenderGraph::Pass trace_pass;
+    RenderGraph::Pass spawn_pass;
+    RenderGraph::Pass resolve_pass;
+    RenderGraph::Pass debug_pass;
+    drivers::DeviceDriverVulkan::Pipeline init_pipe;
+    drivers::DeviceDriverVulkan::Pipeline update_pipe;
+    drivers::DeviceDriverVulkan::Pipeline spawn_pipe;
+    drivers::DeviceDriverVulkan::Pipeline bin_pipe;
+    drivers::DeviceDriverVulkan::Pipeline scan_pipe;
+    drivers::DeviceDriverVulkan::Pipeline debug_pipe;
+    drivers::DeviceDriverVulkan::Pipeline trace_pipe;
+    drivers::DeviceDriverVulkan::Pipeline resolve_pipe;
+    drivers::DeviceDriverVulkan::Buffer anchors;
+    drivers::DeviceDriverVulkan::Buffer pool;
+    drivers::DeviceDriverVulkan::Buffer irradiance;
+    const GlobalSdfFeature* sdf = nullptr;
+    std::vector<drivers::DeviceDriverVulkan::Buffer> entity_buffers;
+    std::vector<uint32_t> entity_table;
+    std::vector<uint32_t> dynamic_entities;
+    uint64_t static_version = UINT64_MAX;
+    uint32_t frame = 0;
+    uint32_t tiles_x = 0;
+    uint32_t tiles_y = 0;
+    bool reset = true;
+
+    void _create_passes();
+    bool _upload_entities(uint32_t p_slot);
+
+    Error create_resources() override;
+    Error create_pipelines() override;
+    void destroy_resources() override;
+    void build(RenderGraph& g) override;
+};
+
+}

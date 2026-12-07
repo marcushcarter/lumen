@@ -330,7 +330,6 @@ void EditorApplication::_apply_game_settings()
     settings_apply_path(editor_game_settings(), *path);
     path->global_sdf.enabled = !view.dev;
     if (!view.dev) return;
-    path->gi.enabled = false;
     path->screen_space.rf_enabled = false;
     path->screen_space.ao_enabled = false;
     path->screen_space.gi_guide = false;

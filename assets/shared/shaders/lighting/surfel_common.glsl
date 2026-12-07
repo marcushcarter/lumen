@@ -1,0 +1,180 @@
+#ifndef SURFEL_COMMON_GLSL
+#define SURFEL_COMMON_GLSL
+
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+
+const uint SURFEL_CAPACITY = 32768u;
+const uint SURFEL_TILE = 16u;
+const uint SURFEL_MAX_TILES = 32768u;
+const uint SURFEL_TILE_SLOTS = 1048576u;
+const uint SURFEL_TILE_OFFSETS = SURFEL_MAX_TILES;
+const uint SURFEL_TILE_SLOT_BASE = 2u * SURFEL_MAX_TILES;
+const uint SURFEL_CHUNK = 64u;
+const float SURFEL_MIN_RADIUS = 0.01;
+const float SURFEL_SCREEN_RADIUS = 0.1;
+const float SURFEL_GRAZING_MIN = 0.5;
+const float SURFEL_NORMAL_MIN = 0.5;
+const uint SURFEL_NONE = 0xFFFFFFFFu;
+const uint SURFEL_WORLD = 0xFFFFFFFEu;
+const float SURFEL_NEW_SAMPLES = 64.0;
+const float SURFEL_BLACK_PRIOR = 4.0;
+const float SURFEL_NEED_MAX = 32.0;
+const float SURFEL_NEED_SCALE = 64.0;
+const float SURFEL_RAY_BUDGET = 2048.0;
+const float SURFEL_MAX_RAYS = 16.0;
+const float SURFEL_NEAR_DISTANCE = 8.0;
+const float SURFEL_HISTORY_FRAMES = 48.0;
+const float SURFEL_HISTORY_MIN = 4.0;
+const float SURFEL_HISTORY_MAX = 192.0;
+const float SURFEL_METALLIC_MAX = 0.99;
+
+float surfel_need(float p_samples, float p_distance) {
+    const float fresh = 1.0 + (SURFEL_NEED_MAX - 1.0) * clamp(1.0 - p_samples / SURFEL_NEW_SAMPLES, 0.0, 1.0);
+    return fresh * clamp(SURFEL_NEAR_DISTANCE / max(p_distance, 0.01), 0.25, 2.0);
+}
+const float SURFEL_INHERITED_SAMPLES = 8.0;
+const float SURFEL_FULL_WEIGHT = 0.5;
+const float SURFEL_LIVE = 1.0;
+const float SURFEL_RETIRING = 2.0;
+
+float surfel_tag(float p_state, bool p_skinned) {
+    return p_skinned ? -p_state : p_state;
+}
+
+bool surfel_tag_skinned(float p_tag) {
+    return p_tag < 0.0;
+}
+
+struct Surfel {
+    vec4 position_radius;
+    vec4 normal_valid;
+};
+
+struct SurfelAnchor {
+    vec3 position;
+    float radius;
+    vec3 normal;
+    uint entity;
+    uvec2 joints;
+    uint weights;
+    uint mesh;
+    uint seen;
+    uint retired;
+    uint _pad1;
+    uint _pad2;
+};
+
+layout(buffer_reference, scalar) buffer SurfelBuffer {
+    Surfel data[];
+};
+
+layout(buffer_reference, scalar) buffer SurfelAnchorBuffer {
+    SurfelAnchor data[];
+};
+
+layout(buffer_reference, scalar) buffer SurfelPoolBuffer {
+    int free_top;
+    uint need_sum;
+    uint live_count;
+    uint _pad0;
+    uint free_list[];
+};
+
+layout(buffer_reference, scalar) readonly buffer SurfelEntityBuffer {
+    uint count;
+    uint data[];
+};
+
+layout(buffer_reference, scalar) buffer SurfelIrradianceBuffer {
+    vec4 data[];
+};
+
+layout(buffer_reference, scalar) buffer SurfelTileBuffer {
+    uint data[];
+};
+
+const uint SURFEL_AMBIENT_BASE = SURFEL_TILE_SLOT_BASE + SURFEL_TILE_SLOTS;
+const uint SURFEL_AMBIENT_SIZE = 24u;
+const float SURFEL_AMBIENT_SCALE = 1024.0;
+
+float surfel_ambient_weight(vec3 p_n, uint p_bin) {
+    const float c = (p_bin & 1u) == 0u ? p_n[p_bin >> 1u] : -p_n[p_bin >> 1u];
+    const float f = max(c, 0.0);
+    return f * f;
+}
+
+vec3 surfel_ambient(SurfelTileBuffer p_tiles, vec3 p_n) {
+    vec3 num = vec3(0.0);
+    float den = 0.0;
+    vec3 all_rgb = vec3(0.0);
+    float all_w = 0.0;
+    for (uint i = 0u; i < 6u; i++) {
+        const uint base = SURFEL_AMBIENT_BASE + i * 4u;
+        const float w = float(p_tiles.data[base + 3u]);
+        if (w <= 0.0) continue;
+        const vec3 rgb = vec3(float(p_tiles.data[base]), float(p_tiles.data[base + 1u]), float(p_tiles.data[base + 2u]));
+        const float f = surfel_ambient_weight(p_n, i);
+        num += rgb / w * f;
+        den += f;
+        all_rgb += rgb;
+        all_w += w;
+    }
+    if (den > 1e-4) return num / den;
+    return all_w > 0.0 ? all_rgb / all_w : vec3(0.0);
+}
+
+layout(buffer_reference, scalar) buffer SurfelListBuffer {
+    uint data[];
+};
+
+float surfel_radius(vec3 p_position, vec3 p_normal, vec3 p_eye, float p_tan_half_fov) {
+    const vec3 to_eye = p_eye - p_position;
+    const float dist = length(to_eye);
+    const float facing = max(abs(dot(p_normal, to_eye / max(dist, 1e-6))), SURFEL_GRAZING_MIN);
+    return max(SURFEL_MIN_RADIUS, dist * p_tan_half_fov * SURFEL_SCREEN_RADIUS / sqrt(facing));
+}
+
+uint surfel_tile_count(SurfelTileBuffer p_tiles, uint p_tile) {
+    return p_tiles.data[p_tile];
+}
+
+uint surfel_tile_start(SurfelTileBuffer p_tiles, uint p_tile) {
+    return p_tiles.data[SURFEL_TILE_OFFSETS + p_tile] - p_tiles.data[p_tile];
+}
+
+float surfel_coverage(vec4 p_position_radius, vec3 p_surfel_normal, vec3 p_position, vec3 p_normal) {
+    const vec3 d = p_position - p_position_radius.xyz;
+    const float r = p_position_radius.w;
+    const float dist2 = dot(d, d);
+    const float n_dot = dot(p_normal, p_surfel_normal);
+    if (r <= 0.0 || dist2 >= r * r || n_dot <= 0.0) return 0.0;
+    return smoothstep(0.0, 1.0, clamp(n_dot, 0.0, 1.0) * clamp(1.0 - sqrt(dist2) / r, 0.0, 1.0));
+}
+
+bool surfel_covers(Surfel p_surfel, vec3 p_position, vec3 p_normal, float p_scale) {
+    const vec3 d = p_position - p_surfel.position_radius.xyz;
+    const float r = p_surfel.position_radius.w * p_scale;
+    return p_surfel.normal_valid.w != 0.0 && dot(d, d) < r * r && dot(p_normal, p_surfel.normal_valid.xyz) > SURFEL_NORMAL_MIN;
+}
+
+uint surfel_hash(uint p_x) {
+    p_x ^= p_x >> 16u;
+    p_x *= 0x7feb352du;
+    p_x ^= p_x >> 15u;
+    p_x *= 0x846ca68bu;
+    p_x ^= p_x >> 16u;
+    return p_x;
+}
+
+vec3 surfel_pixel_position(mat4 p_inv_view_proj, uvec2 p_pixel, uvec2 p_size, float p_depth) {
+    const vec2 ndc = (vec2(p_pixel) + 0.5) / vec2(p_size) * 2.0 - 1.0;
+    const vec4 h = p_inv_view_proj * vec4(ndc, p_depth, 1.0);
+    return h.xyz / h.w;
+}
+
+vec3 surfel_cofactor_normal(mat3 p_m, vec3 p_n) {
+    return normalize(cross(p_m[1], p_m[2]) * p_n.x + cross(p_m[2], p_m[0]) * p_n.y + cross(p_m[0], p_m[1]) * p_n.z);
+}
+
+#endif

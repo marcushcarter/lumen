@@ -45,6 +45,7 @@ Error ContextDriverVulkan::_initialize_instance_extensions()
 
     _register_requested_instance_extension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME, true);
     _register_requested_instance_extension(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, false);
+    _register_requested_instance_extension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME, false);
 
     uint32_t instance_extension_count = 0;
     VkResult err = vkEnumerateInstanceExtensionProperties(nullptr, &instance_extension_count, nullptr);

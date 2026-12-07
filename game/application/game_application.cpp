@@ -147,6 +147,7 @@ void GameApplication::_check_splash_close()
 void GameApplication::on_update(float p_dt)
 {
     (void)p_dt;
+    settings_detect_support(dd);
     if (settings_menu.draw() && settings_menu.close()) _apply_settings(settings_menu.applied);
     _apply_render_settings();
     renderer.request_size(main_window.width, main_window.height);

@@ -349,18 +349,6 @@ static void _extract_frustum_planes(const glm::mat4& vp, glm::vec4 out[6])
     for (int i = 0; i < 6; i++) out[i] /= glm::length(glm::vec3(out[i]));
 }
 
-static float _halton(uint32_t p_index, uint32_t p_base)
-{
-    float f = 1.0f;
-    float r = 0.0f;
-    while (p_index > 0) {
-        f /= (float)p_base;
-        r += f * (float)(p_index % p_base);
-        p_index /= p_base;
-    }
-    return r;
-}
-
 static uint32_t _ref_capacity_add(uint32_t p_a, uint32_t p_b)
 {
     return (uint32_t)std::min<uint64_t>((uint64_t)p_a + p_b, MAX_CLUSTER_REFS);
@@ -799,26 +787,13 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
         const uint32_t out_h = r_view.output_height ? r_view.output_height : height;
         const float aspect = out_h ? (float)out_w / (float)out_h : 1.0f;
         frame.aspect = aspect;
-        const float ratio = out_w ? (float)width / (float)out_w : 1.0f;
         const mat4 prev_vp = frame.camera.curr_view_proj;
-        const vec2 prev_jitter = vec2(frame.camera.jitter);
 
-        vec2 jitter(0.0f);
-        if (r_view.jitter && width && height) {
-            const uint32_t phases = std::clamp((uint32_t)std::lround((float)RenderView::MIN_JITTER_PHASES / (ratio * ratio)), RenderView::MIN_JITTER_PHASES, RenderView::MAX_JITTER_PHASES);
-            r_view.jitter_index = (r_view.jitter_index + 1) % phases;
-            jitter = (vec2(_halton(r_view.jitter_index + 1, 2), _halton(r_view.jitter_index + 1, 3)) - 0.5f) * 2.0f / vec2((float)width, (float)height);
-        }
-        mat4 jitter_mtx(1.0f);
-        jitter_mtx[3][0] = jitter.x;
-        jitter_mtx[3][1] = jitter.y;
-
-        frame.camera.curr_view_proj = jitter_mtx * camera.view_proj(aspect);
+        frame.camera.curr_view_proj = camera.view_proj(aspect);
         frame.camera.prev_view_proj = r_view.camera_cut_pending ? frame.camera.curr_view_proj : prev_vp;
-        frame.camera.jitter = vec4(jitter, r_view.camera_cut_pending ? jitter : prev_jitter);
+        frame.camera.jitter = vec4(0.0f);
         frame.output_width = out_w;
         frame.output_height = out_h;
-        frame.texture_grad_scale = r_view.jitter ? ratio * 0.70710678f : 1.0f;
         frame.contrast = r_view.contrast;
         frame.shadow = r_view.shadow;
         frame.camera.position = vec4(camera.position, 1.0f);

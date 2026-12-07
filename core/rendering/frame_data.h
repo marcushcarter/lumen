@@ -103,7 +103,6 @@ struct FrameData
 
     uint32_t output_width = 0;
     uint32_t output_height = 0;
-    float texture_grad_scale = 1.0f;
     float contrast = 1.0f;
     ShadowTuning shadow;
 

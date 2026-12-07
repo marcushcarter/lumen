@@ -10,6 +10,40 @@ static constexpr int SLIDER_MIN = 0;
 static constexpr int SLIDER_MAX = 100;
 static constexpr const char* SAVED_TAB = "Video";
 
+SettingsSupport settings_support;
+
+bool Setting::available(const UserSettings& p_settings, int p_level) const
+{
+    if (p_level < 0 || p_level >= (int)levels.size()) return false;
+    return !level_enabled || level_enabled(p_settings, p_level);
+}
+
+int Setting::available_count(const UserSettings& p_settings) const
+{
+    int count = 0;
+    for (int i = 0; i < (int)levels.size(); ++i) count += available(p_settings, i);
+    return count;
+}
+
+bool Setting::locked(const UserSettings& p_settings) const
+{
+    if (enabled && !enabled(p_settings)) return true;
+    return kind != SettingKind::SLIDER && available_count(p_settings) <= 1;
+}
+
+int settings_get(const UserSettings& p_settings, SettingValue p_value)
+{
+    const int raw = p_settings.*p_value;
+    const Setting* s = settings_find(p_value);
+    if (!s || s->kind == SettingKind::SLIDER) return raw;
+    if (s->enabled && !s->enabled(p_settings)) return 0;
+    if (s->available(p_settings, raw)) return raw;
+    for (int i = 0; i < (int)s->levels.size(); ++i) {
+        if (s->available(p_settings, i)) return i;
+    }
+    return 0;
+}
+
 Setting* settings_find(SettingValue p_value)
 {
     for (SettingsTab& tab : settings_tabs) {

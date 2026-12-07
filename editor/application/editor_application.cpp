@@ -362,6 +362,7 @@ void EditorApplication::on_update(float)
         workspace.tick(ctx);
         workspace.scene.bind(ctx);
         workspace.draw(ctx);
+        settings_detect_support(dd);
         viewport_windows_draw(ctx);
         _apply_game_settings();
         texture_viewer.collect(ctx.renderer->frame_number, ctx.renderer->frame_count);

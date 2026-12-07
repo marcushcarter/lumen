@@ -44,6 +44,8 @@ Error DeviceDriverVulkan::_initialize_device_extensions()
     _register_requested_device_extension(VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME, false);
     _register_requested_device_extension(VK_EXT_MESH_SHADER_EXTENSION_NAME, false);
     _register_requested_device_extension(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, false);
+    _register_requested_device_extension(VK_NV_LOW_LATENCY_2_EXTENSION_NAME, false);
+    _register_requested_device_extension(VK_NV_LOW_LATENCY_2_EXTENSION_NAME, false);
 
 #ifdef LUMEN_EDITOR
     _register_requested_device_extension(VK_EXT_DEBUG_MARKER_EXTENSION_NAME, false);
@@ -242,6 +244,8 @@ Error DeviceDriverVulkan::_check_device_capabilities()
 
     _check_subgroup_capabilities();
     _check_mesh_shading_capabilities();
+    capabilities.presentation.low_latency = enabled_device_extension_names.contains(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
+    capabilities.presentation.low_latency = enabled_device_extension_names.contains(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
 
     // log_write("Subgroup size %u (%u-%u), mesh shading: %s",
     //     capabilities.subgroup.size,
@@ -2083,6 +2087,16 @@ bool DeviceDriverVulkan::_determine_swapchain_format(ContextDriverVulkan::Surfac
     surface_formats.resize(format_count);
     err = vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device, r_surface->surface, &format_count, surface_formats.data());
     LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, false, "Couldn't get Vulkan surface present modes.");
+
+    capabilities.presentation.hdr10 = false;
+    for (const auto& f : surface_formats) {
+        if (f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT) capabilities.presentation.hdr10 = true;
+    }
+
+    capabilities.presentation.hdr10 = false;
+    for (const auto& f : surface_formats) {
+        if (f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT) capabilities.presentation.hdr10 = true;
+    }
 
     VkSurfaceFormatKHR surface_format = surface_formats[0];
     for (const auto& f : surface_formats) {

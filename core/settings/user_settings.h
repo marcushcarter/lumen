@@ -69,12 +69,28 @@ using SettingValue = int UserSettings::*;
 
 enum class SettingKind : uint8_t { CYCLE, TOGGLE, DROPDOWN, SLIDER };
 
+struct SettingsSupport {
+    bool dlss = false;
+    bool dlss_frame_gen = false;
+    int dlss_max_generated_frames = 0;
+    bool dlss_ray_reconstruction = false;
+    bool fsr = false;
+    bool xess = false;
+    bool hdr = false;
+    bool reflex = false;
+};
+
 struct Setting {
     std::string label;
     SettingKind kind;
     std::vector<std::string> levels;
     SettingValue value;
-    bool locked() const { return kind != SettingKind::SLIDER && levels.size() <= 1; }
+    bool (*enabled)(const UserSettings&) = nullptr;
+    bool (*level_enabled)(const UserSettings&, int) = nullptr;
+
+    bool available(const UserSettings& p_settings, int p_level) const;
+    int available_count(const UserSettings& p_settings) const;
+    bool locked(const UserSettings& p_settings) const;
 };
 
 struct SettingsTab {
@@ -87,10 +103,14 @@ struct Preset {
     std::vector<std::pair<SettingValue, int>> values;
 };
 
+enum UpscaleMode { UPSCALE_BILINEAR, UPSCALE_DLSS, UPSCALE_FSR, UPSCALE_XESS };
+
+extern SettingsSupport settings_support;
 extern std::vector<Preset> settings_presets;
 extern std::vector<SettingsTab> settings_tabs;
 
 Setting* settings_find(SettingValue p_value);
 void settings_set(UserSettings& r_settings, SettingValue p_value, int p_level);
+int settings_get(const UserSettings& p_settings, SettingValue p_value);
 
 }

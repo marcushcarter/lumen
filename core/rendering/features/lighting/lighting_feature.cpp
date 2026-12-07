@@ -4,7 +4,7 @@
 
 namespace lumen {
 
-static constexpr const char* CASCADE_IMAGES[SUN_CASCADE_COUNT] = { "SunCascade0", "SunCascade1" };
+static constexpr const char* CASCADE_IMAGES[SUN_CASCADE_COUNT] = { "SunCascade0", "SunCascade1", "SunCascade2" };
 
 void LightingFeature::_create_lighting_pass()
 {
@@ -167,8 +167,8 @@ void LightingFeature::_create_dev_pass()
         auto* player_shadow = cl.graph->image("PlayerShadow");
         pc.player_shadow_index = player_shadow ? player_shadow->bindless_sampled : UINT32_MAX;
         pc.shadow_sampler_index = shadow_sampler.bindless_sampler;
+        for (uint32_t& index : pc.cascade_index) index = UINT32_MAX;
         pc.cascade_index[0] = cascade ? cascade->bindless_sampled : UINT32_MAX;
-        pc.cascade_index[1] = UINT32_MAX;
         cl.dd->command_bind_pipeline(cl.cmd, dev_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
         cl.dispatch("Dev lighting", (pc.width + 7) / 8, (pc.height + 7) / 8);

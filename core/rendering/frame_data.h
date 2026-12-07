@@ -51,10 +51,11 @@ struct PoseComponent;
 
 struct ShadowTuning
 {
-    uint32_t cascade_size = SUN_CASCADE_SIZE;
     uint32_t player_size = PLAYER_SHADOW_SIZE;
-    float splits[SUN_CASCADE_COUNT] = { 8.0f, 80.0f };
-    float caster_lod_distance[SUN_CASCADE_COUNT] = { 5.0f, 25.0f };
+    uint32_t cascade_size[SUN_CASCADE_COUNT] = { 2048, 2048, 0 };
+    float splits[SUN_CASCADE_COUNT] = { 8.0f, 80.0f, 250.0f };
+    float caster_lod_distance[SUN_CASCADE_COUNT] = { 5.0f, 25.0f, 80.0f };
+    uint32_t heightfield_size = SUN_HEIGHTFIELD_SIZE;
     float min_caster_texels = 2.0f;
 };
 

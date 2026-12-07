@@ -22,6 +22,8 @@ enum class DebugViewOp : uint32_t {
     GI_RADIANCE,
     GI_HISTORY,
     AO,
+    ROUGHNESS,
+    METALLIC,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -57,39 +59,45 @@ struct DebugView
     DebugViewOp op;
     DebugViewInputs inputs;
     uint32_t water = 0;
+    bool hidden = false;
 };
 
 static constexpr DebugViewCategory DV_CAT_CLUSTERS = { ICON_FA_CUBES, "Cluster Visualization" };
 static constexpr DebugViewCategory DV_CAT_GEOMETRY = { ICON_FA_SHAPES, "Geometry Inspection" };
 static constexpr DebugViewCategory DV_CAT_TERRAIN = { ICON_FA_MOUNTAIN, "Terrain" };
 static constexpr DebugViewCategory DV_CAT_BUFFERS = { ICON_FA_LAYER_GROUP, "Buffer Visualization" };
-static constexpr DebugViewCategory DV_CAT_DIRECT_LIGHTING = { ICON_FA_SUN, "Direct Lighting" };
+static constexpr DebugViewCategory DV_CAT_LIGHTING = { ICON_FA_SUN, "Lighting" };
 static constexpr DebugViewCategory DV_CAT_GI = { ICON_FA_LIGHTBULB, "Global Illumination" };
+static constexpr DebugViewCategory DV_CAT_REFLECTIONS = { ICON_FA_MOON, "Reflections" };
+static constexpr DebugViewCategory DV_CAT_SDF = { ICON_FA_CUBE, "SDF" };
 static constexpr DebugViewCategory DV_CAT_WATER = { ICON_FA_WATER, "Water" };
 
 static constexpr DebugView DEBUG_VIEWS[] = {
     { ICON_FA_EYE, "Lit", nullptr, "DisplayColor", DebugViewOp::COPY, DebugViewInputs::SOURCE },
 
     { nullptr, "Base Color", &DV_CAT_BUFFERS, "G_Albedo", DebugViewOp::BASE_COLOR, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH },
-    { nullptr, "Roughness / Metallic", &DV_CAT_BUFFERS, "G_Surface", DebugViewOp::COPY, DebugViewInputs::SOURCE },
+    { nullptr, "Roughness", &DV_CAT_BUFFERS, "G_Surface", DebugViewOp::ROUGHNESS, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH },
+    { nullptr, "Metallic", &DV_CAT_BUFFERS, "G_Surface", DebugViewOp::METALLIC, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH },
     { nullptr, "Scene Normal", &DV_CAT_BUFFERS, "G_Normal", DebugViewOp::WORLD_NORMAL, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH },
     { nullptr, "Depth", &DV_CAT_BUFFERS, nullptr, DebugViewOp::DEPTH, DebugViewInputs::DEPTH },
     { nullptr, "Velocity", &DV_CAT_BUFFERS, "G_Motion", DebugViewOp::VELOCITY, DebugViewInputs::SOURCE },
 
-    { nullptr, nullptr, &DV_CAT_DIRECT_LIGHTING, nullptr, DebugViewOp::COPY, DebugViewInputs::NONE },
+    { nullptr, nullptr, &DV_CAT_LIGHTING, nullptr, DebugViewOp::COPY, DebugViewInputs::NONE, 0, true },
 
-    { nullptr, "Radiance Cache", &DV_CAT_GI, "RadianceCache_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::CACHE_RADIANCE },
-    { nullptr, "Radiance Cache Cells", &DV_CAT_GI, "RadianceCache_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::CACHE_CELLS },
-    { nullptr, "GI Accumulated", &DV_CAT_GI, "GI_Accum", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "GI Filtered", &DV_CAT_GI, "GI_Filtered", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "GI History Length", &DV_CAT_GI, "GI_History", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Ambient Occlusion", &DV_CAT_GI, "SS_AoHistory", DebugViewOp::AO, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "SSR Samples", &DV_CAT_GI, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "SSR Filtered", &DV_CAT_GI, "SS_RfFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "SSR History Length", &DV_CAT_GI, "SS_RfHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "SDF Traced (2 Bounces)", &DV_CAT_GI, "SDF_Reference", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::SDF },
-    { nullptr, "SDF Albedo", &DV_CAT_GI, "SDF_Reference", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::SDF_ALBEDO },
-    { nullptr, "SDF GI (G-Buffer Primary)", &DV_CAT_GI, "SDF_Reference", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::SDF_GBUFFER },
+    { nullptr, "Radiance Cache", &DV_CAT_GI, "RadianceCache_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::CACHE_RADIANCE, 0, true },
+    { nullptr, "Radiance Cache Cells", &DV_CAT_GI, "RadianceCache_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::CACHE_CELLS, 0, true },
+    { nullptr, "GI Accumulated", &DV_CAT_GI, "GI_Accum", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, true },
+    { nullptr, "GI Filtered", &DV_CAT_GI, "GI_Filtered", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, true },
+    { nullptr, "GI History Length", &DV_CAT_GI, "GI_History", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, true },
+
+    { nullptr, "SSR Samples", &DV_CAT_REFLECTIONS, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "SSR Filtered", &DV_CAT_REFLECTIONS, "SS_RfFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "SSR History Length", &DV_CAT_REFLECTIONS, "SS_RfHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+
+    { nullptr, "SDF Traced (2 Bounces)", &DV_CAT_SDF, "SDF_Reference", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::SDF, 0, true },
+    { nullptr, "SDF Albedo", &DV_CAT_SDF, "SDF_Reference", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::SDF_ALBEDO, 0, true },
+    { nullptr, "SDF GI (G-Buffer Primary)", &DV_CAT_SDF, "SDF_Reference", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::SDF_GBUFFER, 0, true },
 
     { nullptr, "UV Checker", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::UV_CHECKER, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY | DebugViewInputs::TERRAIN },
     { nullptr, "Triangles", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TRIANGLES, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },

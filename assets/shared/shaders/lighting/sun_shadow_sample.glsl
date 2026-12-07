@@ -1,13 +1,14 @@
 #ifndef SUN_SHADOW_SAMPLE_GLSL
 #define SUN_SHADOW_SAMPLE_GLSL
 
-const uint CASCADE_COUNT = 2u;
-const uint CASCADE_LAST = 1u;
+#ifndef SHADOW_CASCADE_SLOTS
+#define SHADOW_CASCADE_SLOTS 3u
+#endif
+const uint CASCADE_COUNT = SHADOW_CASCADE_SLOTS;
 const float CASCADE_MARGIN = 0.01;
 const float CASCADE_BLEND = 0.1;
 const float WIDE_BIAS_SCALE = 1.5;
 
-const uint HEIGHTFIELD_SIZE = 1024u;
 const uint HEIGHTFIELD_LEVELS = 2u;
 const float HEIGHTFIELD_PENUMBRA_MIN = 0.2;
 const float HEIGHTFIELD_PENUMBRA_SCALE = 0.01;
@@ -84,8 +85,10 @@ float sun_shadow(vec3 p_world, vec3 p_n) {
         const float fade = smoothstep(1.0 - CASCADE_BLEND, 1.0 - CASCADE_MARGIN, edge);
         if (fade <= 0.0) return lit;
         float next = 1.0;
-        float next_edge;
-        if (c < CASCADE_LAST) cascade_shadow(c + 1u, p_world, p_n, next, next_edge);
+        for (uint n = c + 1u; n < CASCADE_COUNT; n++) {
+            float next_edge;
+            if (cascade_shadow(n, p_world, p_n, next, next_edge)) break;
+        }
         return mix(lit, next, fade);
     }
     return 1.0;
@@ -107,13 +110,14 @@ float heightfield_map(uint p_map, vec3 p_world, vec3 p_n) {
     const vec3 w = p_world + p_n * axis.w;
     const vec2 rel = w.xz - area.xy;
     const vec2 side = vec2(-axis.y, axis.x);
-    const float half_extent = 0.5 * float(HEIGHTFIELD_SIZE) * texel;
+    const uint size = uint(textureSize(usampler2D(u_utextures[nonuniformEXT(pc.heightfield.textures[p_map])], u_samplers[nonuniformEXT(pc.point_sampler_index)]), 0).x);
+    const float half_extent = 0.5 * float(size) * texel;
     const vec2 g = vec2(dot(rel, side) + half_extent, half_extent - dot(rel, axis.xy)) / texel - 0.5;
-    const float last = float(HEIGHTFIELD_SIZE - 1u);
+    const float last = float(size - 1u);
     if (any(lessThan(g, vec2(0.0))) || any(greaterThanEqual(g, vec2(last)))) return 1.0;
     const vec2 i = floor(g);
     const vec2 f = g - i;
-    const uvec4 v = textureGather(usampler2D(u_utextures[nonuniformEXT(pc.heightfield.textures[p_map])], u_samplers[nonuniformEXT(pc.point_sampler_index)]), (i + 1.0) / float(HEIGHTFIELD_SIZE));
+    const uvec4 v = textureGather(usampler2D(u_utextures[nonuniformEXT(pc.heightfield.textures[p_map])], u_samplers[nonuniformEXT(pc.point_sampler_index)]), (i + 1.0) / float(size));
     const float l00 = heightfield_lit(v.w, texel, w.y, axis.z);
     const float l10 = heightfield_lit(v.z, texel, w.y, axis.z);
     const float l01 = heightfield_lit(v.x, texel, w.y, axis.z);

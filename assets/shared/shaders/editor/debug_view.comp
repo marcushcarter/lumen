@@ -242,6 +242,12 @@ void main() {
     } else if (pc.op == OP_BASE_COLOR) {
         color = vec3(0);
         if (texelFetch(u_textures[nonuniformEXT(pc.depth_index)], coord, 0).r != 0.0) color = srgb_to_linear(texelFetch(u_textures[nonuniformEXT(pc.src_index)], coord, 0).rgb);
+    } else if (pc.op == OP_ROUGHNESS || pc.op == OP_METALLIC) {
+        color = vec3(0);
+        if (texelFetch(u_textures[nonuniformEXT(pc.depth_index)], coord, 0).r != 0.0) {
+            const vec4 surface = texelFetch(u_textures[nonuniformEXT(pc.src_index)], coord, 0);
+            color = srgb_to_linear(vec3(pc.op == OP_ROUGHNESS ? surface.x : surface.y));
+        }
     } else if (pc.op == OP_DEPTH) {
         color = vec3(0);
         if (texelFetch(u_textures[nonuniformEXT(pc.depth_index)], coord, 0).r != 0.0) color = vec3(exp(-distance(pixel_world(coord, size), pc.camera.position.xyz) / 70.0));

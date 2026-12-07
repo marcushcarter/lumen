@@ -148,7 +148,10 @@ void GameApplication::on_update(float p_dt)
 {
     (void)p_dt;
     settings_detect_support(dd);
-    if (settings_menu.draw() && settings_menu.close()) _apply_settings(settings_menu.applied);
+    const int screen_mode = settings_menu.applied.screen_mode;
+    const int display = settings_menu.applied.display;
+    if (settings_menu.draw()) settings_menu.close();
+    if (settings_menu.applied.screen_mode != screen_mode || settings_menu.applied.display != display) _apply_settings(settings_menu.applied);
     _apply_render_settings();
     renderer.request_size(main_window.width, main_window.height);
     if (frame_stats.frame_avg > 0.0f && frame_stats.frame_avg != title_frame_avg) {
@@ -164,7 +167,7 @@ void GameApplication::on_simulate(float p_dt)
     const bool focused = win32.window_is_focused(main_window);
     if (focused && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         if (!settings_menu.open) settings_menu.show();
-        else if (settings_menu.close()) _apply_settings(settings_menu.applied);
+        else settings_menu.close();
     }
     if (mouse_captured && (!focused || settings_menu.open)) {
         cursor_lock.end();

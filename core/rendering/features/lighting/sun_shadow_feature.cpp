@@ -712,28 +712,13 @@ Error SunShadowFeature::create_resources()
     for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
         _create_cascade_passes(c);
         if (c == 0) _create_receiver_passes();
-        const Error err = _create_cascade_image(c, ShadowTuning{}.cascade_size);
+        const uint32_t size = ShadowTuning{}.cascade_size[c];
+        if (!size) continue;
+        const Error err = _create_cascade_image(c, size);
         LUMEN_ERR_FAIL_COND_V(err != Error::OK, err);
     }
-    for (uint32_t l = 0; l < HEIGHTFIELD_LEVELS; l++) {
-        HeightfieldLevel& level = heightfield[l];
-        level = {};
-        level.name = "SunHeightfield" + std::to_string(l);
-        level.old_name = "SunHeightfieldOld" + std::to_string(l);
-        for (HeightfieldMap& m : level.maps) {
-            drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
-            ci.name = "sun_heightfield";
-            ci.format = VK_FORMAT_R32_UINT;
-            ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
-            ci.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-            ci.sizing = drivers::DeviceDriverVulkan::ImageCreateInfo::Sizing::FIXED;
-            ci.fixed_width = SUN_HEIGHTFIELD_SIZE;
-            ci.fixed_height = SUN_HEIGHTFIELD_SIZE;
-            ci.pool = ctx->dd->image_persistent_pool;
-            m.image = ctx->dd->image_create_dedicated(ci, { SUN_HEIGHTFIELD_SIZE, SUN_HEIGHTFIELD_SIZE });
-            LUMEN_ERR_FAIL_COND_V(!m.image.image, Error::FAILED);
-        }
-    }
+    const Error hf_err = _create_heightfield_images(ShadowTuning{}.heightfield_size);
+    LUMEN_ERR_FAIL_COND_V(hf_err != Error::OK, hf_err);
     heightfield_info.resize(ctx->graph->frame_count);
     for (drivers::DeviceDriverVulkan::Buffer& b : heightfield_info) {
         b = ctx->dd->buffer_create({ .size = sizeof(HeightfieldInfo), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .pool = ctx->dd->bar_pool(), .name = "sun_heightfield_info" });
@@ -956,7 +941,7 @@ void SunShadowFeature::_cascade_casters(uint32_t p_cascade)
     FrameData& f = *ctx->frame;
     const vec4* planes = f.direct_light.cascade_planes[p_cascade];
     const uint32_t plane_count = f.direct_light.cascade_plane_count[p_cascade];
-    const float texel = 2.0f * f.sun_cascade_sphere[p_cascade].w / (float)f.shadow.cascade_size;
+    const float texel = 2.0f * f.sun_cascade_sphere[p_cascade].w / (float)std::max(f.shadow.cascade_size[p_cascade], 1u);
     const float min_radius = p_cascade == 0 ? 0.0f : texel * f.shadow.min_caster_texels;
     work_scratch.clear();
 
@@ -1030,24 +1015,34 @@ Error SunShadowFeature::_create_cascade_image(uint32_t p_cascade, uint32_t p_siz
     return Error::OK;
 }
 
-void SunShadowFeature::_resize_cascades(uint32_t p_size)
+void SunShadowFeature::_resize_cascades()
 {
-    if (p_size == 0 || !cascade_images[0].image || cascade_images[0].extent.width == p_size) return;
+    const ShadowTuning& tuning = ctx->frame->shadow;
+    bool changed = false;
+    for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
+        const uint32_t current = cascade_images[c].image ? cascade_images[c].extent.width : 0;
+        if (current != tuning.cascade_size[c]) changed = true;
+    }
+    if (!changed) return;
     ctx->dd->device_wait_idle();
     _cascade_frozen_free();
     for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
+        const uint32_t size = tuning.cascade_size[c];
+        const uint32_t current = cascade_images[c].image ? cascade_images[c].extent.width : 0;
+        if (current == size) continue;
         if (cascade_images[c].image) ctx->dd->image_free(cascade_images[c]);
         cascade_images[c] = {};
         ctx->frame->sun_cascade_history[c] = false;
-        if (_create_cascade_image(c, p_size) != Error::OK) log_write("Shadows: couldn't create a %ux%u cascade map.", p_size, p_size);
+        if (size && _create_cascade_image(c, size) != Error::OK) log_write("Shadows: couldn't create a %ux%u cascade map.", size, size);
     }
+    ctx->graph->framebuffers_flush();
 }
 
 void SunShadowFeature::_build_cascades(RenderGraph& g)
 {
     const FrameData& f = *ctx->frame;
     if (cascade_work.empty()) return;
-    _resize_cascades(f.shadow.cascade_size);
+    _resize_cascades();
     if (!freeze) {
         for (CascadeFrozen& fr : cascade_frozen) fr.ready = false;
     }
@@ -1128,9 +1123,48 @@ float SunShadowFeature::_heightfield_slope(const vec3& p_dir)
     return std::max(-p_dir.y, 0.0f) / std::max(length(vec2(p_dir.x, p_dir.z)), HEIGHTFIELD_MIN_HORIZONTAL);
 }
 
-float SunShadowFeature::_heightfield_texel(uint32_t p_level)
+float SunShadowFeature::_heightfield_texel(uint32_t p_level) const
 {
-    return HEIGHTFIELD_EXTENT[p_level] / (float)SUN_HEIGHTFIELD_SIZE;
+    return HEIGHTFIELD_EXTENT[p_level] / (float)heightfield_size;
+}
+
+Error SunShadowFeature::_create_heightfield_images(uint32_t p_size)
+{
+    heightfield_size = p_size;
+    for (uint32_t l = 0; l < HEIGHTFIELD_LEVELS; l++) {
+        HeightfieldLevel& level = heightfield[l];
+        level = {};
+        level.name = "SunHeightfield" + std::to_string(l);
+        level.old_name = "SunHeightfieldOld" + std::to_string(l);
+        for (HeightfieldMap& m : level.maps) {
+            drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
+            ci.name = "sun_heightfield";
+            ci.format = VK_FORMAT_R32_UINT;
+            ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+            ci.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+            ci.sizing = drivers::DeviceDriverVulkan::ImageCreateInfo::Sizing::FIXED;
+            ci.fixed_width = p_size;
+            ci.fixed_height = p_size;
+            ci.pool = ctx->dd->image_persistent_pool;
+            m.image = ctx->dd->image_create_dedicated(ci, { p_size, p_size });
+            LUMEN_ERR_FAIL_COND_V(!m.image.image, Error::FAILED);
+        }
+    }
+    return Error::OK;
+}
+
+void SunShadowFeature::_resize_heightfield(uint32_t p_size)
+{
+    p_size = std::clamp(p_size, HEIGHTFIELD_MIN_SIZE, SUN_HEIGHTFIELD_SIZE);
+    if (p_size == heightfield_size) return;
+    ctx->dd->device_wait_idle();
+    for (HeightfieldLevel& level : heightfield) {
+        for (HeightfieldMap& m : level.maps) {
+            if (m.image.image) ctx->dd->image_free(m.image);
+            m = {};
+        }
+    }
+    if (_create_heightfield_images(p_size) != Error::OK) log_write("Shadows: couldn't create %ux%u heightfield maps.", p_size, p_size);
 }
 
 void SunShadowFeature::_create_heightfield_pass()
@@ -1173,8 +1207,8 @@ void SunShadowFeature::_create_heightfield_pass()
         pc.drop = texel * _heightfield_slope(heightfield_exec_sun);
         pc.height_min = tc.height_lo;
         pc.inv_range = 1.0f / range;
-        pc.size = SUN_HEIGHTFIELD_SIZE;
-        pc.prefix = HEIGHTFIELD_PREFIX;
+        pc.size = heightfield_size;
+        pc.prefix = HEIGHTFIELD_LINE - heightfield_size;
         pc.column_base = heightfield_exec_column;
         pc.skip = HEIGHTFIELD_SKIP[heightfield_exec_level];
         pc.out_slot = heightfield_exec_slot;
@@ -1217,6 +1251,7 @@ void SunShadowFeature::_build_heightfield(RenderGraph& g)
     FrameData& f = *ctx->frame;
     heightfield_frame++;
     if (heightfield_info.empty()) return;
+    _resize_heightfield(f.shadow.heightfield_size);
     drivers::DeviceDriverVulkan::Buffer& info_buffer = heightfield_info[g.current_frame % heightfield_info.size()];
     HeightfieldInfo info{};
 
@@ -1254,12 +1289,12 @@ void SunShadowFeature::_build_heightfield(RenderGraph& g)
             const uint32_t target = first ? level.active : 1u - level.active;
             HeightfieldMap& map = level.maps[target];
             heightfield_exec_level = build_level;
-            heightfield_exec_columns = first ? SUN_HEIGHTFIELD_SIZE : HEIGHTFIELD_COLUMNS_PER_FRAME[build_level];
+            heightfield_exec_columns = first ? heightfield_size : HEIGHTFIELD_COLUMNS_PER_FRAME[build_level];
             heightfield_exec_column = level.column;
             heightfield_exec_center = map.origin;
             heightfield_exec_sun = map.sun;
             heightfield_exec_slot = map.image.bindless_storage;
-            const bool finish = level.column + heightfield_exec_columns >= SUN_HEIGHTFIELD_SIZE;
+            const bool finish = level.column + heightfield_exec_columns >= heightfield_size;
             if (finish) {
                 if (!first) {
                     level.blending = true;

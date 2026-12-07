@@ -32,8 +32,8 @@ void main() {
     const uvec2 origin = gl_GlobalInvocationID.xy * BLOCK;
     if (origin.x >= pc.width || origin.y >= pc.height) return;
     const vec2 to_ndc = 2.0 / vec2(pc.width, pc.height);
-    uint cell[2] = uint[2](NO_CELL, NO_CELL);
-    uint bits[2] = uint[2](0u, 0u);
+    uint cell[3] = uint[3](NO_CELL, NO_CELL, NO_CELL);
+    uint bits[3] = uint[3](0u, 0u, 0u);
 
     for (uint by = 0u; by < BLOCK; by++) {
         for (uint bx = 0u; bx < BLOCK; bx++) {
@@ -43,7 +43,7 @@ void main() {
             if (depth == 0.0) continue;
             const vec4 h = pc.camera.inv_view_proj * vec4((vec2(p) + 0.5) * to_ndc - 1.0, depth, 1.0);
             const vec3 world = h.xyz / h.w;
-            for (uint c = 0u; c < 2u; c++) {
+            for (uint c = 0u; c < 3u; c++) {
                 if (pc.light.cascade_params[c].z == 0.0) continue;
                 const vec3 s = (pc.light.cascade_view_proj[c] * vec4(world, 1.0)).xyz;
                 if (abs(s.x) >= 1.0 || abs(s.y) >= 1.0) continue;
@@ -60,6 +60,5 @@ void main() {
             }
         }
     }
-    flush(cell[0], bits[0]);
-    flush(cell[1], bits[1]);
+    for (uint c = 0u; c < 3u; c++) flush(cell[c], bits[c]);
 }

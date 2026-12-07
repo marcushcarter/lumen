@@ -76,8 +76,7 @@ static bool _trace_push(const GiFeature& p_gi, RenderGraph::CommandList& cl, Tra
     r_pc.player_shadow_index = UINT32_MAX;
     if (auto* player = cl.graph->image("PlayerShadow")) r_pc.player_shadow_index = player->bindless_sampled;
     r_pc.shadow_sampler_index = p_gi.shadow_sampler.bindless_sampler;
-    r_pc.cascade_index[0] = UINT32_MAX;
-    r_pc.cascade_index[1] = UINT32_MAX;
+    for (uint32_t& index : r_pc.cascade_index) index = UINT32_MAX;
     r_pc.point_sampler_index = p_gi.point_sampler.bindless_sampler;
     return true;
 }

@@ -35,7 +35,7 @@ layout(push_constant, scalar) uniform Push {
     uint height;
     uint player_shadow_index;
     uint shadow_sampler_index;
-    uint cascade_index[2];
+    uint cascade_index[3];
     uint point_sampler_index;
     uint albedo_index;
     HeightfieldInfo heightfield;
@@ -68,6 +68,10 @@ vec3 ao_multi_bounce(float p_visibility, vec3 p_albedo) {
     const vec3 b = -4.7951 * p_albedo + 0.6417;
     const vec3 c = 2.7552 * p_albedo + 0.6903;
     return max(vec3(p_visibility), ((p_visibility * a + b) * p_visibility + c) * p_visibility);
+}
+
+float specular_occlusion(float p_n_dot_v, float p_visibility, float p_roughness) {
+    return clamp(pow(p_n_dot_v + p_visibility, exp2(-16.0 * p_roughness - 1.0)) - 1.0 + p_visibility, 0.0, 1.0);
 }
 
 vec3 forward_ray(vec4 p_h) {
@@ -264,11 +268,12 @@ void main() {
             if (rc_lookup(pc.cache, world, n, RC_VALUE_SLOW, cached)) irradiance = cached;
         }
     }
-    const vec3 specular_light = has_rf ? mix(irradiance, reflected, rf) : irradiance;
     float occlusion = ao;
     vec3 screen_ao;
     if (pc.ao_index != SS_NONE && ss_upsample(pc.ao_index, p, linear_depth, world, n, false, screen_ao)) occlusion = min(occlusion, screen_ao.x);
-    const vec3 ambient = diffuse * irradiance * ao_multi_bounce(occlusion, albedo) + brdf_env(f0, roughness, n_dot_v) * specular_light * occlusion;
+    const vec3 occluded_specular = irradiance * specular_occlusion(n_dot_v, occlusion, roughness);
+    const vec3 specular_light = has_rf ? mix(occluded_specular, reflected, rf) : occluded_specular;
+    const vec3 ambient = diffuse * irradiance * ao_multi_bounce(occlusion, albedo) + brdf_env(f0, roughness, n_dot_v) * specular_light;
     vec3 color = (direct + ambient + emissive) * pc.camera.pre_exposure;
     imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(min(color, vec3(HDR_MAX)), 1.0));
 }

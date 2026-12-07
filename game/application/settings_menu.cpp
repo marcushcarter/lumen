@@ -10,22 +10,20 @@ void SettingsMenu::load(const std::filesystem::path& p_path)
     path = p_path;
     std::error_code ec;
     if (std::filesystem::exists(path, ec) && applied.load(path) != Error::OK) log_write("Settings: couldn't read '%s', using defaults.", path.string().c_str());
-    pending = applied;
+    saved = applied;
 }
 
 void SettingsMenu::show()
 {
-    pending = applied;
     open = true;
 }
 
-bool SettingsMenu::close()
+void SettingsMenu::close()
 {
     open = false;
-    if (pending == applied) return false;
-    applied = pending;
+    if (applied == saved) return;
+    saved = applied;
     if (applied.save(path) != Error::OK) log_write("Settings: couldn't save '%s'.", path.string().c_str());
-    return true;
 }
 
 bool SettingsMenu::draw()
@@ -36,7 +34,7 @@ bool SettingsMenu::draw()
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(620.0f, 420.0f), ImGuiCond_Appearing);
     bool keep_open = true;
-    if (ImGui::Begin("Settings", &keep_open, ImGuiWindowFlags_NoCollapse)) settings_draw(pending, false);
+    if (ImGui::Begin("Settings", &keep_open, ImGuiWindowFlags_NoCollapse)) settings_draw(applied, false);
     ImGui::End();
     return !keep_open;
 }

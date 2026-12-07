@@ -8,7 +8,7 @@
 namespace lumen {
 
 static constexpr VkPipelineStageFlags2 COMPUTE = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-static constexpr const char* SHADOW_IMAGES[] = { "SunCascade0", "SunCascade1", "PlayerShadow", "SunHeightfield0", "SunHeightfield1", "SunHeightfieldOld0", "SunHeightfieldOld1" };
+static constexpr const char* SHADOW_IMAGES[] = { "SunCascade0", "SunCascade1", "SunCascade2", "PlayerShadow", "SunHeightfield0", "SunHeightfield1", "SunHeightfieldOld0", "SunHeightfieldOld1" };
 
 void SdfReferenceFeature::_create_trace_pass()
 {

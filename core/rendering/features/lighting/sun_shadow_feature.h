@@ -45,12 +45,11 @@ struct SunShadowFeature : Feature
     static constexpr uint32_t CASCADE_KIND_GRANULE = 16u * 1024;
     static constexpr uint32_t CASCADE_KIND_MAX = 8u * 1024 * 1024;
     static constexpr uint32_t CASCADE_SHRINK_FRAMES = 300;
-    static constexpr float CASCADE_MASK_MIP_BIAS[SUN_CASCADE_COUNT] = { 0.0f, 1.0f };
+    static constexpr float CASCADE_MASK_MIP_BIAS[SUN_CASCADE_COUNT] = { 0.0f, 1.0f, 2.0f };
     static constexpr uint32_t CASCADE_DISPATCH_MAX = 65535;
 
     static constexpr uint32_t HEIGHTFIELD_LEVELS = 2;
     static constexpr uint32_t HEIGHTFIELD_LINE = 2048;
-    static constexpr uint32_t HEIGHTFIELD_PREFIX = HEIGHTFIELD_LINE - SUN_HEIGHTFIELD_SIZE;
     static constexpr uint32_t HEIGHTFIELD_COLUMNS_PER_FRAME[HEIGHTFIELD_LEVELS] = { 256, 128 };
     static constexpr float HEIGHTFIELD_EXTENT[HEIGHTFIELD_LEVELS] = { 1000.0f, 8000.0f };
     static constexpr float HEIGHTFIELD_RECENTER[HEIGHTFIELD_LEVELS] = { 125.0f, 1000.0f };
@@ -66,7 +65,8 @@ struct SunShadowFeature : Feature
     static constexpr float HEIGHTFIELD_MIN_HORIZONTAL = 0.05f;
     static constexpr uint64_t HEIGHTFIELD_RESTREAM_FRAMES = 120;
     static_assert(HEIGHTFIELD_LINE > SUN_HEIGHTFIELD_SIZE);
-    static_assert(SUN_HEIGHTFIELD_SIZE % HEIGHTFIELD_COLUMNS_PER_FRAME[0] == 0 && SUN_HEIGHTFIELD_SIZE % HEIGHTFIELD_COLUMNS_PER_FRAME[1] == 0);
+    static constexpr uint32_t HEIGHTFIELD_MIN_SIZE = 256;
+    static_assert(HEIGHTFIELD_MIN_SIZE % HEIGHTFIELD_COLUMNS_PER_FRAME[0] == 0 && HEIGHTFIELD_MIN_SIZE % HEIGHTFIELD_COLUMNS_PER_FRAME[1] == 0);
 
     struct CascadeWork {
         drivers::DeviceDriverVulkan::Buffer buffer;
@@ -174,6 +174,7 @@ struct SunShadowFeature : Feature
     uint64_t heightfield_frame = 0;
     uint64_t heightfield_epoch = 0;
     uint64_t heightfield_upload_frame = 0;
+    uint32_t heightfield_size = 0;
     RenderGraph::Pass heightfield_pass;
     drivers::DeviceDriverVulkan::Pipeline heightfield_pipe;
 
@@ -207,12 +208,14 @@ struct SunShadowFeature : Feature
     void _create_heightfield_pass();
     static vec2 _heightfield_axis(const vec3& p_dir);
     static float _heightfield_slope(const vec3& p_dir);
-    static float _heightfield_texel(uint32_t p_level);
+    float _heightfield_texel(uint32_t p_level) const;
+    Error _create_heightfield_images(uint32_t p_size);
+    void _resize_heightfield(uint32_t p_size);
     bool _heightfield_dirty(uint32_t p_level, const vec2& p_center, const vec3& p_sun) const;
     void _heightfield_start(uint32_t p_level, const vec2& p_center, const vec3& p_sun);
     void _build_player(RenderGraph& g);
     Error _create_cascade_image(uint32_t p_cascade, uint32_t p_size);
-    void _resize_cascades(uint32_t p_size);
+    void _resize_cascades();
     void _build_cascades(RenderGraph& g);
     void _build_heightfield(RenderGraph& g);
     bool _slot_stale(const Slot& p_slot) const;

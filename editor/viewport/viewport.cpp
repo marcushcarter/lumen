@@ -325,15 +325,16 @@ void Viewport::draw_bar(ImVec2 p_min, ImVec2 p_max, bool p_overlay)
                 continue;
             }
             int j = i;
-            while (j < DEBUG_VIEW_COUNT && DEBUG_VIEWS[j].category == d.category) j++;
-            if (ImGui::BeginMenu(d.category->name)) {
-                bool any = false;
+            bool any = false;
+            while (j < DEBUG_VIEW_COUNT && DEBUG_VIEWS[j].category == d.category) {
+                if (DEBUG_VIEWS[j].name && !DEBUG_VIEWS[j].hidden) any = true;
+                j++;
+            }
+            if (any && ImGui::BeginMenu(d.category->name)) {
                 for (int k = i; k < j; k++) {
-                    if (!DEBUG_VIEWS[k].name) continue;
-                    any = true;
+                    if (!DEBUG_VIEWS[k].name || DEBUG_VIEWS[k].hidden) continue;
                     if (ImGui::MenuItem(DEBUG_VIEWS[k].name, nullptr, k == selected_view)) view.debug_view = k;
                 }
-                if (!any) ImGui::TextDisabled("Empty");
                 ImGui::EndMenu();
             }
             i = j;

@@ -541,7 +541,8 @@ static void _sun_cascade_volume(DirectLight& r_light, uint32_t p_cascade, const 
 static void _sun_cascade_fit(FrameData& r_frame, const Camera& p_camera, const ShadowSettings& p_settings)
 {
     DirectLight& light = r_frame.direct_light;
-    const bool enabled[SUN_CASCADE_COUNT] = { p_settings.cascade0_shadow, p_settings.cascade1_shadow };
+    bool enabled[SUN_CASCADE_COUNT];
+    for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) enabled[c] = r_frame.shadow.cascade_size[c] != 0 && (c == 0 ? p_settings.cascade0_shadow : p_settings.cascade1_shadow);
     light.cascade_splits = vec4(0.0f);
     for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
         if (!enabled[c]) r_frame.sun_cascade_history[c] = false;
@@ -567,7 +568,7 @@ static void _sun_cascade_fit(FrameData& r_frame, const Camera& p_camera, const S
             light.cascade_splits[c] = 0.0f;
             continue;
         }
-        _sun_cascade_ortho(r_frame, c, p_camera.position + forward * z, radius, radius * SUN_CASCADE_BACK_SCALE, r_frame.shadow.cascade_size);
+        _sun_cascade_ortho(r_frame, c, p_camera.position + forward * z, radius, radius * SUN_CASCADE_BACK_SCALE, r_frame.shadow.cascade_size[c]);
         _sun_cascade_volume(light, c, p_camera, r_frame.aspect, n, z + radius * SUN_CASCADE_RECEIVER_REACH);
     }
 }
@@ -824,9 +825,9 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
     frame.dev = r_view.dev;
     if (frame.dev) {
         frame.shadow.player_size = DEV_PLAYER_SHADOW_SIZE;
-        shadows.cascade1_shadow = false;
         shadows.heightfield_shadow = false;
-        frame.shadow.cascade_size = DEV_CASCADE_SIZE;
+        for (uint32_t& size : frame.shadow.cascade_size) size = 0;
+        frame.shadow.cascade_size[0] = DEV_CASCADE_SIZE;
         frame.shadow.splits[0] = DEV_CASCADE_SPLIT;
         frame.shadow.caster_lod_distance[0] = DEV_CASTER_LOD_DISTANCE;
     }

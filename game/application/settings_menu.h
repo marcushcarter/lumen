@@ -8,12 +8,12 @@ struct SettingsMenu
 {
     std::filesystem::path path;
     UserSettings applied;
-    UserSettings pending;
+    UserSettings saved;
     bool open = false;
 
     void load(const std::filesystem::path& p_path);
     void show();
-    bool close();
+    void close();
     bool draw();
 };
 

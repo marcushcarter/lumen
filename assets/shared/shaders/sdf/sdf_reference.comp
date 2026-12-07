@@ -28,6 +28,8 @@ layout(set = 0, binding = 1, rgba32f) uniform image2D u_storage_rgba32f[];
 layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
 layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
 
+#define SHADOW_CASCADE_SLOTS 2u
+
 layout(push_constant, scalar) uniform Push {
     CameraBuffer camera;
     DirectLightBuffer direct_light;
@@ -49,7 +51,7 @@ layout(push_constant, scalar) uniform Push {
     uint surface_index;
     uint player_shadow_index;
     uint shadow_sampler_index;
-    uint cascade_index[2];
+    uint cascade_index[SHADOW_CASCADE_SLOTS];
     uint point_sampler_index;
     uint emissive_index;
 } pc;

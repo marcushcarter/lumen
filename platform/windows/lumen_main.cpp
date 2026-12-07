@@ -3,6 +3,39 @@
 #include <core/application/launch_args.h>
 #include <game/application/game_application.h>
 #include <cstdio>
+#include <dbghelp.h>
+#pragma comment(lib, "dbghelp.lib")
+
+static LONG WINAPI _tmp_crash(EXCEPTION_POINTERS* e)
+{
+    FILE* f = nullptr;
+    fopen_s(&f, "C:/Users/marco/AppData/Local/Temp/claude/s/871829416347/scratchpad/stack.txt", "w");
+    if (!f) return EXCEPTION_CONTINUE_SEARCH;
+    HANDLE proc = GetCurrentProcess();
+    HANDLE thread = GetCurrentThread();
+    SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME);
+    SymInitialize(proc, nullptr, TRUE);
+    CONTEXT ctx = *e->ContextRecord;
+    fprintf(f, "code %08lX addr %p\n", e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress);
+    if (ctx.Rip == 0) { ctx.Rip = *(DWORD64*)ctx.Rsp; ctx.Rsp += 8; }
+    STACKFRAME64 sf{};
+    sf.AddrPC.Offset = ctx.Rip; sf.AddrPC.Mode = AddrModeFlat;
+    sf.AddrFrame.Offset = ctx.Rbp; sf.AddrFrame.Mode = AddrModeFlat;
+    sf.AddrStack.Offset = ctx.Rsp; sf.AddrStack.Mode = AddrModeFlat;
+    for (int i = 0; i < 40 && StackWalk64(IMAGE_FILE_MACHINE_AMD64, proc, thread, &sf, &ctx, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr); i++) {
+        char buf[sizeof(SYMBOL_INFO) + 512] = {};
+        SYMBOL_INFO* sym = (SYMBOL_INFO*)buf;
+        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+        sym->MaxNameLen = 511;
+        DWORD64 disp = 0;
+        IMAGEHLP_LINE64 line{}; line.SizeOfStruct = sizeof(line); DWORD ld = 0;
+        const bool has_sym = SymFromAddr(proc, sf.AddrPC.Offset, &disp, sym);
+        const bool has_line = SymGetLineFromAddr64(proc, sf.AddrPC.Offset, &ld, &line);
+        fprintf(f, "%2d %s  %s:%lu\n", i, has_sym ? sym->Name : "?", has_line ? line.FileName : "?", has_line ? line.LineNumber : 0);
+    }
+    fclose(f);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 
 #if defined(LUMEN_EDITOR)
     #include <editor/application/editor_application.h>
@@ -51,6 +84,7 @@ static std::unique_ptr<lumen::Application> _create_application(const lumen::Laun
 
 static int _run_app()
 {
+    SetUnhandledExceptionFilter(_tmp_crash);
     lumen::ApplicationCreateInfo info;
     info.width = 1280;
     info.height = 720;

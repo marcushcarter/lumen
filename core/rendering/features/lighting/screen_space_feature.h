@@ -33,6 +33,8 @@ struct ScreenSpaceFeature : Feature
     bool rf_enabled = true;
     bool gi_guide = true;
     bool ao_enabled = true;
+    uint32_t ao_slices = 1;
+    uint32_t ao_steps = 3;
     bool ao_written = false;
     bool ao_valid = false;
     bool guide_valid = false;

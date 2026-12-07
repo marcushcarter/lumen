@@ -220,7 +220,9 @@ void ScreenSpaceFeature::_create_passes()
             uint32_t frame;
             int32_t full_size[2];
             int32_t half_size[2];
-        } pc{ camera->device_address, guide_img->bindless_sampled, out->bindless_storage, frame, { (int32_t)cl.graph->width, (int32_t)cl.graph->height }, { _min_width({ guide_img, out }), _min_height({ guide_img, out }) } };
+            uint32_t slices;
+            uint32_t steps;
+        } pc{ camera->device_address, guide_img->bindless_sampled, out->bindless_storage, frame, { (int32_t)cl.graph->width, (int32_t)cl.graph->height }, { _min_width({ guide_img, out }), _min_height({ guide_img, out }) }, std::clamp(ao_slices, 1u, 4u), std::clamp(ao_steps, 1u, 8u) };
         cl.dd->command_bind_pipeline(cl.cmd, ao_trace_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
         cl.dispatch("SSAO trace", _groups(pc.half_size[0]), _groups(pc.half_size[1]));
@@ -253,7 +255,7 @@ void ScreenSpaceFeature::_create_passes()
             uint32_t flags;
             int32_t full_size[2];
             int32_t half_size[2];
-        } pc{ camera->device_address, sample->bindless_sampled, guide_img->bindless_sampled, prev_guide->bindless_sampled, prev_history->bindless_sampled, motion->bindless_sampled, out->bindless_storage, (ao_valid && guide_valid && ctx->frame->hiz_history_valid) ? FLAG_HISTORY : 0u, { (int32_t)cl.graph->width, (int32_t)cl.graph->height }, { _min_width({ sample, guide_img, out }), _min_height({ sample, guide_img, out }) } };
+        } pc{ camera->device_address, sample->bindless_sampled, guide_img->bindless_sampled, prev_guide->bindless_sampled, prev_history->bindless_sampled, motion->bindless_sampled, out->bindless_storage, ((ao_valid && guide_valid && ctx->frame->hiz_history_valid) ? FLAG_HISTORY : 0u), { (int32_t)cl.graph->width, (int32_t)cl.graph->height }, { _min_width({ sample, guide_img, out }), _min_height({ sample, guide_img, out }) } };
         cl.dd->command_bind_pipeline(cl.cmd, ao_temporal_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
         cl.dispatch("SSAO temporal", _groups(pc.half_size[0]), _groups(pc.half_size[1]));

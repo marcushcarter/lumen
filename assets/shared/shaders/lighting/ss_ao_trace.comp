@@ -21,14 +21,16 @@ layout(push_constant, scalar) uniform Push {
     uint frame;
     ivec2 full_size;
     ivec2 half_size;
+    uint slices;
+    uint steps;
 } pc;
 
-const float AO_RADIUS = 0.75;
-const uint AO_STEPS = 3u;
-const float AO_BIAS = 0.05;
-const float AO_POWER = 2.0;
+const float AO_RADIUS = 1.0;
+const float AO_FALLOFF = 0.6;
+const float AO_POWER = 2.2;
 const float AO_MIN_PIXELS = 2.0;
 const float AO_MAX_PIXELS = 96.0;
+const float HALF_PI = SS_PI * 0.5;
 
 vec3 view_ray(ivec2 p_pixel, vec3 p_cam, vec3 p_forward) {
     const vec2 ndc = (vec2(p_pixel) + 0.5) * (2.0 / vec2(pc.full_size)) - 1.0;
@@ -59,28 +61,57 @@ void main() {
         return;
     }
     const float radius_half = radius_px * 0.5;
+    const vec3 v = normalize(cam - pos);
     const vec2 rnd = ss_random(pg, pc.frame, 5u);
-    const float angle = rnd.x * SS_PI;
-    const vec2 dir = vec2(cos(angle), sin(angle));
-    float occlusion = 0.0;
-    for (int side = -1; side <= 1; side += 2) {
-        float horizon = 0.0;
-        for (uint i = 0u; i < AO_STEPS; i++) {
-            const float t = (float(i) + rnd.y) / float(AO_STEPS);
-            const ivec2 q = ivec2(vec2(h) + 0.5 + dir * float(side) * max(t * t * radius_half, 1.0));
-            if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, pc.half_size))) break;
-            const vec4 g = texelFetch(u_textures[pc.guide_index], q, 0);
-            if (g.x == SS_DEPTH_SKY) continue;
-            const vec2 dp = vec2(ss_guide_pixel(q, g.w, pc.full_size) - pg);
-            const vec3 d = cam + (ray + dp.x * ray_dx + dp.y * ray_dy) * g.x - pos;
-            const float len = length(d);
-            if (len < 1e-4) continue;
-            const float s = clamp((dot(n, d) / len - AO_BIAS) / (1.0 - AO_BIAS), 0.0, 1.0);
-            const float r = len / AO_RADIUS;
-            horizon = max(horizon, s * clamp(1.0 - r * r, 0.0, 1.0));
+    const uint slices = max(pc.slices, 1u);
+    const uint steps = max(pc.steps, 1u);
+    float visibility = 0.0;
+    for (uint slice = 0u; slice < slices; slice++) {
+        const float angle = (float(slice) + rnd.x) * SS_PI / float(slices);
+        const vec2 dir = vec2(cos(angle), sin(angle));
+        const vec3 tangent = ray_dx * dir.x + ray_dy * dir.y;
+        const vec3 ortho = normalize(tangent - v * dot(tangent, v));
+        const vec3 axis = normalize(cross(ortho, v));
+        const vec3 projected = n - axis * dot(n, axis);
+        const float projected_len = length(projected);
+        if (projected_len < 1e-4) {
+            visibility += 1.0;
+            continue;
         }
-        occlusion += horizon * horizon;
+        const float cos_n = clamp(dot(projected, v) / projected_len, -1.0, 1.0);
+        const float angle_n = (dot(ortho, projected) >= 0.0 ? 1.0 : -1.0) * acos(cos_n);
+        const float low_pos = cos(angle_n + HALF_PI);
+        const float low_neg = cos(angle_n - HALF_PI);
+        float horizon_pos = low_pos;
+        float horizon_neg = low_neg;
+        for (uint i = 0u; i < steps; i++) {
+            const float t = (float(i) + rnd.y) / float(steps);
+            const float offset = max(t * t * radius_half, 1.0);
+            for (int side = 0; side < 2; side++) {
+                const float sgn = side == 0 ? 1.0 : -1.0;
+                const ivec2 q = ivec2(vec2(h) + 0.5 + dir * sgn * offset);
+                if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, pc.half_size))) continue;
+                const vec4 g = texelFetch(u_textures[pc.guide_index], q, 0);
+                if (g.x == SS_DEPTH_SKY) continue;
+                const vec2 dp = vec2(ss_guide_pixel(q, g.w, pc.full_size) - pg);
+                const vec3 d = cam + (ray + dp.x * ray_dx + dp.y * ray_dy) * g.x - pos;
+                const float len = length(d);
+                if (len < 1e-4) continue;
+                const float weight = clamp((AO_RADIUS - len) / (AO_RADIUS * AO_FALLOFF), 0.0, 1.0);
+                const float c = dot(d / len, v);
+                if (side == 0) horizon_pos = max(horizon_pos, mix(low_pos, c, weight));
+                else horizon_neg = max(horizon_neg, mix(low_neg, c, weight));
+            }
+        }
+        float h_pos = acos(clamp(horizon_pos, -1.0, 1.0));
+        float h_neg = -acos(clamp(horizon_neg, -1.0, 1.0));
+        h_pos = angle_n + min(h_pos - angle_n, HALF_PI);
+        h_neg = angle_n + max(h_neg - angle_n, -HALF_PI);
+        const float sin_n = sin(angle_n);
+        const float arc_pos = (cos_n + 2.0 * h_pos * sin_n - cos(2.0 * h_pos - angle_n)) * 0.25;
+        const float arc_neg = (cos_n + 2.0 * h_neg * sin_n - cos(2.0 * h_neg - angle_n)) * 0.25;
+        visibility += projected_len * (arc_pos + arc_neg);
     }
-    const float ao = pow(1.0 - 0.5 * occlusion, AO_POWER);
+    const float ao = pow(clamp(visibility / float(slices), 0.0, 1.0), AO_POWER);
     imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(ao, ao, ao, 1.0));
 }

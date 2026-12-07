@@ -59,8 +59,10 @@ void settings_apply_path(const UserSettings& p_settings, SceneRenderPath& r_path
 {
     r_path.screen_space.gi_guide = false;
     r_path.screen_space.rf_enabled = p_settings.ray_tracing == 0 || settings_get(p_settings, &UserSettings::reflection_quality) <= 2;
-    r_path.screen_space.ao_enabled = p_settings.ray_tracing == 0 || p_settings.lighting_quality == 0;
     const int lighting = settings_get(p_settings, &UserSettings::lighting_quality);
+    r_path.screen_space.ao_enabled = true;
+    r_path.screen_space.ao_slices = lighting >= 4 ? 3u : lighting >= 2 ? 2u : 1u;
+    r_path.screen_space.ao_steps = lighting >= 4 ? 6u : lighting >= 2 ? 4u : 3u;
     r_path.surfels.pixel_rays = p_settings.ray_tracing != 0 && lighting > 0;
     r_path.surfels.long_rays = lighting == 2 || lighting >= 4;
     r_path.surfels.pixel_stride_x = lighting >= 3 ? 2u : 4u;

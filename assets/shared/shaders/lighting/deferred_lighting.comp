@@ -122,12 +122,78 @@ bool ss_upsample(uint p_index, ivec2 p_pixel, float p_depth, vec3 p_world, vec3 
 
 const float PI = 3.14159265359;
 const float HDR_MAX = 60000.0;
+const vec3 DEV_SKY = vec3(1.1, 1.15, 1.25);
+const vec3 DEV_GROUND = vec3(0.45);
 
 layout(constant_id = 0) const uint TILE_TYPE = SHADING_TILE_MIXED;
+layout(constant_id = 1) const bool DEV = false;
 
 #include "lighting/sun_shadow_sample.glsl"
 
+float dev_sun_shadow(vec3 p_world, vec3 p_n) {
+    const uint index = pc.cascade_index[0];
+    const vec4 params = pc.direct_light.cascade_params[0];
+    if (index == SHADOW_MAP_NONE || params.z == 0.0) return 1.0;
+    const vec3 s = (pc.direct_light.cascade_view_proj[0] * vec4(p_world + p_n * params.x, 1.0)).xyz;
+    if (max(max(abs(s.x), abs(s.y)), s.z) >= 1.0) return 1.0;
+    return texture(sampler2DShadow(u_textures[nonuniformEXT(index)], u_shadow_samplers[nonuniformEXT(pc.shadow_sampler_index)]), vec3(s.xy * 0.5 + 0.5, max(s.z, 0.0) - params.y));
+}
+
+float dev_player_shadow(vec2 p_ndc, float p_depth, vec3 p_n) {
+    const vec4 params = pc.direct_light.player_shadow_params;
+    const vec4 h = pc.direct_light.player_shadow_screen * vec4(p_ndc, p_depth, 1.0);
+    const vec3 s = h.xyz / h.w + mat3(pc.direct_light.player_shadow_view_proj) * (p_n * params.x);
+    const vec2 uv = s.xy * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || s.z <= 0.0 || s.z >= 1.0) return 1.0;
+    return texture(sampler2DShadow(u_textures[nonuniformEXT(pc.player_shadow_index)], u_shadow_samplers[nonuniformEXT(pc.shadow_sampler_index)]), vec3(uv, s.z - params.y));
+}
+
+vec3 dev_world(ivec2 p_pixel, float p_depth) {
+    const vec2 ndc = (vec2(p_pixel) + 0.5) * (2.0 / vec2(pc.width, pc.height)) - 1.0;
+    const vec4 h = pc.camera.inv_view_proj * vec4(ndc, p_depth, 1.0);
+    return h.xyz / h.w;
+}
+
+float dev_depth(ivec2 p_pixel) {
+    return texelFetch(u_textures[pc.depth_index], clamp(p_pixel, ivec2(0), ivec2(pc.width, pc.height) - 1), 0).r;
+}
+
+void dev_main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(pc.width) || p.y >= int(pc.height)) return;
+    const float depth = dev_depth(p);
+    if (depth == 0.0) {
+        imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(DEV_SKY * pc.camera.pre_exposure, 1.0));
+        return;
+    }
+    const vec3 world = dev_world(p, depth);
+    const ivec2 dx = ivec2(1, 0);
+    const ivec2 dy = ivec2(0, 1);
+    const float left = dev_depth(p - dx);
+    const float right = dev_depth(p + dx);
+    const float down = dev_depth(p - dy);
+    const float up = dev_depth(p + dy);
+    const vec3 ex = abs(right - depth) < abs(left - depth) ? dev_world(p + dx, right) - world : world - dev_world(p - dx, left);
+    const vec3 ey = abs(up - depth) < abs(down - depth) ? dev_world(p + dy, up) - world : world - dev_world(p - dy, down);
+    const vec3 c = cross(ex, ey);
+    vec3 n = dot(c, c) > 1e-20 ? normalize(c) : vec3(0.0, 1.0, 0.0);
+    if (dot(n, pc.camera.position.xyz - world) < 0.0) n = -n;
+    const float n_dot_l = clamp(dot(n, -pc.direct_light.direction), 0.0, 1.0);
+    float sun = 0.0;
+    if (n_dot_l > 0.0) {
+        sun = dev_sun_shadow(world, n);
+        if (sun > 0.0 && player_shadow_covers(p)) sun = min(sun, dev_player_shadow((vec2(p) + 0.5) * (2.0 / vec2(pc.width, pc.height)) - 1.0, depth, n));
+        sun *= n_dot_l;
+    }
+    const vec3 ambient = mix(DEV_GROUND, DEV_SKY, n.y * 0.5 + 0.5);
+    imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(min((pc.direct_light.illuminance * (sun / PI) + ambient) * pc.camera.pre_exposure, vec3(HDR_MAX)), 1.0));
+}
+
 void main() {
+    if (DEV) {
+        dev_main();
+        return;
+    }
     const uint group = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
     if (group >= pc.tiles.args[TILE_TYPE].w) return;
     const uvec2 tile = shading_tile_unpack(pc.tiles.tiles[TILE_TYPE * pc.tiles.capacity + group]);

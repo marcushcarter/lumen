@@ -3,11 +3,11 @@
 namespace lumen {
 
 std::vector<Preset> settings_presets = {
-    { "Minimum",       { { &UserSettings::model_quality, 0 }, { &UserSettings::shadow_quality, 0 } } },
-    { "Low",    { { &UserSettings::model_quality, 1 }, { &UserSettings::shadow_quality, 1 } } },
-    { "Medium",      { { &UserSettings::model_quality, 2 }, { &UserSettings::shadow_quality, 2 } } },
-    { "High",     { { &UserSettings::model_quality, 3 }, { &UserSettings::shadow_quality, 3 } } },
-    { "Ultra", { { &UserSettings::model_quality, 4 }, { &UserSettings::shadow_quality, 4 } } },
+    { "Minimum",       { { &UserSettings::model_quality, 0 }, { &UserSettings::shadow_quality, 0 }, { &UserSettings::lighting_quality, 0 }, { &UserSettings::reflection_quality, 0 } } },
+    { "Low",    { { &UserSettings::model_quality, 1 }, { &UserSettings::shadow_quality, 1 }, { &UserSettings::lighting_quality, 1 }, { &UserSettings::reflection_quality, 1 } } },
+    { "Medium",      { { &UserSettings::model_quality, 2 }, { &UserSettings::shadow_quality, 2 }, { &UserSettings::lighting_quality, 2 }, { &UserSettings::reflection_quality, 2 } } },
+    { "High",     { { &UserSettings::model_quality, 3 }, { &UserSettings::shadow_quality, 3 }, { &UserSettings::lighting_quality, 3 }, { &UserSettings::reflection_quality, 3 } } },
+    { "Ultra", { { &UserSettings::model_quality, 4 }, { &UserSettings::shadow_quality, 4 }, { &UserSettings::lighting_quality, 4 }, { &UserSettings::reflection_quality, 4 } } },
 };
 
 static std::vector<std::string> _preset_levels()

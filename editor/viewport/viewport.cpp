@@ -314,11 +314,6 @@ void Viewport::draw_bar(ImVec2 p_min, ImVec2 p_max, bool p_overlay)
     bar.y = p_min.y;
     const float combo_w = ImFloor(ImGui::GetFontSize() * 7.0f);
 
-    if (bar.combo("##windows", "Windows", combo_w)) {
-        viewport_windows_menu();
-        bar.end_combo();
-    }
-
     const int selected_view = std::clamp(view.debug_view, 0, DEBUG_VIEW_COUNT - 1);
     if (bar.combo("##render_view", DEBUG_VIEWS[selected_view].name, combo_w * 1.4f)) {
         int i = 0;
@@ -375,18 +370,7 @@ void Viewport::draw_bar(ImVec2 p_min, ImVec2 p_max, bool p_overlay)
         }
     }
 
-    if (bar.toggle("##gi", ICON_FA_LIGHTBULB "  GI", view.gi ? "Ray traced GI on" : "Ray traced GI off", view.gi)) view.gi = !view.gi;
-    static constexpr const char* GI_RAYS_NAMES[] = { "Cache only", "1 rpp", "1/4 rpp", "1/8 rpp", "1/16 rpp", "1/64 rpp" };
-    static_assert(std::size(GI_RAYS_NAMES) == GiFeature::PIXEL_RAYS_COUNT);
-    if (view.gi && bar.combo("##gi_rays", GI_RAYS_NAMES[view.gi_rays], combo_w)) {
-        for (int i = 0; i < (int)GiFeature::PIXEL_RAYS_COUNT; i++) {
-            if (ImGui::MenuItem(GI_RAYS_NAMES[i], nullptr, view.gi_rays == i)) view.gi_rays = i;
-        }
-        bar.end_combo();
-    }
-    if (view.gi && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("GI rays traced per pixel each frame (full resolution terms). Hits use the radiance cache for further bounces. Cache only skips pixel rays.");
-    if (bar.toggle("##ao", "AO", view.ao ? "Screen space ambient occlusion on" : "Screen space ambient occlusion off", view.ao)) view.ao = !view.ao;
-    if (bar.toggle("##ssr", "SSR", view.ssr ? "Screen space reflections on" : "Screen space reflections off", view.ssr)) view.ssr = !view.ssr;
+    if (bar.toggle("##dev", ICON_FA_CUBE "  Dev", view.dev ? "Dev environment: all white, simplest lighting, cheap shadows, 75% resolution. Overrides Game Settings" : "Dev environment off: Game Settings drive the viewport", view.dev)) view.dev = !view.dev;
     if (bar.toggle("##freeze_culling", ICON_FA_SNOWFLAKE "  Freeze Culling", view.culling_paused ? "Culling is frozen where you paused it" : "Freeze culling", view.culling_paused)) view.culling_paused = !view.culling_paused;
     if (bar.toggle("##stats", "IM", "Frame stats", view.stats)) view.stats = !view.stats;
     ImGui::Dummy(ImVec2(0.0f, 0.0f));
@@ -587,11 +571,6 @@ void Viewport::_draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size)
         ctx.render_path->geometry.collect_stats = view.stats;
         ctx.renderer->terrain.freeze = view.culling_paused;
         ctx.render_path->debug.view = (uint32_t)std::clamp(view.debug_view, 0, DEBUG_VIEW_COUNT - 1);
-        ctx.render_path->gi.enabled = view.gi;
-        ctx.render_path->gi.pixel_rays = (uint32_t)std::clamp(view.gi_rays, 0, (int)GiFeature::PIXEL_RAYS_COUNT - 1);
-        ctx.render_path->screen_space.rf_enabled = view.ssr;
-        ctx.render_path->screen_space.ao_enabled = view.ao;
-        ctx.render_path->screen_space.gi_guide = view.gi;
     }
 }
 
@@ -775,24 +754,6 @@ void Viewport::_finish_drop(EditorContext& ctx, float p_depth, bool p_hit)
     const vec3 position = drop.origin + drop.direction * distance;
     if (drop.is_template) editor_spawn_template(ctx, drop.guid, ENTITY_NULL, &position);
     else editor_spawn(ctx, SpawnType::MESH, ENTITY_NULL, drop.guid, &position);
-}
-
-void Viewport::draw_options_menu(EditorContext& ctx)
-{
-    ui_menu_push_style();
-    if (ImGui::BeginPopup("##viewport_menu")) {
-        ImGui::PushItemWidth(ImFloor(ImGui::GetFontSize() * 9.0f));
-        float internal = ctx.renderer->main_view.render_scale * 100.0f;
-        if (ImGui::SliderFloat("Internal Resolution", &internal, RenderView::MIN_RENDER_SCALE * 100.0f, RenderView::MAX_RENDER_SCALE * 100.0f, "%.0f%%")) ctx.renderer->main_view.render_scale = internal / 100.0f;
-        if (ImGui::Button("100%")) ctx.renderer->main_view.render_scale = 1.0f;
-        ImGui::SameLine();
-        if (ImGui::Button("38%")) ctx.renderer->main_view.render_scale = 0.38f;
-        float lod_bias = ctx.renderer->main_view.lod_bias * 100.0f;
-        if (ImGui::SliderFloat("LOD Bias", &lod_bias, 0.0f, 400.0f, "%.0f%%")) ctx.renderer->main_view.lod_bias = lod_bias / 100.0f;
-        ImGui::PopItemWidth();
-        ImGui::EndPopup();
-    }
-    ui_menu_pop_style();
 }
 
 void Viewport::draw(EditorContext& ctx, ImVec2 p_min, ImVec2 p_max)

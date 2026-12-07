@@ -28,8 +28,8 @@ struct UserSettings
     int texture_quality = 0;
     int shadow_quality = 2;
     int ray_tracing = 1;
-    int lighting_quality = 0;
-    int reflection_quality = 0;
+    int lighting_quality = 2;
+    int reflection_quality = 2;
     int advanced_weather_effect = 0;
     int water_quality = 0;
     int foliage_density = 0;

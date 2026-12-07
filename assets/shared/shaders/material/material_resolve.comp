@@ -170,7 +170,7 @@ vec3 cached_normal(uint p_index) {
 
 bool resolve_terrain(uint p_vis, ivec2 p_coord, vec2 p_ndc, bool p_motion, out Surface r_s) {
     surface_defaults(r_s, TERRAIN_ROUGHNESS);
-    r_s.albedo = TERRAIN_ALBEDO;
+    r_s.albedo = (pc.flags & RESOLVE_PLAIN) != 0u ? vec3(1.0) : TERRAIN_ALBEDO;
     if (all(equal(uvec2(pc.terrain), uvec2(0u)))) return false;
     const float depth = texelFetch(u_textures[pc.depth_index], p_coord, 0).r;
     const vec4 h = pc.camera.inv_view_proj * vec4(p_ndc, depth, 1.0);

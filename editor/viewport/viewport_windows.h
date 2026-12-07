@@ -13,7 +13,7 @@ struct ViewportWindow
 };
 
 UserSettings& editor_game_settings();
-void viewport_windows_menu();
+void viewport_window_toggle(const char* p_name);
 void viewport_windows_draw(EditorContext& ctx);
 
 }

@@ -843,11 +843,21 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
         frame.direct_light.angular_radius = EnvironmentSettings::SUN_ANGULAR_RADIUS;
         frame.direct_light.illuminance = EnvironmentSettings::SUN_COLOR * glm::pi<float>();
         frame.camera.pre_exposure = EnvironmentSettings::EXPOSURE;
-        frame.plain_materials = p_world.environment.plain_materials;
+        frame.plain_materials = p_world.environment.plain_materials || r_view.dev;
+    }
+    ShadowSettings shadows = p_world.shadows;
+    frame.dev = r_view.dev;
+    if (frame.dev) {
+        frame.shadow.player_size = DEV_PLAYER_SHADOW_SIZE;
+        shadows.cascade1_shadow = false;
+        shadows.heightfield_shadow = false;
+        frame.shadow.cascade_size = DEV_CASCADE_SIZE;
+        frame.shadow.splits[0] = DEV_CASCADE_SPLIT;
+        frame.shadow.caster_lod_distance[0] = DEV_CASTER_LOD_DISTANCE;
     }
     _player_lod_fit(frame);
-    _player_shadow_fit(frame, width, height, p_world.shadows.player_shadow);
-    _sun_cascade_fit(frame, camera, p_world.shadows);
+    _player_shadow_fit(frame, width, height, shadows.player_shadow);
+    _sun_cascade_fit(frame, camera, shadows);
     if (&r_view == &main_view) {
         terrain.update(p_world.terrain.terrain, frame.camera, frame_number, current_frame);
         terrain.owner = &frame;

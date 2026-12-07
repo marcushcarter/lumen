@@ -40,6 +40,8 @@ namespace lumen {
 static constexpr float SCENE_CAMERA_MIN_DISTANCE = 0.05f;
 static constexpr float SCENE_CAMERA_MAX_DISTANCE = 20000.0f;
 static constexpr float SCENE_CAMERA_DISTANCE = 5.0f;
+static constexpr float DEV_RENDER_SCALE = 0.75f;
+static constexpr float DEV_LOD_BIAS = 0.25f;
 
 Error EditorApplication::on_init()
 {
@@ -317,16 +319,21 @@ void EditorApplication::on_simulate(float p_dt)
 void EditorApplication::_apply_game_settings()
 {
     RenderView& view = renderer.main_view;
-    if (play.active()) {
-        if (!game_settings_live) editor_render_scale = view.render_scale;
-        game_settings_live = true;
-        settings_apply_view(editor_game_settings(), view);
-        return;
+    settings_apply_view(editor_game_settings(), view);
+    view.dev = viewport_view().dev;
+    if (view.dev) {
+        view.render_scale = DEV_RENDER_SCALE;
+        view.lod_bias = DEV_LOD_BIAS;
     }
-    if (!game_settings_live) return;
-    game_settings_live = false;
-    view.render_scale = editor_render_scale;
-    view.contrast = 1.0f;
+    EditorRenderPath* path = _ctx.render_path;
+    if (!path) return;
+    settings_apply_path(editor_game_settings(), *path);
+    path->global_sdf.enabled = !view.dev;
+    if (!view.dev) return;
+    path->gi.enabled = false;
+    path->screen_space.rf_enabled = false;
+    path->screen_space.ao_enabled = false;
+    path->screen_space.gi_guide = false;
 }
 
 void EditorApplication::_save_focused()

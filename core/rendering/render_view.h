@@ -47,6 +47,7 @@ struct RenderView
     float lod_bias = 1.0f;
     float contrast = 1.0f;
     ShadowTuning shadow;
+    bool dev = false;
     bool camera_cut_pending = true;
     bool hiz_reset_pending = true;
     bool scene_skipped = false;

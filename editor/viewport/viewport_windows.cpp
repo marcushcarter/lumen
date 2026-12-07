@@ -2,6 +2,7 @@
 #include <editor/application/editor_context.h>
 #include <core/settings/settings_ui.h>
 #include <imgui.h>
+#include <cstring>
 
 namespace lumen {
 
@@ -13,10 +14,8 @@ UserSettings& editor_game_settings()
     return settings;
 }
 
-static void _draw_game_settings(EditorContext& ctx)
+static void _draw_game_settings(EditorContext&)
 {
-    const bool live = ctx.pie_is_playing && ctx.pie_is_playing();
-    if (!live) ImGui::TextDisabled("Applies while Simulating or Playing.");
     settings_draw(editor_game_settings(), true);
 }
 
@@ -24,10 +23,10 @@ static ViewportWindow windows[] = {
     { "Game Settings", _draw_game_settings },
 };
 
-void viewport_windows_menu()
+void viewport_window_toggle(const char* p_name)
 {
     for (ViewportWindow& w : windows) {
-        if (ImGui::MenuItem(w.name, nullptr, w.open)) w.open = !w.open;
+        if (std::strcmp(w.name, p_name) == 0) w.open = !w.open;
     }
 }
 

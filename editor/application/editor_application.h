@@ -51,8 +51,6 @@ struct EditorApplication : Application
     ReferencesDialog references_dialog;
     ThumbnailCache thumbnails;
     EditorPlay play;
-    bool game_settings_live = false;
-    float editor_render_scale = 1.0f;
     PlaySession run;
     drivers::GitDriver git;
     std::filesystem::path reopen_root;

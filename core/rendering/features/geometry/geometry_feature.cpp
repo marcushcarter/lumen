@@ -1665,7 +1665,7 @@ void GeometryFeature::build(RenderGraph& g)
         g.add(&freeze_capture_pass);
         frozen_ready = true;
     }
-    g.add(&material_resolve_pass);
+    if (!ctx->frame->dev) g.add(&material_resolve_pass);
     if (slot < ref_feedback.size()) {
         if (frozen) {
             ref_feedback_written[slot] = 0;

@@ -956,7 +956,7 @@ void WaterFeature::build(RenderGraph& g)
     if (host.empty() || !ctx->frame || !ctx->frame->water) return;
     if (!g.image_resource("G_Depth")) return;
     g.add(&sim_pass);
-    if (!ctx->frame->lit || !g.image_resource("SceneColor")) return;
+    if (!ctx->frame->lit || ctx->frame->dev || !g.image_resource("SceneColor")) return;
     g.add(&backdrop_pass);
     g.add(&draw_pass);
     _built = true;

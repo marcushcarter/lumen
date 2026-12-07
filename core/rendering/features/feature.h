@@ -16,7 +16,7 @@ struct Feature
     bool scene = true;
 
     static drivers::DeviceDriverVulkan::ImageCreateInfo _storage_image_info(const char* p_name, uint32_t p_width, uint32_t p_height, VkFormat p_format = VK_FORMAT_R16G16B16A16_SFLOAT);
-    drivers::DeviceDriverVulkan::Pipeline _compute_pipeline(const wchar_t* p_resource, const char* p_name);
+    drivers::DeviceDriverVulkan::Pipeline _compute_pipeline(const wchar_t* p_resource, const char* p_name, const VkSpecializationInfo* p_spec = nullptr);
     virtual Error create_resources() { return Error::OK; }
     virtual Error create_pipelines() { return Error::OK; }
     virtual void destroy_resources() {}

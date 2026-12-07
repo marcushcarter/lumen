@@ -25,11 +25,8 @@ struct ViewportView
 {
     ViewOverlay overlay = ViewOverlay::NONE;
     int debug_view = 0;
+    bool dev = true;
     bool culling_paused = false;
-    bool gi = true;
-    int gi_rays = 4;
-    bool ssr = true;
-    bool ao = true;
     bool stats = false;
     ViewAction action = ViewAction::MOVE;
     SimTool sim_tool = SimTool::GRAB;
@@ -112,7 +109,6 @@ struct Viewport
     void _draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size);
     void _asset_drop(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size);
 
-    static void draw_options_menu(EditorContext& ctx);
     void draw(EditorContext& ctx, ImVec2 p_min, ImVec2 p_max);
 };
 

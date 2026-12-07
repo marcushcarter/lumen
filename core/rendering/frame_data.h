@@ -58,6 +58,11 @@ struct ShadowTuning
     float min_caster_texels = 2.0f;
 };
 
+static constexpr uint32_t DEV_CASCADE_SIZE = 512;
+static constexpr uint32_t DEV_PLAYER_SHADOW_SIZE = 256;
+static constexpr float DEV_CASCADE_SPLIT = 30.0f;
+static constexpr float DEV_CASTER_LOD_DISTANCE = 2000.0f;
+
 struct FrameData
 {
     static constexpr uint32_t JOINT_FRAMES = 4;
@@ -90,6 +95,7 @@ struct FrameData
     bool sun_cascade_history[SUN_CASCADE_COUNT] = {};
     bool sun_heightfield = false;
     bool plain_materials = false;
+    bool dev = false;
     bool lit = true;
     uint32_t sdf_view = 0;
     uint32_t cache_view = 0;

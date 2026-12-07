@@ -95,6 +95,7 @@ void GameApplication::_apply_settings(const UserSettings& p_settings)
 void GameApplication::_apply_render_settings()
 {
     settings_apply_view(settings_menu.applied, renderer.main_view);
+    if (auto* path = dynamic_cast<SceneRenderPath*>(render_path)) settings_apply_path(settings_menu.applied, *path);
 }
 
 void GameApplication::_open_splash()

@@ -4,7 +4,9 @@
 namespace lumen {
 
 struct RenderView;
+struct SceneRenderPath;
 
 void settings_apply_view(const UserSettings& p_settings, RenderView& r_view);
+void settings_apply_path(const UserSettings& p_settings, SceneRenderPath& r_path);
 
 }

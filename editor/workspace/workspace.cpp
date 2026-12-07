@@ -1,6 +1,8 @@
 #include <editor/viewport/viewport.h>
+#include <editor/viewport/viewport_windows.h>
 #include <editor/workspace/workspace.h>
 #include <core/rendering/renderer.h>
+#include <core/project/project.h>
 #include <editor/documents/document_manager.h>
 #include <editor/layout/document_layout.h>
 #include <editor/play/editor_play.h>
@@ -235,6 +237,11 @@ void Workspace::_draw_toolbar(EditorContext& ctx, ImVec2 p_min, ImVec2 p_max)
     g.column(ImMax(g.cell * 2.0f, g.cell + speed_w));
     g.separator();
 
+    const bool can_run = ctx.project && ctx.project->loaded() && ctx.run_toggle && ctx.run_is_running;
+    const bool game_running = can_run && ctx.run_is_running(ctx.project->root);
+    if (g.big("##run_game", game_running ? ICON_FA_SQUARE : ICON_FA_GAMEPAD, game_running ? "Stop the game" : "Run the full game in its own window", game_running, can_run, 0)) ctx.run_toggle(ctx.project->root);
+    g.separator();
+
     ViewportView& view = viewport_view();
     struct ToolButton { ViewAction action; const char* id; const char* icon; const char* tip; };
     static constexpr ToolButton TOOLS[] = {
@@ -327,8 +334,7 @@ void Workspace::_draw_tabs(EditorContext& ctx, ImVec2 p_min, ImVec2 p_max)
         if (e.document) ctx.documents->close(e.document->kind, e.document->guid);
         else if (e.index >= 0) scene.close_template(ctx, e.index, false);
     }
-    if (r.menu) ImGui::OpenPopup("##viewport_menu");
-    Viewport::draw_options_menu(ctx);
+    if (r.menu) viewport_window_toggle("Game Settings");
 }
 
 void Workspace::_draw_center(EditorContext& ctx, ImVec2 p_min, ImVec2 p_max)

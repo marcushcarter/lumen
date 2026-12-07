@@ -41,6 +41,10 @@ enum class DebugViewInputs : uint32_t {
     SURFEL_IRRADIANCE = 1u << 10,
     SURFEL_SAMPLES = 1u << 11,
     SURFEL_BLENDED = 1u << 12,
+    SURFEL_RTGI_RAYS = 1u << 13,
+    SURFEL_RTGI_SAMPLES = 1u << 14,
+    SURFEL_RAY_BUDGET = 1u << 15,
+    SURFEL_NOISE = 1u << 16,
 };
 
 constexpr DebugViewInputs operator|(DebugViewInputs a, DebugViewInputs b) { return (DebugViewInputs)((uint32_t)a | (uint32_t)b); }
@@ -91,6 +95,10 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Surfel Irradiance", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_IRRADIANCE },
     { nullptr, "Surfel GI Blended", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_BLENDED },
     { nullptr, "Surfel Samples", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_SAMPLES },
+    { nullptr, "Surfel Ray Budget", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_RAY_BUDGET },
+    { nullptr, "Surfel Noise", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_NOISE },
+    { nullptr, "RTGI Rays", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_RTGI_RAYS },
+    { nullptr, "RTGI Samples", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_RTGI_SAMPLES },
 
     { nullptr, "SSR Samples", &DV_CAT_REFLECTIONS, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "SSR Filtered", &DV_CAT_REFLECTIONS, "SS_RfFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },

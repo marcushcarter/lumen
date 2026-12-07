@@ -37,6 +37,10 @@ const float SURFEL_NOISE_MIN = 0.5;
 const float SURFEL_NOISE_MAX = 2.0;
 const uint SURFEL_RAY_CAPACITY = 4096u;
 const uint SURFEL_RAY_COUNT_BITS = 5u;
+const uint SURFEL_PIXEL_STRIDE = 5u;
+const float SURFEL_PIXEL_SCALE = 256.0;
+const float SURFEL_PIXEL_L2_SCALE = 256.0;
+const float SURFEL_FAST_FRAMES = 4.0;
 
 float surfel_luminance(vec3 p_rgb) {
     return dot(p_rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -120,6 +124,10 @@ layout(buffer_reference, scalar) buffer SurfelRayBuffer {
     vec4 results[SURFEL_RAY_CAPACITY];
 };
 
+layout(buffer_reference, scalar) buffer SurfelPixelBuffer {
+    uint data[];
+};
+
 layout(buffer_reference, scalar) buffer SurfelTileBuffer {
     uint data[];
 };
@@ -127,6 +135,7 @@ layout(buffer_reference, scalar) buffer SurfelTileBuffer {
 const uint SURFEL_AMBIENT_BASE = SURFEL_TILE_SLOT_BASE + SURFEL_TILE_SLOTS;
 const uint SURFEL_AMBIENT_SIZE = 24u;
 const float SURFEL_AMBIENT_SCALE = 1024.0;
+
 
 float surfel_ambient_weight(vec3 p_n, uint p_bin) {
     const float c = (p_bin & 1u) == 0u ? p_n[p_bin >> 1u] : -p_n[p_bin >> 1u];

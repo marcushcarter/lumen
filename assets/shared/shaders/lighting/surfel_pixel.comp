@@ -1,0 +1,167 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+
+#include "common/geometry.glsl"
+#include "common/camera.glsl"
+#include "common/direct_light.glsl"
+#include "common/color.glsl"
+#include "common/sky.glsl"
+#include "common/gbuffer.glsl"
+#include "sdf/global_sdf.glsl"
+#include "sdf/sdf_terrain.glsl"
+#include "lighting/surfel_gather.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
+
+#include "lighting/surfel_depth_normal.glsl"
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer direct_light;
+    GlobalSdfBuffer sdf;
+    GlobalSdfInfo info;
+    GeometryBuffer geometry;
+    TerrainBuffer terrain;
+    SurfelBuffer surfels;
+    SurfelIrradianceBuffer irradiance;
+    SurfelTileBuffer tiles;
+    SurfelPixelBuffer accum;
+    uint sampler_index;
+    uint size;
+    uint tile_dims;
+    uint depth_index;
+    uint shadow_sampler_index;
+    uint cascade_index[3];
+    uint surface_index;
+    uint frame_flags;
+    uint debug_slot;
+} pc;
+
+#include "sdf/scene_trace.glsl"
+#include "sdf/scene_vertex.glsl"
+#include "lighting/surfel_ray.glsl"
+
+const float SHORT_RAY = 32.0;
+const float RELAXED_RADIUS = 2.5;
+const uint FLAG_LONG = 256u;
+const vec3 DEBUG_SKIPPED = vec3(0.0, 0.0, 0.02);
+const vec3 DEBUG_UNCOVERED = vec3(1.0, 0.0, 1.0);
+
+void debug_cell(uvec2 p_cell, uvec2 p_stride, vec3 p_color) {
+    if (pc.debug_slot == 0xFFFFFFFFu) return;
+    for (uint y = 0u; y < p_stride.y; y++) {
+        for (uint x = 0u; x < p_stride.x; x++) {
+            const uvec2 q = p_cell * p_stride + uvec2(x, y);
+            if (all(lessThan(q, g_size))) imageStore(u_storage_rgba16f[nonuniformEXT(pc.debug_slot)], ivec2(q), vec4(p_color, 1.0));
+        }
+    }
+}
+
+float rand(inout uint r_seed) {
+    r_seed = surfel_hash(r_seed);
+    return float(r_seed >> 8u) * (1.0 / 16777216.0);
+}
+
+void main() {
+    g_size = uvec2(pc.size & 0xFFFFu, pc.size >> 16u);
+    g_tiles_x = pc.tile_dims & 0xFFFFu;
+    g_tiles_y = pc.tile_dims >> 16u;
+    const uvec2 stride = uvec2(pc.frame_flags & 0xFu, (pc.frame_flags >> 4u) & 0xFu);
+    const float ray_length = (pc.frame_flags & FLAG_LONG) != 0u ? RAY_FAR : SHORT_RAY;
+    const uint frame = pc.frame_flags >> 9u;
+    const uvec2 cell = gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(cell * stride, g_size))) return;
+    uint seed = surfel_hash(cell.x * 73856093u ^ cell.y * 19349663u ^ frame * 83492791u);
+    const uvec2 p = min(cell * stride + uvec2(seed % stride.x, (seed >> 8u) % stride.y), g_size - 1u);
+    const uvec2 tile_xy = p / SURFEL_TILE;
+    if (tile_xy.y >= g_tiles_y) return;
+    const float depth = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], ivec2(p), 0).r;
+    if (depth == 0.0) {
+        debug_cell(cell, stride, vec3(0.0));
+        return;
+    }
+    bool skinned = false;
+    if (pc.surface_index != 0xFFFFFFFFu) {
+        const vec4 surface = texelFetch(u_textures[nonuniformEXT(pc.surface_index)], ivec2(p), 0);
+        if (surface.y >= SURFEL_METALLIC_MAX) {
+            debug_cell(cell, stride, DEBUG_SKIPPED);
+            return;
+        }
+        skinned = (gbuffer_unpack_bits(surface.w) & GB_FLAG_SKINNED) != 0u;
+    }
+    const vec3 position = surfel_pixel_position(pc.camera.inv_view_proj, p, g_size, depth);
+    const vec3 normal = surfel_depth_normal(pc.depth_index, pc.camera.inv_view_proj, pc.camera.position.xyz, p, g_size, position, normalize(pc.camera.position.xyz - position));
+
+    const uint tile = tile_xy.y * g_tiles_x + tile_xy.x;
+    const uint count = surfel_tile_count(pc.tiles, tile);
+    const uint start = surfel_tile_start(pc.tiles, tile);
+    uint pick = SURFEL_NONE;
+    float pick_radius = 0.0;
+    float total = 0.0;
+    uint relaxed_pick = SURFEL_NONE;
+    float relaxed_radius = 0.0;
+    float relaxed_total = 0.0;
+    for (uint i = 0u; i < count; i++) {
+        const uint slot = start + i;
+        if (slot >= SURFEL_TILE_SLOTS) break;
+        const uint other = pc.tiles.data[SURFEL_TILE_SLOT_BASE + slot];
+        const Surfel o = pc.surfels.data[other];
+        if (abs(o.normal_valid.w) != SURFEL_LIVE || surfel_tag_skinned(o.normal_valid.w) != skinned) continue;
+        const float w = surfel_coverage(o.position_radius, o.normal_valid.xyz, position, normal);
+        if (w <= 0.0) {
+            if (pick != SURFEL_NONE) continue;
+            const float wr = surfel_coverage(vec4(o.position_radius.xyz, o.position_radius.w * RELAXED_RADIUS), o.normal_valid.xyz, position, normal);
+            if (wr <= 0.0) continue;
+            relaxed_total += wr;
+            if (rand(seed) * relaxed_total < wr) {
+                relaxed_pick = other;
+                relaxed_radius = o.position_radius.w;
+            }
+            continue;
+        }
+        total += w;
+        if (rand(seed) * total < w) {
+            pick = other;
+            pick_radius = o.position_radius.w;
+        }
+    }
+    if (pick == SURFEL_NONE) {
+        pick = relaxed_pick;
+        pick_radius = relaxed_radius;
+    }
+    if (pick == SURFEL_NONE) {
+        debug_cell(cell, stride, DEBUG_UNCOVERED);
+        return;
+    }
+
+    const vec3 dir = cosine_dir(normal, rand(seed), rand(seed));
+    const vec3 origin = position + normal * max(RAY_OFFSET_MIN, pick_radius * RAY_OFFSET_RADIUS);
+    Vertex x;
+    vec3 radiance = vec3(0.0);
+    g_trace_exhausted = false;
+    const bool hit = trace_vertex(origin, dir, ray_length, NEAR_RANGE_GI, RAY_NEAR_STEPS, GI_GLOBAL_STEPS, GI_CONE, x);
+    if (g_trace_exhausted) radiance = vec3(0.0);
+    else if (hit) radiance = hit_radiance(x);
+    else if (ray_length < RAY_FAR) radiance = pc.irradiance.data[pick].rgb;
+    else radiance = sky_radiance(dir, -pc.direct_light.direction, pc.direct_light.angular_radius, false);
+    if (!finite(vec4(radiance, 0.0))) return;
+    radiance = clamp(radiance, vec3(0.0), vec3(RADIANCE_MAX));
+    debug_cell(cell, stride, radiance * pc.camera.pre_exposure);
+    const float l = surfel_luminance(radiance);
+    const uint base = pick * SURFEL_PIXEL_STRIDE;
+    atomicAdd(pc.accum.data[base], uint(radiance.r * SURFEL_PIXEL_SCALE + 0.5));
+    atomicAdd(pc.accum.data[base + 1u], uint(radiance.g * SURFEL_PIXEL_SCALE + 0.5));
+    atomicAdd(pc.accum.data[base + 2u], uint(radiance.b * SURFEL_PIXEL_SCALE + 0.5));
+    atomicAdd(pc.accum.data[base + 3u], 1u);
+    atomicAdd(pc.accum.data[base + 4u], uint(l * l * SURFEL_PIXEL_L2_SCALE + 0.5));
+}

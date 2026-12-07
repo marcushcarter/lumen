@@ -38,6 +38,10 @@ struct EditorRenderPath : SceneRenderPath
         if (d.inputs & DebugViewInputs::SURFEL_IRRADIANCE) return 2;
         if (d.inputs & DebugViewInputs::SURFEL_SAMPLES) return 3;
         if (d.inputs & DebugViewInputs::SURFEL_BLENDED) return 4;
+        if (d.inputs & DebugViewInputs::SURFEL_RTGI_RAYS) return 5;
+        if (d.inputs & DebugViewInputs::SURFEL_RTGI_SAMPLES) return 6;
+        if (d.inputs & DebugViewInputs::SURFEL_RAY_BUDGET) return 7;
+        if (d.inputs & DebugViewInputs::SURFEL_NOISE) return 8;
         return (d.inputs & DebugViewInputs::SURFELS) ? 1 : 0;
     }
     void _register_features() override {

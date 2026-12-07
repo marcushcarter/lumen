@@ -22,6 +22,8 @@ struct SurfelFeature : Feature
     static constexpr VkDeviceSize IRRADIANCE_SIZE = (VkDeviceSize)CAPACITY * 16;
     static constexpr uint32_t RAY_CAPACITY = 4096;
     static constexpr VkDeviceSize RAYS_SIZE = 16 + (VkDeviceSize)RAY_CAPACITY * (sizeof(uint32_t) + 16);
+    static constexpr VkDeviceSize PIXEL_ACCUM_SIZE = (VkDeviceSize)CAPACITY * 5 * sizeof(uint32_t);
+    static constexpr uint32_t VIEW_RTGI_RAYS = 5;
     static constexpr VkDeviceSize RECTS_SIZE = (VkDeviceSize)CAPACITY * sizeof(uint32_t);
     static constexpr uint32_t AMBIENT_SIZE = 24;
     static constexpr VkDeviceSize AMBIENT_OFFSET = ((VkDeviceSize)MAX_TILES * 2 + TILE_SLOTS) * sizeof(uint32_t);
@@ -33,6 +35,7 @@ struct SurfelFeature : Feature
     RenderGraph::Pass fill_pass;
     RenderGraph::Pass rays_pass;
     RenderGraph::Pass trace_pass;
+    RenderGraph::Pass pixel_pass;
     RenderGraph::Pass integrate_pass;
     RenderGraph::Pass spawn_pass;
     RenderGraph::Pass share_pass;
@@ -46,6 +49,7 @@ struct SurfelFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline debug_pipe;
     drivers::DeviceDriverVulkan::Pipeline rays_pipe;
     drivers::DeviceDriverVulkan::Pipeline trace_pipe;
+    drivers::DeviceDriverVulkan::Pipeline pixel_pipe;
     drivers::DeviceDriverVulkan::Pipeline integrate_pipe;
     drivers::DeviceDriverVulkan::Pipeline share_pipe;
     drivers::DeviceDriverVulkan::Pipeline resolve_pipe;
@@ -63,6 +67,13 @@ struct SurfelFeature : Feature
     uint32_t tiles_x = 0;
     uint32_t tiles_y = 0;
     bool reset = true;
+    bool pixel_rays = false;
+    bool long_rays = true;
+    uint32_t pixel_stride_x = 4;
+    uint32_t pixel_stride_y = 4;
+    bool pixel_active = false;
+    bool trace_active = false;
+    bool ray_debug = false;
 
     void _create_passes();
     bool _upload_entities(uint32_t p_slot);

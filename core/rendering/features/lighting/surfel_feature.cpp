@@ -264,10 +264,99 @@ void SurfelFeature::_create_passes()
         cl.dispatch("Surfel trace", RAY_CAPACITY / 64);
     };
 
+    pixel_pass.name = "SurfelPixelRays";
+    pixel_pass.category = PASS_CATEGORY_GI;
+    pixel_pass.setup = [this](RenderGraph::Builder& b) {
+        b.create_buffer("SurfelPixelAccum", _device_buffer(PIXEL_ACCUM_SIZE));
+        if (ray_debug) {
+            drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
+            ci.name = "Surfel_RayDebug";
+            ci.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+            ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            b.create_image("Surfel_RayDebug", ci);
+            b.write_image("Surfel_RayDebug", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        }
+        _read_image(b, "G_Depth");
+        if (b.graph->image_resource("G_Surface")) _read_image(b, "G_Surface");
+        for (const char* name : CASCADE_IMAGES) {
+            if (b.graph->image_resource(name)) _read_image(b, name);
+        }
+        b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+        b.read_buffer("DirectLight", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+        b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+        b.read_buffer("GlobalSdf", COMPUTE, STORAGE_READ);
+        GlobalSdfFeature::read_levels(b);
+        if (b.graph->buffer_resource("Terrain") && b.graph->buffer_resource("TerrainHeights")) {
+            b.read_buffer("Terrain", COMPUTE, STORAGE_READ);
+            b.read_buffer("TerrainHeights", COMPUTE, STORAGE_READ);
+        }
+        b.read_buffer("Surfels", COMPUTE, STORAGE_READ);
+        b.read_buffer("SurfelTiles", COMPUTE, STORAGE_READ);
+        b.read_buffer("SurfelIrradiance", COMPUTE, STORAGE_READ);
+        b.write_buffer("SurfelPixelAccum", VK_PIPELINE_STAGE_2_TRANSFER_BIT | COMPUTE, VK_ACCESS_2_TRANSFER_WRITE_BIT | STORAGE_RW);
+    };
+    pixel_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* camera = cl.graph->buffer("Camera");
+        auto* light = cl.graph->buffer("DirectLight");
+        auto* geometry = cl.graph->buffer("Geometry");
+        auto* global = cl.graph->buffer("GlobalSdf");
+        auto* terrain = cl.graph->buffer("Terrain");
+        auto* surfels = cl.graph->buffer("Surfels");
+        auto* tiles = cl.graph->buffer("SurfelTiles");
+        auto* accum = cl.graph->buffer("SurfelPixelAccum");
+        auto* depth = cl.graph->image("G_Depth");
+        if (!camera || !light || !geometry || !global || !sdf || !surfels || !tiles || !accum || !depth) return;
+        cl.fill_buffer("Surfel pixel accum clear", *accum, 0, 0, PIXEL_ACCUM_SIZE);
+        VkMemoryBarrier2 barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        barrier.dstStageMask = COMPUTE;
+        barrier.dstAccessMask = STORAGE_RW;
+        VkDependencyInfo dep{ VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
+        dep.memoryBarrierCount = 1;
+        dep.pMemoryBarriers = &barrier;
+        vkCmdPipelineBarrier2(cl.cmd, &dep);
+        const uint32_t stride_x = std::clamp(pixel_stride_x, 1u, 8u);
+        const uint32_t stride_y = std::clamp(pixel_stride_y, 1u, 8u);
+        struct Push {
+            VkDeviceAddress camera;
+            VkDeviceAddress direct_light;
+            VkDeviceAddress sdf;
+            VkDeviceAddress info;
+            VkDeviceAddress geometry;
+            VkDeviceAddress terrain;
+            VkDeviceAddress surfels;
+            VkDeviceAddress irradiance;
+            VkDeviceAddress tiles;
+            VkDeviceAddress accum;
+            uint32_t sampler_index;
+            uint32_t size;
+            uint32_t tile_dims;
+            uint32_t depth_index;
+            uint32_t shadow_sampler_index;
+            uint32_t cascade_index[3];
+            uint32_t surface_index;
+            uint32_t frame_flags;
+            uint32_t debug_slot;
+        } pc{ camera->device_address, light->device_address, global->device_address, sdf->info_address(), geometry->device_address, terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0, surfels->device_address, irradiance.device_address, tiles->device_address, accum->device_address, cl.dd->default_sampler.bindless_sampler, depth->extent.width | (depth->extent.height << 16), tiles_x | (tiles_y << 16), depth->bindless_sampled, shadow_sampler.bindless_sampler, { UINT32_MAX, UINT32_MAX, UINT32_MAX }, UINT32_MAX, (frame << 9) | (long_rays ? 256u : 0u) | (stride_y << 4) | stride_x, UINT32_MAX };
+        if (auto* ray_image = ray_debug ? cl.graph->image("Surfel_RayDebug") : nullptr) pc.debug_slot = ray_image->bindless_storage;
+        for (uint32_t c = 0; c < 3; c++) {
+            if (auto* cascade = cl.graph->image(CASCADE_IMAGES[c])) pc.cascade_index[c] = cascade->bindless_sampled;
+        }
+        if (auto* surface = cl.graph->image("G_Surface")) pc.surface_index = surface->bindless_sampled;
+        static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
+        const uint32_t cells_x = (depth->extent.width + stride_x - 1) / stride_x;
+        const uint32_t cells_y = (depth->extent.height + stride_y - 1) / stride_y;
+        cl.dd->command_bind_pipeline(cl.cmd, pixel_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("Surfel pixel rays", (cells_x + 7) / 8, (cells_y + 7) / 8);
+    };
+
     integrate_pass.name = "SurfelIntegrate";
     integrate_pass.category = PASS_CATEGORY_GI;
     integrate_pass.never_cull = true;
-    integrate_pass.setup = [](RenderGraph::Builder& b) {
+    integrate_pass.setup = [this](RenderGraph::Builder& b) {
+        if (pixel_active) b.read_buffer("SurfelPixelAccum", COMPUTE, STORAGE_READ);
         b.read_buffer("SurfelRays", COMPUTE, STORAGE_READ);
         b.read_buffer("SurfelRayRanges", COMPUTE, STORAGE_READ);
         b.write_buffer("SurfelIrradiance", COMPUTE, STORAGE_RW);
@@ -282,7 +371,13 @@ void SurfelFeature::_create_passes()
             VkDeviceAddress moments;
             VkDeviceAddress rays;
             VkDeviceAddress ranges;
-        } pc{ irradiance.device_address, moments.device_address, rays->device_address, ranges->device_address };
+            VkDeviceAddress pixels;
+            uint32_t pixel_enabled;
+        } pc{ irradiance.device_address, moments.device_address, rays->device_address, ranges->device_address, 0, 0u };
+        if (auto* pixels = pixel_active ? cl.graph->buffer("SurfelPixelAccum") : nullptr) {
+            pc.pixels = pixels->device_address;
+            pc.pixel_enabled = 1u;
+        }
         cl.dd->command_bind_pipeline(cl.cmd, integrate_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
         cl.dispatch("Surfel integrate", CAPACITY / 64);
@@ -437,7 +532,11 @@ void SurfelFeature::_create_passes()
 
     debug_pass.name = "SurfelDebug";
     debug_pass.category = PASS_CATEGORY_GI;
-    debug_pass.setup = [](RenderGraph::Builder& b) {
+    debug_pass.setup = [this](RenderGraph::Builder& b) {
+        if (pixel_active) b.read_buffer("SurfelPixelAccum", COMPUTE, STORAGE_READ);
+        if (trace_active) b.read_buffer("SurfelRayRanges", COMPUTE, STORAGE_READ);
+        if (ray_debug) _read_image(b, "Surfel_RayDebug");
+        b.read_buffer("SurfelMoments", COMPUTE, STORAGE_READ);
         drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
         ci.name = "Surfel_Debug";
         ci.format = VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -475,7 +574,22 @@ void SurfelFeature::_create_passes()
             uint32_t mode;
             uint32_t surface_index;
             uint32_t gi_index;
-        } pc{ camera->device_address, surfels->device_address, tiles->device_address, shared->device_address, depth->bindless_sampled, normal->bindless_sampled, out->bindless_storage, { std::min(depth->extent.width, out->extent.width), std::min(depth->extent.height, out->extent.height) }, tiles_x, tiles_x * tiles_y, ctx->frame ? ctx->frame->surfel_view : 1u, UINT32_MAX, UINT32_MAX };
+            VkDeviceAddress pixels;
+            VkDeviceAddress ranges;
+            VkDeviceAddress moments;
+            uint32_t ray_debug_index;
+            uint32_t pixel_enabled;
+            uint32_t trace_enabled;
+        } pc{ camera->device_address, surfels->device_address, tiles->device_address, shared->device_address, depth->bindless_sampled, normal->bindless_sampled, out->bindless_storage, { std::min(depth->extent.width, out->extent.width), std::min(depth->extent.height, out->extent.height) }, tiles_x, tiles_x * tiles_y, ctx->frame ? ctx->frame->surfel_view : 1u, UINT32_MAX, UINT32_MAX, 0, 0, moments.device_address, UINT32_MAX, 0u, 0u };
+        if (auto* pixels = pixel_active ? cl.graph->buffer("SurfelPixelAccum") : nullptr) {
+            pc.pixels = pixels->device_address;
+            pc.pixel_enabled = 1u;
+        }
+        if (auto* ranges = trace_active ? cl.graph->buffer("SurfelRayRanges") : nullptr) {
+            pc.ranges = ranges->device_address;
+            pc.trace_enabled = 1u;
+        }
+        if (auto* ray_image = ray_debug ? cl.graph->image("Surfel_RayDebug") : nullptr) pc.ray_debug_index = ray_image->bindless_sampled;
         if (auto* gi = cl.graph->image("Surfel_GI")) pc.gi_index = gi->bindless_sampled;
         if (auto* surface = cl.graph->image("G_Surface")) pc.surface_index = surface->bindless_sampled;
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
@@ -564,6 +678,7 @@ Error SurfelFeature::create_pipelines()
     debug_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_DEBUG_COMP", "lighting/surfel_debug.comp");
     trace_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_TRACE_COMP", "lighting/surfel_trace.comp");
     rays_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_RAYS_COMP", "lighting/surfel_rays.comp");
+    pixel_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_PIXEL_COMP", "lighting/surfel_pixel.comp");
     integrate_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_INTEGRATE_COMP", "lighting/surfel_integrate.comp");
     resolve_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_RESOLVE_COMP", "lighting/surfel_resolve.comp");
     share_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_SHARE_COMP", "lighting/surfel_share.comp");
@@ -572,7 +687,7 @@ Error SurfelFeature::create_pipelines()
 
 void SurfelFeature::destroy_resources()
 {
-    for (drivers::DeviceDriverVulkan::Pipeline* p : { &init_pipe, &update_pipe, &spawn_pipe, &bin_pipe, &scan_pipe, &debug_pipe, &trace_pipe, &resolve_pipe, &share_pipe, &rays_pipe, &integrate_pipe }) {
+    for (drivers::DeviceDriverVulkan::Pipeline* p : { &init_pipe, &update_pipe, &spawn_pipe, &bin_pipe, &scan_pipe, &debug_pipe, &trace_pipe, &resolve_pipe, &share_pipe, &rays_pipe, &integrate_pipe, &pixel_pipe }) {
         if (p->pipeline) ctx->dd->pipeline_free(*p);
         *p = {};
     }
@@ -602,7 +717,7 @@ void SurfelFeature::build(RenderGraph& g)
     for (const char* name : { "Camera", "Geometry", "Instances", "Transforms", "ClusterRefs" }) {
         if (!g.buffer_resource(name)) return;
     }
-    if (!init_pipe.pipeline || !update_pipe.pipeline || !spawn_pipe.pipeline || !bin_pipe.pipeline || !scan_pipe.pipeline || !debug_pipe.pipeline || !trace_pipe.pipeline || !resolve_pipe.pipeline || !share_pipe.pipeline || !rays_pipe.pipeline || !integrate_pipe.pipeline) return;
+    if (!init_pipe.pipeline || !update_pipe.pipeline || !spawn_pipe.pipeline || !bin_pipe.pipeline || !scan_pipe.pipeline || !debug_pipe.pipeline || !trace_pipe.pipeline || !resolve_pipe.pipeline || !share_pipe.pipeline || !rays_pipe.pipeline || !integrate_pipe.pipeline || !pixel_pipe.pipeline) return;
     if (!_upload_entities(g.current_frame)) return;
     tiles_x = (g.width + TILE - 1) / TILE;
     tiles_y = std::min((g.height + TILE - 1) / TILE, MAX_TILES / tiles_x);
@@ -612,6 +727,9 @@ void SurfelFeature::build(RenderGraph& g)
     g.import_buffer("SurfelPool", &pool, COMPUTE, STORAGE_RW);
     g.import_buffer("SurfelIrradiance", &irradiance, COMPUTE, STORAGE_RW);
     g.import_buffer("SurfelMoments", &moments, COMPUTE, STORAGE_RW);
+    pixel_active = false;
+    trace_active = false;
+    ray_debug = false;
     g.import_buffer("SurfelEntities", &entity_buffers[g.current_frame], COMPUTE, STORAGE_READ);
     if (reset) {
         g.add(&init_pass);
@@ -621,8 +739,12 @@ void SurfelFeature::build(RenderGraph& g)
     g.add(&scan_pass);
     g.add(&fill_pass);
     if (sdf && sdf->active && g.buffer_resource("DirectLight") && g.buffer_resource("GlobalSdf")) {
+        trace_active = true;
         g.add(&rays_pass);
         g.add(&trace_pass);
+        pixel_active = pixel_rays;
+        ray_debug = pixel_active && f->surfel_view == VIEW_RTGI_RAYS;
+        if (pixel_active) g.add(&pixel_pass);
         g.add(&integrate_pass);
     }
     g.add(&spawn_pass);

@@ -20,6 +20,8 @@ struct SurfelFeature : Feature
     static constexpr VkDeviceSize ANCHORS_SIZE = (VkDeviceSize)CAPACITY * ANCHOR_BYTES;
     static constexpr VkDeviceSize POOL_SIZE = (VkDeviceSize)(CAPACITY + 4) * sizeof(uint32_t);
     static constexpr VkDeviceSize IRRADIANCE_SIZE = (VkDeviceSize)CAPACITY * 16;
+    static constexpr uint32_t RAY_CAPACITY = 4096;
+    static constexpr VkDeviceSize RAYS_SIZE = 16 + (VkDeviceSize)RAY_CAPACITY * (sizeof(uint32_t) + 16);
     static constexpr VkDeviceSize RECTS_SIZE = (VkDeviceSize)CAPACITY * sizeof(uint32_t);
     static constexpr uint32_t AMBIENT_SIZE = 24;
     static constexpr VkDeviceSize AMBIENT_OFFSET = ((VkDeviceSize)MAX_TILES * 2 + TILE_SLOTS) * sizeof(uint32_t);
@@ -29,8 +31,11 @@ struct SurfelFeature : Feature
     RenderGraph::Pass update_pass;
     RenderGraph::Pass scan_pass;
     RenderGraph::Pass fill_pass;
+    RenderGraph::Pass rays_pass;
     RenderGraph::Pass trace_pass;
+    RenderGraph::Pass integrate_pass;
     RenderGraph::Pass spawn_pass;
+    RenderGraph::Pass share_pass;
     RenderGraph::Pass resolve_pass;
     RenderGraph::Pass debug_pass;
     drivers::DeviceDriverVulkan::Pipeline init_pipe;
@@ -39,11 +44,16 @@ struct SurfelFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline bin_pipe;
     drivers::DeviceDriverVulkan::Pipeline scan_pipe;
     drivers::DeviceDriverVulkan::Pipeline debug_pipe;
+    drivers::DeviceDriverVulkan::Pipeline rays_pipe;
     drivers::DeviceDriverVulkan::Pipeline trace_pipe;
+    drivers::DeviceDriverVulkan::Pipeline integrate_pipe;
+    drivers::DeviceDriverVulkan::Pipeline share_pipe;
     drivers::DeviceDriverVulkan::Pipeline resolve_pipe;
     drivers::DeviceDriverVulkan::Buffer anchors;
     drivers::DeviceDriverVulkan::Buffer pool;
     drivers::DeviceDriverVulkan::Buffer irradiance;
+    drivers::DeviceDriverVulkan::Buffer moments;
+    drivers::DeviceDriverVulkan::Sampler shadow_sampler;
     const GlobalSdfFeature* sdf = nullptr;
     std::vector<drivers::DeviceDriverVulkan::Buffer> entity_buffers;
     std::vector<uint32_t> entity_table;

@@ -32,6 +32,7 @@ layout(push_constant, scalar) uniform Push {
     uint tiles_x;
     uint tiles_y;
     SurfelIrradianceBuffer irradiance;
+    SurfelIrradianceBuffer moments;
 } pc;
 
 const float BASE_UNSEEN = 600.0;
@@ -116,7 +117,7 @@ void main() {
     pc.rects.data[index] = rect;
     if (rect == SURFEL_NONE) return;
     const bool traced = retired == 0u;
-    const uint need = traced ? uint(surfel_need(max(pc.irradiance.data[index].w, 0.0), distance(position, pc.camera.position.xyz)) * SURFEL_NEED_SCALE) : 0u;
+    const uint need = traced ? uint(surfel_need(pc.irradiance.data[index], pc.moments.data[index], distance(position, pc.camera.position.xyz)) * SURFEL_NEED_SCALE) : 0u;
     vec4 e = traced ? pc.irradiance.data[index] : vec4(0.0);
     if (any(isnan(e)) || any(isinf(e)) || e.w <= 0.0) e = vec4(0.0);
     const float contributes = e.w > 0.0 ? 1.0 : 0.0;

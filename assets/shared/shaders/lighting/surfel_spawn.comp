@@ -31,6 +31,7 @@ layout(push_constant, scalar) uniform Push {
     SurfelPoolBuffer pool;
     SurfelTileBuffer tiles;
     SurfelIrradianceBuffer irradiance;
+    SurfelIrradianceBuffer moments;
     uint depth_index;
     uint normal_index;
     uint vis_index;
@@ -273,5 +274,8 @@ void main() {
         if (surfel_depth_occluded(pc.depth_index, pc.camera.curr_view_proj, pc.camera.inv_view_proj, pc.camera.position.xyz, pc.size, position + normal * 0.05, o.position_radius.xyz + o.normal_valid.xyz * 0.05)) continue;
         inherited += vec4(e.rgb * w, w);
     }
-    pc.irradiance.data[index] = inherited.w > 0.0 ? vec4(inherited.rgb / inherited.w, SURFEL_INHERITED_SAMPLES) : vec4(0.0, 0.0, 0.0, SURFEL_BLACK_PRIOR);
+    const vec3 start_rgb = inherited.w > 0.0 ? inherited.rgb / inherited.w : vec3(0.0);
+    const float start_l = surfel_luminance(start_rgb);
+    pc.irradiance.data[index] = vec4(start_rgb, inherited.w > 0.0 ? SURFEL_INHERITED_SAMPLES : SURFEL_BLACK_PRIOR);
+    pc.moments.data[index] = vec4(start_rgb, start_l * start_l);
 }

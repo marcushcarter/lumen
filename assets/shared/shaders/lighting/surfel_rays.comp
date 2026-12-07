@@ -1,0 +1,54 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+
+#include "common/camera.glsl"
+#include "lighting/surfel_common.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    SurfelBuffer surfels;
+    SurfelListBuffer rects;
+    SurfelIrradianceBuffer irradiance;
+    SurfelIrradianceBuffer moments;
+    SurfelPoolBuffer pool;
+    SurfelRayBuffer rays;
+    SurfelListBuffer ranges;
+    uint frame;
+} pc;
+
+const float SHARE_SCALE = 1024.0;
+
+void main() {
+    const uint index = gl_GlobalInvocationID.x;
+    uint count = 0u;
+    float budget = 0.0;
+    if (index < SURFEL_CAPACITY && pc.rects.data[index] != SURFEL_NONE) {
+        const Surfel s = pc.surfels.data[index];
+        if (abs(s.normal_valid.w) == SURFEL_LIVE) {
+            vec4 e = pc.irradiance.data[index];
+            vec4 m = pc.moments.data[index];
+            if (any(isnan(e)) || any(isinf(e))) e = vec4(0.0);
+            if (any(isnan(m)) || any(isinf(m))) m = vec4(0.0);
+            const float need_sum = float(pc.pool.need_sum) / SURFEL_NEED_SCALE;
+            const float share = need_sum > 0.0 ? SURFEL_RAY_BUDGET * surfel_need(e, m, distance(s.position_radius.xyz, pc.camera.position.xyz)) / need_sum : 1.0;
+            budget = min(share, SURFEL_MAX_RAYS);
+            const float u = float(surfel_hash(index * 9781u ^ pc.frame * 6271u) >> 8u) * (1.0 / 16777216.0);
+            count = uint(budget) + (u < fract(budget) ? 1u : 0u);
+        }
+    }
+    const uint local = subgroupExclusiveAdd(count);
+    const uint total = subgroupAdd(count);
+    uint base = 0u;
+    if (subgroupElect() && total != 0u) base = atomicAdd(pc.rays.count, total);
+    base = subgroupBroadcastFirst(base);
+    if (index >= SURFEL_CAPACITY) return;
+    const uint offset = base + local;
+    count = offset < SURFEL_RAY_CAPACITY ? min(count, SURFEL_RAY_CAPACITY - offset) : 0u;
+    for (uint r = 0u; r < count; r++) pc.rays.entries[offset + r] = index | (r << 16u);
+    pc.ranges.data[index] = count == 0u ? 0u : offset | (count << 12u) | (uint(budget * SHARE_SCALE + 0.5) << 17u);
+}

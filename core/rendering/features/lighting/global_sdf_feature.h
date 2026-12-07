@@ -83,7 +83,7 @@ struct GlobalSdfFeature : Feature
         vec3 box_half;
         uint32_t texture;
         vec3 bounds_min;
-        uint32_t _pad1;
+        uint32_t slots;
         vec3 bounds_max;
         uint32_t _pad2;
     };
@@ -121,6 +121,7 @@ struct GlobalSdfFeature : Feature
         vec3 bounds_min;
         vec3 bounds_max;
         uint32_t owner = UINT32_MAX;
+        uint32_t slots = 1;
     };
 
     struct Group {

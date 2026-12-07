@@ -35,7 +35,7 @@ struct SdfItem {
     vec3 box_half;
     uint texture;
     vec3 bounds_min;
-    uint _pad1;
+    uint slots;
     vec3 bounds_max;
     uint _pad2;
 };

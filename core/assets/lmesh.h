@@ -21,7 +21,7 @@ enum class MeshFlags : uint32_t { NONE = 0, SKINNED = 1u << 0, WIDE_SLOTS = 1u <
 LUMEN_ENUM_FLAGS(MeshFlags)
 
 static constexpr uint32_t CLUSTER_GROUP_NONE = 0xffffffffu;
-static constexpr uint32_t LMESH_VERSION = 10;
+static constexpr uint32_t LMESH_VERSION = 11;
 
 static constexpr uint32_t LMESH_CLUSTER_MAX_TRIS = 256;
 static constexpr uint32_t LMESH_CLUSTER_MAX_VERTS = 256;
@@ -189,9 +189,10 @@ struct LMeshJointBox
 {
     vec3 min;
     vec3 max;
+    uint32_t slots;
 };
 
-static_assert(sizeof(LMeshJointBox) == 24, "LMeshJointBox layout changed");
+static_assert(sizeof(LMeshJointBox) == 28, "LMeshJointBox layout changed");
 
 struct LMeshSection
 {
@@ -317,6 +318,7 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data);
 const char* lmesh_validate_tables(const LMeshData& p_data);
 const char* lmesh_validate_page(const LMeshData& p_tables, uint32_t p_page, const LMeshPageData& p_data);
 const char* lmesh_validate(const LMeshData& p_data);
+std::vector<LMeshJointBox> lmesh_joint_boxes(const LMeshData& p_data);
 bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshData& p_data);
 bool lmesh_open(const std::filesystem::path& p_bin, LMeshData& r_tables, uint32_t& r_version, std::string& r_error);
 const char* lmesh_decode_page(const uint8_t* p_blob, size_t p_size, const LMeshPage& p_page, uint32_t p_flags, LMeshPageData& r_out);

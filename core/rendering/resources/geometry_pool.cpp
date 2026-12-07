@@ -571,7 +571,7 @@ uint64_t GeometryPool::_page_gpu_bytes(const LMeshPage& p_page, bool p_wide, boo
 std::vector<GeometryPool::JointBox> GeometryPool::_joint_boxes(const std::vector<LMeshJointBox>& p_boxes)
 {
     std::vector<JointBox> out(p_boxes.size());
-    for (size_t i = 0; i < p_boxes.size(); i++) out[i] = { p_boxes[i].min, p_boxes[i].max };
+    for (size_t i = 0; i < p_boxes.size(); i++) out[i] = { p_boxes[i].min, p_boxes[i].max, p_boxes[i].slots };
     return out;
 }
 
@@ -685,20 +685,7 @@ uint32_t GeometryPool::_load_resident(Guid p_guid, const std::string& p_name, LM
         return fail("cluster hierarchy is deeper than the traversal supports");
     }
 
-    std::vector<JointBox> joint_boxes = _joint_boxes(r_data.joint_boxes);
-    if (skinned && joint_boxes.empty()) {
-        for (uint32_t v = 0; v < h.vertex_count; v++) {
-            const SkinVertex& sv = r_data.skin[v];
-            const vec3 pos = h.pos_min + vec3(r_data.vertices[v].position.position) / 65535.0f * h.pos_extent;
-            for (int k = 0; k < 4; k++) {
-                if (sv.weights[k] == 0) continue;
-                const uint32_t j = sv.joints[k];
-                if (j >= joint_boxes.size()) joint_boxes.resize(j + 1);
-                joint_boxes[j].min = glm::min(joint_boxes[j].min, pos);
-                joint_boxes[j].max = glm::max(joint_boxes[j].max, pos);
-            }
-        }
-    }
+    std::vector<JointBox> joint_boxes = _joint_boxes(skinned && r_data.joint_boxes.empty() ? lmesh_joint_boxes(r_data) : r_data.joint_boxes);
 
     const std::vector<uint32_t> page_resident(h.page_count, PAGE_PERMANENT);
     const std::vector<uint32_t> page_stamp(h.page_count, 0u);

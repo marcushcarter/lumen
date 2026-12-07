@@ -179,6 +179,7 @@ void GlobalSdfFeature::_gather_items()
             c.job.kind = JOB_CAPSULE;
             c.tint = p_inst.tint;
             c.owner = p_inst.entity_id;
+            c.slots = b.slots ? b.slots : 1u;
             _box_world(world, -c.job.box_half, c.job.box_half, c.bounds_min, c.bounds_max);
             r_out.push_back(c);
         }
@@ -210,6 +211,7 @@ void GlobalSdfFeature::_gather_items()
                         hi = glm::max(hi, c.bounds_max);
                     }
                     Item c = capsules[0];
+                    for (const Item& k : capsules) c.slots |= k.slots;
                     const vec3 half = (hi - lo) * 0.5f;
                     const float r = std::min(half.x, half.z);
                     c.job.box_half = vec3(r, std::max(half.y, r), r);
@@ -284,6 +286,7 @@ void GlobalSdfFeature::_assign_items()
         g.box_half = it.job.box_half;
         g.texture = it.job.texture;
         g.bounds_min = it.bounds_min;
+        g.slots = it.slots;
         g.bounds_max = it.bounds_max;
         gpu_items.push_back(g);
     }

@@ -11,7 +11,9 @@
 layout(set = 0, binding = 0) uniform texture2D u_textures[];
 layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
 
-#include "lighting/surfel_screen_gather.glsl"
+#include "lighting/surfel_common.glsl"
+#include "lighting/surfel_depth_normal.glsl"
+#include "lighting/surfel_upsample.glsl"
 
 layout(local_size_x = 16, local_size_y = 16) in;
 
@@ -28,6 +30,7 @@ layout(push_constant, scalar) uniform Push {
     uint tile_count;
     uint mode;
     uint surface_index;
+    uint gi_index;
 } pc;
 
 const float DRAW_SCALE = 0.4;
@@ -102,9 +105,8 @@ void main() {
     if (depth != 0.0) {
         color = OTHER_GEOMETRY;
         if (pc.mode == MODE_BLENDED) {
-            const vec4 g = surfel_screen_gather(pc.camera, pc.depth_index, pc.size, pc.surfels, pc.irradiance, pc.tiles, tile, position, normal, skinned);
-            const vec3 ambient = surfel_ambient(pc.tiles, normal);
-            color = display(g.w > 0.0 ? mix(ambient, g.rgb / g.w, clamp(g.w / SURFEL_FULL_WEIGHT, 0.0, 1.0)) : ambient);
+            vec3 irradiance;
+            if (pc.gi_index != 0xFFFFFFFFu && surfel_upsample(pc.gi_index, ivec2(p), distance(pc.camera.position.xyz, position), irradiance)) color = display(irradiance);
         } else if (best != SURFEL_NONE) {
             if (pc.mode == MODE_IRRADIANCE) color = display(best_irradiance.rgb);
             else if (pc.mode == MODE_SAMPLES) color = color_map_heat(1.0 - clamp(best_irradiance.w / SURFEL_NEW_SAMPLES, 0.0, 1.0));

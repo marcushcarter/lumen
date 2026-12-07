@@ -29,9 +29,30 @@ const float SURFEL_HISTORY_MIN = 4.0;
 const float SURFEL_HISTORY_MAX = 192.0;
 const float SURFEL_METALLIC_MAX = 0.99;
 
-float surfel_need(float p_samples, float p_distance) {
-    const float fresh = 1.0 + (SURFEL_NEED_MAX - 1.0) * clamp(1.0 - p_samples / SURFEL_NEW_SAMPLES, 0.0, 1.0);
-    return fresh * clamp(SURFEL_NEAR_DISTANCE / max(p_distance, 0.01), 0.25, 2.0);
+const float SURFEL_FAST_SAMPLES = 8.0;
+const float SURFEL_RESPONSE_SIGMA = 3.0;
+const float SURFEL_RESPONSE_RELATIVE = 0.1;
+const float SURFEL_RESPONSE_SAMPLES = 16.0;
+const float SURFEL_NOISE_MIN = 0.5;
+const float SURFEL_NOISE_MAX = 2.0;
+const uint SURFEL_RAY_CAPACITY = 4096u;
+const uint SURFEL_RAY_COUNT_BITS = 5u;
+
+float surfel_luminance(vec3 p_rgb) {
+    return dot(p_rgb, vec3(0.2126, 0.7152, 0.0722));
+}
+
+float surfel_variance(vec4 p_irradiance, vec4 p_moments) {
+    const float l = surfel_luminance(p_irradiance.rgb);
+    return max(p_moments.w - l * l, 0.0);
+}
+
+float surfel_need(vec4 p_irradiance, vec4 p_moments, float p_distance) {
+    const float samples = max(p_irradiance.w, 0.0);
+    const float fresh = 1.0 + (SURFEL_NEED_MAX - 1.0) * clamp(1.0 - samples / SURFEL_NEW_SAMPLES, 0.0, 1.0);
+    const float l = surfel_luminance(p_irradiance.rgb);
+    const float noise = clamp(sqrt(surfel_variance(p_irradiance, p_moments)) / (l + 0.01), SURFEL_NOISE_MIN, SURFEL_NOISE_MAX);
+    return fresh * noise * clamp(SURFEL_NEAR_DISTANCE / max(p_distance, 0.01), 0.25, 2.0);
 }
 const float SURFEL_INHERITED_SAMPLES = 8.0;
 const float SURFEL_FULL_WEIGHT = 0.5;
@@ -88,6 +109,15 @@ layout(buffer_reference, scalar) readonly buffer SurfelEntityBuffer {
 
 layout(buffer_reference, scalar) buffer SurfelIrradianceBuffer {
     vec4 data[];
+};
+
+layout(buffer_reference, scalar) buffer SurfelRayBuffer {
+    uint count;
+    uint _pad0;
+    uint _pad1;
+    uint _pad2;
+    uint entries[SURFEL_RAY_CAPACITY];
+    vec4 results[SURFEL_RAY_CAPACITY];
 };
 
 layout(buffer_reference, scalar) buffer SurfelTileBuffer {

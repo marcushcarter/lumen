@@ -32,6 +32,7 @@ layout(push_constant, scalar) uniform Push {
 
 const float OCCLUSION_MIN = 0.5;
 const float OCCLUSION_LIFT = 0.05;
+const float RELAXED_RADIUS = 2.5;
 const uint THREADS = 64u;
 
 shared vec4 s_position[THREADS];
@@ -68,6 +69,7 @@ void main() {
     const vec3 lifted = position + normal * OCCLUSION_LIFT;
 
     vec4 sum = vec4(0.0);
+    vec4 relaxed = vec4(0.0);
     for (uint base = 0u; base < count; base += THREADS) {
         barrier();
         if (base + li < count) {
@@ -85,6 +87,9 @@ void main() {
             const uint n = min(THREADS, count - base);
             for (uint i = 0u; i < n; i++) {
                 if (s_position[i].w <= 0.0 || surfel_tag_skinned(s_normal[i].w) != skinned) continue;
+                const float wr = surfel_coverage(vec4(s_position[i].xyz, s_position[i].w * RELAXED_RADIUS), s_normal[i].xyz, position, normal);
+                if (wr <= 0.0) continue;
+                relaxed += vec4(s_irradiance[i].rgb * wr, wr);
                 const float w = surfel_coverage(s_position[i], s_normal[i].xyz, position, normal);
                 if (w <= 0.0) continue;
                 if (distance(position, s_position[i].xyz) > s_position[i].w * OCCLUSION_MIN && surfel_depth_occluded(pc.depth_index, pc.camera.curr_view_proj, pc.camera.inv_view_proj, pc.camera.position.xyz, pc.size, lifted, s_position[i].xyz + s_normal[i].xyz * OCCLUSION_LIFT)) continue;
@@ -102,8 +107,10 @@ void main() {
     vec3 irradiance;
     if (coverage >= 1.0) irradiance = sum.rgb / sum.w;
     else {
-        const vec3 ambient = surfel_ambient(pc.tiles, normal);
-        irradiance = sum.w > 0.0 ? mix(ambient, sum.rgb / sum.w, coverage) : ambient;
+        const float near = clamp(relaxed.w / SURFEL_FULL_WEIGHT, 0.0, 1.0);
+        vec3 fallback = near > 0.0 ? relaxed.rgb / relaxed.w : vec3(0.0);
+        if (near < 1.0) fallback = mix(surfel_ambient(pc.tiles, normal), fallback, near);
+        irradiance = sum.w > 0.0 ? mix(fallback, sum.rgb / sum.w, coverage) : fallback;
     }
     imageStore(u_storage_rgba16f[nonuniformEXT(pc.out_slot)], ivec2(hp), vec4(min(irradiance, vec3(60000.0)), distance(pc.camera.position.xyz, position)));
 }

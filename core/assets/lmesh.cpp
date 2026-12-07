@@ -768,6 +768,43 @@ static bool _decode(const uint8_t* p_src, size_t p_bytes, size_t p_count, std::v
     return p_bytes > 0 && meshopt_decodeVertexBuffer(r_out.data(), p_count, sizeof(T), p_src, p_bytes) == 0;
 }
 
+std::vector<LMeshJointBox> lmesh_joint_boxes(const LMeshData& p_data)
+{
+    std::vector<LMeshJointBox> boxes;
+    const LMeshPayloadHeader& ph = p_data.header;
+    const bool wide = p_data.wide_slots();
+    auto add = [&](uint32_t p_vertex, uint32_t p_slot) {
+        if (p_vertex >= p_data.skin.size() || p_vertex >= p_data.vertices.size()) return;
+        const SkinVertex& sv = p_data.skin[p_vertex];
+        const vec3 pos = ph.pos_min + vec3(p_data.vertices[p_vertex].position.position) / 65535.0f * ph.pos_extent;
+        for (int k = 0; k < 4; k++) {
+            if (sv.weights[k] == 0) continue;
+            const uint32_t j = sv.joints[k];
+            if (j >= boxes.size()) boxes.resize(j + 1, LMeshJointBox{ vec3(FLT_MAX), vec3(-FLT_MAX), 0u });
+            boxes[j].min = glm::min(boxes[j].min, pos);
+            boxes[j].max = glm::max(boxes[j].max, pos);
+            if (p_slot < 32u) boxes[j].slots |= 1u << p_slot;
+        }
+    };
+    for (const LMeshPage& page : p_data.pages) {
+        for (uint32_t ci = page.cluster_first; ci < page.cluster_first + page.cluster_count && ci < p_data.clusters.size(); ci++) {
+            const LMeshCluster& cl = p_data.clusters[ci];
+            const uint32_t vertex_base = page.vertex_first + cl.vertex_offset;
+            for (uint32_t t = 0; t < cl.tri_count; t++) {
+                const uint32_t ti = page.tri_first + cl.tri_offset + t;
+                if (ti >= p_data.local_tris.size()) break;
+                const uint32_t lt = p_data.local_tris[ti];
+                uint32_t slot = lt >> 24u;
+                if (slot == LMESH_LOCAL_SLOT_OVERFLOW && wide && ti < p_data.tri_slots.size()) slot = p_data.tri_slots[ti];
+                add(vertex_base + (lt & 0xFFu), slot);
+                add(vertex_base + ((lt >> 8u) & 0xFFu), slot);
+                add(vertex_base + ((lt >> 16u) & 0xFFu), slot);
+            }
+        }
+    }
+    return boxes;
+}
+
 bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshData& p_data)
 {
     const bool skinned = p_data.skinned();
@@ -804,21 +841,7 @@ bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshDat
     _append(resident, p_data.group_child_first.data(), p_data.group_child_first.size());
     _append(resident, p_data.group_child_pages.data(), p_data.group_child_pages.size());
 
-    std::vector<LMeshJointBox> joint_boxes;
-    if (skinned) {
-        const LMeshPayloadHeader& ph = p_data.header;
-        for (size_t v = 0; v < p_data.skin.size() && v < p_data.vertices.size(); v++) {
-            const SkinVertex& sv = p_data.skin[v];
-            const vec3 pos = ph.pos_min + vec3(p_data.vertices[v].position.position) / 65535.0f * ph.pos_extent;
-            for (int k = 0; k < 4; k++) {
-                if (sv.weights[k] == 0) continue;
-                const uint32_t j = sv.joints[k];
-                if (j >= joint_boxes.size()) joint_boxes.resize(j + 1, LMeshJointBox{ vec3(FLT_MAX), vec3(-FLT_MAX) });
-                joint_boxes[j].min = glm::min(joint_boxes[j].min, pos);
-                joint_boxes[j].max = glm::max(joint_boxes[j].max, pos);
-            }
-        }
-    }
+    const std::vector<LMeshJointBox> joint_boxes = skinned ? lmesh_joint_boxes(p_data) : std::vector<LMeshJointBox>{};
     const size_t joint_box_bytes = joint_boxes.size() * sizeof(LMeshJointBox);
 
     LMeshPayloadHeader header = p_data.header;

@@ -51,6 +51,8 @@ struct EditorApplication : Application
     ReferencesDialog references_dialog;
     ThumbnailCache thumbnails;
     EditorPlay play;
+    bool game_settings_live = false;
+    float editor_render_scale = 1.0f;
     PlaySession run;
     drivers::GitDriver git;
     std::filesystem::path reopen_root;
@@ -90,6 +92,7 @@ struct EditorApplication : Application
     void save_all();
     void reload_project(std::function<void()> p_while_closed);
     void _save_focused();
+    void _apply_game_settings();
 
     uint64_t _documents_hash() const;
     void _restore_documents();

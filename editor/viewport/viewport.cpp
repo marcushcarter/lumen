@@ -1,4 +1,5 @@
 #include <editor/viewport/viewport.h>
+#include <editor/viewport/viewport_windows.h>
 #include <drivers/imgui/imgui_driver.h>
 #include <editor/ui/toolbar_row.h>
 #include <editor/ui/ui_widgets.h>
@@ -312,6 +313,11 @@ void Viewport::draw_bar(ImVec2 p_min, ImVec2 p_max, bool p_overlay)
     bar.x = p_min.x;
     bar.y = p_min.y;
     const float combo_w = ImFloor(ImGui::GetFontSize() * 7.0f);
+
+    if (bar.combo("##windows", "Windows", combo_w)) {
+        viewport_windows_menu();
+        bar.end_combo();
+    }
 
     const int selected_view = std::clamp(view.debug_view, 0, DEBUG_VIEW_COUNT - 1);
     if (bar.combo("##render_view", DEBUG_VIEWS[selected_view].name, combo_w * 1.4f)) {

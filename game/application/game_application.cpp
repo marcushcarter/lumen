@@ -1,4 +1,5 @@
 #include <game/application/game_application.h>
+#include <core/settings/settings_apply.h>
 #include <core/io/path.h>
 #include <core/io/image_io.h>
 #include <core/project/project.h>
@@ -93,18 +94,7 @@ void GameApplication::_apply_settings(const UserSettings& p_settings)
 
 void GameApplication::_apply_render_settings()
 {
-    const UserSettings& s = settings_menu.applied;
-    RenderView& view = renderer.main_view;
-
-    switch (s.upscale_resolution) {
-        case 0: view.render_scale = 1.0f; break;
-        case 1: view.render_scale = 0.667f; break;
-        case 2: view.render_scale = 0.58f; break;
-        case 3: view.render_scale = 0.5f; break;
-        case 4: view.render_scale = 0.333f; break;
-    }
-
-    view.contrast = 1.0f + ((float)s.contrast - 50.0f) / 100.0f;
+    settings_apply_view(settings_menu.applied, renderer.main_view);
 }
 
 void GameApplication::_open_splash()

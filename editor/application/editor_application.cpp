@@ -1,5 +1,7 @@
 #include <editor/assets/builtin_shapes.h>
 #include <editor/application/editor_application.h>
+#include <editor/viewport/viewport_windows.h>
+#include <core/settings/settings_apply.h>
 #include <core/io/embedded_resource.h>
 #include <core/io/file_io.h>
 #include <core/base/hash.h>
@@ -312,6 +314,21 @@ void EditorApplication::on_simulate(float p_dt)
     if (&render_scene() == &play.runtime && play.physics_system.water.enabled) renderer.main_view.frame.water = &play.physics_system.water.link;
 }
 
+void EditorApplication::_apply_game_settings()
+{
+    RenderView& view = renderer.main_view;
+    if (play.active()) {
+        if (!game_settings_live) editor_render_scale = view.render_scale;
+        game_settings_live = true;
+        settings_apply_view(editor_game_settings(), view);
+        return;
+    }
+    if (!game_settings_live) return;
+    game_settings_live = false;
+    view.render_scale = editor_render_scale;
+    view.contrast = 1.0f;
+}
+
 void EditorApplication::_save_focused()
 {
     EditorContext& ctx = _context();
@@ -338,6 +355,8 @@ void EditorApplication::on_update(float)
         workspace.tick(ctx);
         workspace.scene.bind(ctx);
         workspace.draw(ctx);
+        viewport_windows_draw(ctx);
+        _apply_game_settings();
         texture_viewer.collect(ctx.renderer->frame_number, ctx.renderer->frame_count);
         import_dialog.draw(ctx);
         references_dialog.draw(ctx);

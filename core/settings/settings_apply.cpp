@@ -41,7 +41,7 @@ void settings_apply_path(const UserSettings& p_settings, SceneRenderPath& r_path
     r_path.gi.pixel_rays = PIXEL_RAYS[std::clamp(p_settings.lighting_quality, 0, (int)std::size(PIXEL_RAYS) - 1)];
     r_path.gi.enabled = false;
     r_path.screen_space.gi_guide = false;
-    r_path.screen_space.rf_enabled = false;
+    r_path.screen_space.rf_enabled = p_settings.ray_tracing == 0 || p_settings.reflection_quality <= 2;
     r_path.screen_space.ao_enabled = p_settings.ray_tracing == 0 || p_settings.lighting_quality == 0;
 }
 

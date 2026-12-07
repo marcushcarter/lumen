@@ -42,7 +42,7 @@ void settings_apply_path(const UserSettings& p_settings, SceneRenderPath& r_path
     r_path.gi.enabled = false;
     r_path.screen_space.gi_guide = false;
     r_path.screen_space.rf_enabled = false;
-    r_path.screen_space.ao_enabled = true;
+    r_path.screen_space.ao_enabled = p_settings.ray_tracing == 0 || p_settings.lighting_quality == 0;
 }
 
 }

@@ -2,6 +2,7 @@
 #include <core/rendering/render_path/scene_render_path.h>
 #include <core/rendering/features/editor/debug_view_feature.h>
 #include <core/rendering/features/editor/debug_view.h>
+#include <core/rendering/frame_data.h>
 #include <core/rendering/features/editor/grid_feature.h>
 #include <core/rendering/features/editor/pick_feature.h>
 #include <core/rendering/features/editor/outline_feature.h>
@@ -21,7 +22,7 @@ struct EditorRenderPath : SceneRenderPath
     bool lit() const override {
         if (!debug.enabled) return true;
         const DebugView& d = DEBUG_VIEWS[debug.view < (uint32_t)DEBUG_VIEW_COUNT ? debug.view : 0];
-        if (d.inputs & (DebugViewInputs::SDF | DebugViewInputs::SDF_ALBEDO | DebugViewInputs::SDF_GBUFFER)) return false;
+        if (d.inputs & (DebugViewInputs::SDF | DebugViewInputs::SDF_ALBEDO | DebugViewInputs::SDF_GBUFFER | DebugViewInputs::SDF_RAYMARCH)) return false;
         return d.op == DebugViewOp::COPY || (d.inputs & DebugViewInputs::LIT);
     }
 
@@ -30,6 +31,7 @@ struct EditorRenderPath : SceneRenderPath
         const DebugView& d = DEBUG_VIEWS[debug.view < (uint32_t)DEBUG_VIEW_COUNT ? debug.view : 0];
         if (d.inputs & DebugViewInputs::SDF) return 1;
         if (d.inputs & DebugViewInputs::SDF_ALBEDO) return 2;
+        if (d.inputs & DebugViewInputs::SDF_RAYMARCH) return SDF_VIEW_RAYMARCH;
         return (d.inputs & DebugViewInputs::SDF_GBUFFER) ? 3 : 0;
     }
     uint32_t surfel_view() const override {

@@ -13,6 +13,7 @@
 namespace lumen {
 
 static constexpr uint32_t SDF_VIEW_GBUFFER = 3;
+static constexpr uint32_t SDF_VIEW_RAYMARCH = 4;
 
 struct StaticInstances
 {

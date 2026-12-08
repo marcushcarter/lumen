@@ -209,7 +209,7 @@ uint64_t SdfReferenceFeature::_scene_signature(const FrameData& p_frame) const
 void SdfReferenceFeature::build(RenderGraph& g)
 {
     FrameData* f = ctx->frame;
-    if (!f || !f->sdf_view || !sdf || !sdf->active || g.width == 0 || g.height == 0) {
+    if (!f || !f->sdf_view || f->sdf_view > MODE_GBUFFER || !sdf || !sdf->active || g.width == 0 || g.height == 0) {
         history_valid = false;
         return;
     }

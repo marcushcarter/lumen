@@ -7,6 +7,8 @@
 #include <editor/application/editor_context.h>
 #include <core/base/hash.h>
 #include <core/rendering/renderer.h>
+#include <core/settings/settings_apply.h>
+#include <core/settings/user_settings.h>
 #include <core/assets/lmesh.h>
 #include <core/scene/template.h>
 #include <cfloat>
@@ -109,6 +111,19 @@ void ThumbnailCache::close(EditorContext& ctx)
     }
 }
 
+static UserSettings _max_settings()
+{
+    UserSettings s;
+    s.preset = (int)settings_presets.size();
+    s.upscale_resolution = 0;
+    s.ray_tracing = 1;
+    for (SettingValue v : { &UserSettings::model_quality, &UserSettings::shadow_quality, &UserSettings::lighting_quality, &UserSettings::reflection_quality }) {
+        const Setting* setting = settings_find(v);
+        s.*v = setting ? (int)setting->levels.size() - 1 : 0;
+    }
+    return s;
+}
+
 Error ThumbnailCache::_ensure_view(EditorContext& ctx)
 {
     using enum Error;
@@ -117,6 +132,8 @@ Error ThumbnailCache::_ensure_view(EditorContext& ctx)
 
     Error err = r.view_create(render_view, RENDER_SIZE, RENDER_SIZE);
     LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    const UserSettings settings = _max_settings();
+    settings_apply_view(settings, render_view);
 
     path = new ThumbnailRenderPath();
     path->ctx = r.make_context(render_view);
@@ -129,6 +146,7 @@ Error ThumbnailCache::_ensure_view(EditorContext& ctx)
         return err;
     }
     render_view.path = path;
+    settings_apply_path(settings, *path);
 
     world.initialize();
     world.load();
@@ -696,16 +714,22 @@ void ThumbnailCache::_render(EditorContext& ctx)
 {
     Renderer& r = *ctx.renderer;
     render_view.camera = job.camera;
-    render_view.camera_cut_pending = true;
-    job.ticket = ++ticket_serial;
+    if (job.warm == 0) {
+        render_view.camera_cut_pending = true;
+        path->surfels.reset = true;
+        path->surfels.gi_valid = false;
+    }
+    const bool last = job.warm >= WARMUP_FRAMES;
+    job.ticket = last ? ++ticket_serial : 0;
     path->capture.request = job.ticket;
     if (r.view_render(render_view, world) != Error::OK) {
         path->capture.request = 0;
         job = {};
         return;
     }
-    job.state = JobState::RENDERING;
     job.frame = r.frame_number;
+    if (last) job.state = JobState::RENDERING;
+    else job.warm++;
 }
 
 void ThumbnailCache::_finish(EditorContext& ctx)

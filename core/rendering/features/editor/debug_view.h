@@ -45,6 +45,7 @@ enum class DebugViewInputs : uint32_t {
     SURFEL_RTGI_SAMPLES = 1u << 14,
     SURFEL_RAY_BUDGET = 1u << 15,
     SURFEL_NOISE = 1u << 16,
+    SDF_RAYMARCH = 1u << 17,
 };
 
 constexpr DebugViewInputs operator|(DebugViewInputs a, DebugViewInputs b) { return (DebugViewInputs)((uint32_t)a | (uint32_t)b); }
@@ -111,6 +112,7 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "UV Checker", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::UV_CHECKER, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY | DebugViewInputs::TERRAIN },
     { nullptr, "Triangles", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TRIANGLES, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
     { nullptr, "Depth Normal", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::DEPTH_NORMAL, DebugViewInputs::DEPTH },
+    { nullptr, "Global SDF", &DV_CAT_GEOMETRY, "SDF_View", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::SDF_RAYMARCH },
 
     { nullptr, "Clusters", &DV_CAT_CLUSTERS, nullptr, DebugViewOp::CLUSTERS, DebugViewInputs::VISBUF },
     { nullptr, "Cluster Streaming", &DV_CAT_CLUSTERS, nullptr, DebugViewOp::CLUSTER_STREAMING, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY },

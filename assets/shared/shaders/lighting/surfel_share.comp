@@ -24,11 +24,15 @@ layout(push_constant, scalar) uniform Push {
     uint tiles_x;
     uint tiles_y;
     uint depth_index;
+    uint cache_only;
 } pc;
 
 const uint SHARE_MAX = 8u;
 const float SHARE_RADIUS = 1.5;
 const float SHARE_AMOUNT = 0.15;
+const uint CACHE_SHARE_MAX = 16u;
+const float CACHE_SHARE_RADIUS = 2.0;
+const float CACHE_SHARE_AMOUNT = 0.5;
 const float SHARE_LIFT = 0.05;
 
 bool finite(vec4 p_v) {
@@ -51,16 +55,19 @@ void main() {
     if (!surfel_screen_tile(pc.camera.curr_view_proj, pc.camera.near_z, position, pc.size, pc.tiles_x, pc.tiles_y, tile)) return;
     const uint count = surfel_tile_count(pc.tiles, tile);
     const uint start = surfel_tile_start(pc.tiles, tile);
+    const bool cache = pc.cache_only != 0u;
+    const uint share_max = cache ? CACHE_SHARE_MAX : SHARE_MAX;
+    const float share_radius = cache ? CACHE_SHARE_RADIUS : SHARE_RADIUS;
     vec4 sum = vec4(0.0);
     uint used = 0u;
-    for (uint i = 0u; i < count && used < SHARE_MAX; i++) {
+    for (uint i = 0u; i < count && used < share_max; i++) {
         const uint slot = start + i;
         if (slot >= SURFEL_TILE_SLOTS) break;
         const uint other = pc.tiles.data[SURFEL_TILE_SLOT_BASE + slot];
         if (other == index) continue;
         const Surfel o = pc.surfels.data[other];
         if (o.normal_valid.w == 0.0 || surfel_tag_skinned(o.normal_valid.w) != skinned) continue;
-        const float w = surfel_coverage(vec4(o.position_radius.xyz, max(o.position_radius.w, s.position_radius.w) * SHARE_RADIUS), o.normal_valid.xyz, position, normal);
+        const float w = surfel_coverage(vec4(o.position_radius.xyz, max(o.position_radius.w, s.position_radius.w) * share_radius), o.normal_valid.xyz, position, normal);
         if (w <= 0.0) continue;
         const vec4 e = pc.irradiance.data[other];
         if (e.w <= 0.0 || !finite(e)) continue;
@@ -70,5 +77,5 @@ void main() {
         sum += vec4(e.rgb * c, c);
     }
     if (sum.w <= 0.0) return;
-    pc.shared_out.data[index] = vec4(mix(own.rgb, sum.rgb / sum.w, SHARE_AMOUNT * clamp(sum.w, 0.0, 1.0)), own.w);
+    pc.shared_out.data[index] = vec4(mix(own.rgb, sum.rgb / sum.w, (cache ? CACHE_SHARE_AMOUNT : SHARE_AMOUNT) * clamp(sum.w, 0.0, 1.0)), own.w);
 }

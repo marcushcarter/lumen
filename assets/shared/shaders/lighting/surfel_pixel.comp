@@ -53,6 +53,7 @@ layout(push_constant, scalar) uniform Push {
 
 const float SHORT_RAY = 32.0;
 const float RELAXED_RADIUS = 2.5;
+const uint MAX_TARGETS = 8u;
 const uint FLAG_LONG = 256u;
 const vec3 DEBUG_SKIPPED = vec3(0.0, 0.0, 0.02);
 const vec3 DEBUG_UNCOVERED = vec3(1.0, 0.0, 1.0);
@@ -105,43 +106,55 @@ void main() {
     const uint tile = tile_xy.y * g_tiles_x + tile_xy.x;
     const uint count = surfel_tile_count(pc.tiles, tile);
     const uint start = surfel_tile_start(pc.tiles, tile);
-    uint pick = SURFEL_NONE;
+    uint targets[MAX_TARGETS];
+    float weights[MAX_TARGETS];
+    uint target_count = 0u;
+    bool relaxed = true;
     float pick_radius = 0.0;
-    float total = 0.0;
-    uint relaxed_pick = SURFEL_NONE;
-    float relaxed_radius = 0.0;
-    float relaxed_total = 0.0;
+    float best = 0.0;
     for (uint i = 0u; i < count; i++) {
         const uint slot = start + i;
         if (slot >= SURFEL_TILE_SLOTS) break;
         const uint other = pc.tiles.data[SURFEL_TILE_SLOT_BASE + slot];
         const Surfel o = pc.surfels.data[other];
         if (abs(o.normal_valid.w) != SURFEL_LIVE || surfel_tag_skinned(o.normal_valid.w) != skinned) continue;
-        const float w = surfel_coverage(o.position_radius, o.normal_valid.xyz, position, normal);
-        if (w <= 0.0) {
-            if (pick != SURFEL_NONE) continue;
-            const float wr = surfel_coverage(vec4(o.position_radius.xyz, o.position_radius.w * RELAXED_RADIUS), o.normal_valid.xyz, position, normal);
-            if (wr <= 0.0) continue;
-            relaxed_total += wr;
-            if (rand(seed) * relaxed_total < wr) {
-                relaxed_pick = other;
-                relaxed_radius = o.position_radius.w;
+        float w = surfel_coverage(o.position_radius, o.normal_valid.xyz, position, normal);
+        if (w > 0.0) {
+            if (relaxed) {
+                relaxed = false;
+                target_count = 0u;
+                best = 0.0;
             }
-            continue;
+        } else {
+            if (!relaxed) continue;
+            w = surfel_coverage(vec4(o.position_radius.xyz, o.position_radius.w * RELAXED_RADIUS), o.normal_valid.xyz, position, normal);
+            if (w <= 0.0) continue;
         }
-        total += w;
-        if (rand(seed) * total < w) {
-            pick = other;
+        uint at = target_count;
+        if (target_count < MAX_TARGETS) {
+            target_count++;
+        } else {
+            at = 0u;
+            for (uint k = 1u; k < MAX_TARGETS; k++) {
+                if (weights[k] < weights[at]) at = k;
+            }
+            if (weights[at] >= w) continue;
+        }
+        targets[at] = other;
+        weights[at] = w;
+        if (w > best) {
+            best = w;
             pick_radius = o.position_radius.w;
         }
     }
-    if (pick == SURFEL_NONE) {
-        pick = relaxed_pick;
-        pick_radius = relaxed_radius;
-    }
-    if (pick == SURFEL_NONE) {
+    if (target_count == 0u) {
         debug_cell(cell, stride, DEBUG_UNCOVERED);
         return;
+    }
+    if (relaxed) {
+        float total = 0.0;
+        for (uint k = 0u; k < target_count; k++) total += weights[k];
+        for (uint k = 0u; k < target_count; k++) weights[k] /= total;
     }
 
     const vec3 dir = cosine_dir(normal, rand(seed), rand(seed));
@@ -152,16 +165,23 @@ void main() {
     const bool hit = trace_vertex(origin, dir, ray_length, NEAR_RANGE_GI, RAY_NEAR_STEPS, GI_GLOBAL_STEPS, GI_CONE, x);
     if (g_trace_exhausted) radiance = vec3(0.0);
     else if (hit) radiance = hit_radiance(x);
-    else if (ray_length < RAY_FAR) radiance = pc.irradiance.data[pick].rgb;
+    else if (ray_length < RAY_FAR) {
+        vec4 own = vec4(0.0);
+        for (uint k = 0u; k < target_count; k++) own += vec4(pc.irradiance.data[targets[k]].rgb * weights[k], weights[k]);
+        radiance = own.rgb / own.w;
+    }
     else radiance = sky_radiance(dir, -pc.direct_light.direction, pc.direct_light.angular_radius, false);
     if (!finite(vec4(radiance, 0.0))) return;
     radiance = clamp(radiance, vec3(0.0), vec3(RADIANCE_MAX));
     debug_cell(cell, stride, radiance * pc.camera.pre_exposure);
     const float l = surfel_luminance(radiance);
-    const uint base = pick * SURFEL_PIXEL_STRIDE;
-    atomicAdd(pc.accum.data[base], uint(radiance.r * SURFEL_PIXEL_SCALE + 0.5));
-    atomicAdd(pc.accum.data[base + 1u], uint(radiance.g * SURFEL_PIXEL_SCALE + 0.5));
-    atomicAdd(pc.accum.data[base + 2u], uint(radiance.b * SURFEL_PIXEL_SCALE + 0.5));
-    atomicAdd(pc.accum.data[base + 3u], 1u);
-    atomicAdd(pc.accum.data[base + 4u], uint(l * l * SURFEL_PIXEL_L2_SCALE + 0.5));
+    for (uint k = 0u; k < target_count; k++) {
+        const float w = weights[k];
+        const uint base = targets[k] * SURFEL_PIXEL_STRIDE;
+        atomicAdd(pc.accum.data[base], uint(radiance.r * w * SURFEL_PIXEL_SCALE + 0.5));
+        atomicAdd(pc.accum.data[base + 1u], uint(radiance.g * w * SURFEL_PIXEL_SCALE + 0.5));
+        atomicAdd(pc.accum.data[base + 2u], uint(radiance.b * w * SURFEL_PIXEL_SCALE + 0.5));
+        atomicAdd(pc.accum.data[base + 3u], uint(w * SURFEL_PIXEL_COUNT_SCALE + 0.5));
+        atomicAdd(pc.accum.data[base + 4u], uint(l * l * w * SURFEL_PIXEL_L2_SCALE + 0.5));
+    }
 }

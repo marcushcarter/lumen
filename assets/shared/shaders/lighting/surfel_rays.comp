@@ -19,9 +19,10 @@ layout(push_constant, scalar) uniform Push {
     SurfelRayBuffer rays;
     SurfelListBuffer ranges;
     uint frame;
+    float ray_budget;
 } pc;
 
-const float SHARE_SCALE = 1024.0;
+const uint SCHEDULE_MASK = 4095u;
 
 void main() {
     const uint index = gl_GlobalInvocationID.x;
@@ -31,14 +32,13 @@ void main() {
         const Surfel s = pc.surfels.data[index];
         if (abs(s.normal_valid.w) == SURFEL_LIVE) {
             vec4 e = pc.irradiance.data[index];
-            vec4 m = pc.moments.data[index];
             if (any(isnan(e)) || any(isinf(e))) e = vec4(0.0);
-            if (any(isnan(m)) || any(isinf(m))) m = vec4(0.0);
             const float need_sum = float(pc.pool.need_sum) / SURFEL_NEED_SCALE;
-            const float share = need_sum > 0.0 ? SURFEL_RAY_BUDGET * surfel_need(e, m, distance(s.position_radius.xyz, pc.camera.position.xyz)) / need_sum : 1.0;
+            const float share = need_sum > 0.0 ? pc.ray_budget * surfel_need(e) / need_sum : 1.0;
             budget = min(share, SURFEL_MAX_RAYS);
-            const float u = float(surfel_hash(index * 9781u ^ pc.frame * 6271u) >> 8u) * (1.0 / 16777216.0);
-            count = uint(budget) + (u < fract(budget) ? 1u : 0u);
+            const float phase = float(surfel_hash(index * 9781u) >> 8u) * (1.0 / 16777216.0);
+            const float f = float(pc.frame & SCHEDULE_MASK);
+            count = uint(max(floor((f + 1.0) * budget + phase) - floor(f * budget + phase), 0.0));
         }
     }
     const uint local = subgroupExclusiveAdd(count);
@@ -50,5 +50,5 @@ void main() {
     const uint offset = base + local;
     count = offset < SURFEL_RAY_CAPACITY ? min(count, SURFEL_RAY_CAPACITY - offset) : 0u;
     for (uint r = 0u; r < count; r++) pc.rays.entries[offset + r] = index | (r << 16u);
-    pc.ranges.data[index] = count == 0u ? 0u : offset | (count << 12u) | (uint(budget * SHARE_SCALE + 0.5) << 17u);
+    pc.ranges.data[index] = count == 0u ? 0u : offset | (count << SURFEL_RANGE_OFFSET_BITS) | (uint(budget * SURFEL_SHARE_SCALE + 0.5) << SURFEL_RANGE_SHARE_SHIFT);
 }

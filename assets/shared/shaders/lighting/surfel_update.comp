@@ -38,10 +38,8 @@ layout(push_constant, scalar) uniform Push {
 const float BASE_UNSEEN = 600.0;
 const float KEEP_DISTANCE = 20.0;
 const float MIN_UNSEEN = 2.0;
-const uint REFRESH_UNSEEN = 60u;
-const float REFRESH_SAMPLES = 16.0;
-const float TOO_LARGE = 2.0;
-const float TOO_SMALL = 0.5;
+const float TOO_LARGE = 2.5;
+const float TOO_SMALL = 0.4;
 const uint RETIRE_FRAMES = 60u;
 
 void kill(uint p_index) {
@@ -95,13 +93,7 @@ void main() {
             } else {
                 seen = pc.frame;
             }
-            if (seen != a.seen) {
-                pc.anchors.data[index].seen = seen;
-                if (seen == pc.frame && pc.frame - a.seen > REFRESH_UNSEEN) {
-                    const vec4 e = pc.irradiance.data[index];
-                    if (e.w > REFRESH_SAMPLES) pc.irradiance.data[index].w = REFRESH_SAMPLES;
-                }
-            }
+            if (seen != a.seen) pc.anchors.data[index].seen = seen;
         }
     }
     const float used = 1.0 - float(max(pc.pool.free_top, 0)) / float(SURFEL_CAPACITY);
@@ -117,7 +109,7 @@ void main() {
     pc.rects.data[index] = rect;
     if (rect == SURFEL_NONE) return;
     const bool traced = retired == 0u;
-    const uint need = traced ? uint(surfel_need(pc.irradiance.data[index], pc.moments.data[index], distance(position, pc.camera.position.xyz)) * SURFEL_NEED_SCALE) : 0u;
+    const uint need = traced ? uint(surfel_need(pc.irradiance.data[index]) * SURFEL_NEED_SCALE) : 0u;
     vec4 e = traced ? pc.irradiance.data[index] : vec4(0.0);
     if (any(isnan(e)) || any(isinf(e)) || e.w <= 0.0) e = vec4(0.0);
     const float contributes = e.w > 0.0 ? 1.0 : 0.0;

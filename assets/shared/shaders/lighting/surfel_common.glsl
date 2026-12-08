@@ -21,24 +21,24 @@ const float SURFEL_NEW_SAMPLES = 64.0;
 const float SURFEL_BLACK_PRIOR = 4.0;
 const float SURFEL_NEED_MAX = 32.0;
 const float SURFEL_NEED_SCALE = 64.0;
-const float SURFEL_RAY_BUDGET = 2048.0;
 const float SURFEL_MAX_RAYS = 16.0;
-const float SURFEL_NEAR_DISTANCE = 8.0;
-const float SURFEL_HISTORY_FRAMES = 48.0;
 const float SURFEL_HISTORY_MIN = 4.0;
 const float SURFEL_HISTORY_MAX = 192.0;
 const float SURFEL_METALLIC_MAX = 0.99;
 
 const float SURFEL_FAST_SAMPLES = 8.0;
-const float SURFEL_RESPONSE_SIGMA = 3.0;
-const float SURFEL_RESPONSE_RELATIVE = 0.1;
-const float SURFEL_RESPONSE_SAMPLES = 16.0;
-const float SURFEL_NOISE_MIN = 0.5;
-const float SURFEL_NOISE_MAX = 2.0;
-const uint SURFEL_RAY_CAPACITY = 4096u;
+const uint SURFEL_RAY_CAPACITY = 16384u;
 const uint SURFEL_RAY_COUNT_BITS = 5u;
+const uint SURFEL_RANGE_OFFSET_BITS = 14u;
+const uint SURFEL_RANGE_SHARE_SHIFT = SURFEL_RANGE_OFFSET_BITS + SURFEL_RAY_COUNT_BITS;
+const float SURFEL_SHARE_SCALE = 256.0;
+
+uint surfel_range_count(uint p_range) {
+    return (p_range >> SURFEL_RANGE_OFFSET_BITS) & ((1u << SURFEL_RAY_COUNT_BITS) - 1u);
+}
 const uint SURFEL_PIXEL_STRIDE = 5u;
-const float SURFEL_PIXEL_SCALE = 256.0;
+const float SURFEL_PIXEL_SCALE = 1024.0;
+const float SURFEL_PIXEL_COUNT_SCALE = 1024.0;
 const float SURFEL_PIXEL_L2_SCALE = 256.0;
 const float SURFEL_FAST_FRAMES = 4.0;
 
@@ -51,12 +51,9 @@ float surfel_variance(vec4 p_irradiance, vec4 p_moments) {
     return max(p_moments.w - l * l, 0.0);
 }
 
-float surfel_need(vec4 p_irradiance, vec4 p_moments, float p_distance) {
+float surfel_need(vec4 p_irradiance) {
     const float samples = max(p_irradiance.w, 0.0);
-    const float fresh = 1.0 + (SURFEL_NEED_MAX - 1.0) * clamp(1.0 - samples / SURFEL_NEW_SAMPLES, 0.0, 1.0);
-    const float l = surfel_luminance(p_irradiance.rgb);
-    const float noise = clamp(sqrt(surfel_variance(p_irradiance, p_moments)) / (l + 0.01), SURFEL_NOISE_MIN, SURFEL_NOISE_MAX);
-    return fresh * noise * clamp(SURFEL_NEAR_DISTANCE / max(p_distance, 0.01), 0.25, 2.0);
+    return 1.0 + (SURFEL_NEED_MAX - 1.0) * clamp(1.0 - samples / SURFEL_NEW_SAMPLES, 0.0, 1.0);
 }
 const float SURFEL_INHERITED_SAMPLES = 8.0;
 const float SURFEL_FULL_WEIGHT = 0.5;

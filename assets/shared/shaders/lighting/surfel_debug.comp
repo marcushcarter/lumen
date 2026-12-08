@@ -128,10 +128,10 @@ void main() {
             if (pc.mode == MODE_IRRADIANCE) color = display(best_irradiance.rgb);
             else if (pc.mode == MODE_SAMPLES) color = color_map_heat(1.0 - clamp(best_irradiance.w / SURFEL_NEW_SAMPLES, 0.0, 1.0));
             else if (pc.mode == MODE_RTGI_SAMPLES) {
-                const float n = pc.pixel_enabled != 0u ? float(pc.pixels.data[best * SURFEL_PIXEL_STRIDE + 3u]) : 0.0;
+                const float n = pc.pixel_enabled != 0u ? float(pc.pixels.data[best * SURFEL_PIXEL_STRIDE + 3u]) / SURFEL_PIXEL_COUNT_SCALE : 0.0;
                 color = color_map_heat(clamp(log2(n + 1.0) / log2(RTGI_SAMPLES_MAX + 1.0), 0.0, 1.0));
             } else if (pc.mode == MODE_RAY_BUDGET) {
-                const uint n = pc.trace_enabled != 0u ? (pc.ranges.data[best] >> 12u) & ((1u << SURFEL_RAY_COUNT_BITS) - 1u) : 0u;
+                const uint n = pc.trace_enabled != 0u ? surfel_range_count(pc.ranges.data[best]) : 0u;
                 color = color_map_heat(clamp(float(n) / SURFEL_MAX_RAYS, 0.0, 1.0));
             } else if (pc.mode == MODE_NOISE) {
                 const float l = surfel_luminance(best_irradiance.rgb);

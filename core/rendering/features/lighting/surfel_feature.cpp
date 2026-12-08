@@ -3,6 +3,7 @@
 #include <core/rendering/features/lighting/global_sdf_feature.h>
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cstring>
 
 namespace lumen {
@@ -197,7 +198,8 @@ void SurfelFeature::_create_passes()
             VkDeviceAddress rays;
             VkDeviceAddress ranges;
             uint32_t frame;
-        } pc{ camera->device_address, surfels->device_address, rects->device_address, irradiance.device_address, moments.device_address, pool.device_address, rays->device_address, ranges->device_address, frame };
+            float ray_budget;
+        } pc{ camera->device_address, surfels->device_address, rects->device_address, irradiance.device_address, moments.device_address, pool.device_address, rays->device_address, ranges->device_address, frame, pixel_active ? RAY_BUDGET : CACHE_RAY_BUDGET };
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         cl.dd->command_bind_pipeline(cl.cmd, rays_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
@@ -373,7 +375,8 @@ void SurfelFeature::_create_passes()
             VkDeviceAddress ranges;
             VkDeviceAddress pixels;
             uint32_t pixel_enabled;
-        } pc{ irradiance.device_address, moments.device_address, rays->device_address, ranges->device_address, 0, 0u };
+            float history_frames;
+        } pc{ irradiance.device_address, moments.device_address, rays->device_address, ranges->device_address, 0, 0u, (pixel_active ? FADE_SECONDS : CACHE_FADE_SECONDS) / frame_seconds };
         if (auto* pixels = pixel_active ? cl.graph->buffer("SurfelPixelAccum") : nullptr) {
             pc.pixels = pixels->device_address;
             pc.pixel_enabled = 1u;
@@ -475,7 +478,8 @@ void SurfelFeature::_create_passes()
             uint32_t tiles_x;
             uint32_t tiles_y;
             uint32_t depth_index;
-        } pc{ camera->device_address, surfels->device_address, irradiance.device_address, shared->device_address, tiles->device_address, rects->device_address, { depth->extent.width, depth->extent.height }, tiles_x, tiles_y, depth->bindless_sampled };
+            uint32_t cache_only;
+        } pc{ camera->device_address, surfels->device_address, irradiance.device_address, shared->device_address, tiles->device_address, rects->device_address, { depth->extent.width, depth->extent.height }, tiles_x, tiles_y, depth->bindless_sampled, pixel_active ? 0u : 1u };
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         cl.dd->command_bind_pipeline(cl.cmd, share_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
@@ -719,6 +723,10 @@ void SurfelFeature::build(RenderGraph& g)
     }
     if (!init_pipe.pipeline || !update_pipe.pipeline || !spawn_pipe.pipeline || !bin_pipe.pipeline || !scan_pipe.pipeline || !debug_pipe.pipeline || !trace_pipe.pipeline || !resolve_pipe.pipeline || !share_pipe.pipeline || !rays_pipe.pipeline || !integrate_pipe.pipeline || !pixel_pipe.pipeline) return;
     if (!_upload_entities(g.current_frame)) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (frame_clock_valid) frame_seconds = std::clamp(std::chrono::duration<float>(now - frame_clock).count(), FRAME_SECONDS_MIN, FRAME_SECONDS_MAX);
+    frame_clock = now;
+    frame_clock_valid = true;
     tiles_x = (g.width + TILE - 1) / TILE;
     tiles_y = std::min((g.height + TILE - 1) / TILE, MAX_TILES / tiles_x);
     frame++;

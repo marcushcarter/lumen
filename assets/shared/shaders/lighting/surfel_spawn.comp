@@ -261,6 +261,7 @@ void main() {
     pc.surfels.data[index].position_radius = vec4(position, radius);
     pc.surfels.data[index].normal_valid = vec4(normal, surfel_tag(SURFEL_LIVE, anchor.weights != 0u));
     vec4 inherited = vec4(0.0);
+    float donor_samples = 0.0;
     for (uint i = 0u; i < count; i++) {
         const uint slot = start + i;
         if (slot >= SURFEL_TILE_SLOTS) break;
@@ -273,9 +274,11 @@ void main() {
         if (w <= 0.0) continue;
         if (surfel_depth_occluded(pc.depth_index, pc.camera.curr_view_proj, pc.camera.inv_view_proj, pc.camera.position.xyz, pc.size, position + normal * 0.05, o.position_radius.xyz + o.normal_valid.xyz * 0.05)) continue;
         inherited += vec4(e.rgb * w, w);
+        donor_samples += min(e.w, SURFEL_NEW_SAMPLES) * w;
     }
     const vec3 start_rgb = inherited.w > 0.0 ? inherited.rgb / inherited.w : vec3(0.0);
     const float start_l = surfel_luminance(start_rgb);
-    pc.irradiance.data[index] = vec4(start_rgb, inherited.w > 0.0 ? SURFEL_INHERITED_SAMPLES : SURFEL_BLACK_PRIOR);
+    const float trust = inherited.w > 0.0 ? max(SURFEL_INHERITED_SAMPLES, donor_samples / inherited.w * clamp(inherited.w / SURFEL_FULL_WEIGHT, 0.0, 1.0)) : SURFEL_BLACK_PRIOR;
+    pc.irradiance.data[index] = vec4(start_rgb, trust);
     pc.moments.data[index] = vec4(start_rgb, start_l * start_l);
 }

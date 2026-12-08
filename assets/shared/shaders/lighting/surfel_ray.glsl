@@ -17,6 +17,7 @@ const uint RAY_NEAR_STEPS = 64u;
 const float RAY_OFFSET_MIN = 0.05;
 const float RAY_OFFSET_RADIUS = 0.25;
 const float RADIANCE_MAX = 16.0;
+const float BOUNCE_ALBEDO_MAX = 0.9;
 const float VISIBLE_TOLERANCE = 0.1;
 const float VISIBLE_TOLERANCE_SLOPE = 0.01;
 const float CASCADE_EDGE = 0.99;
@@ -83,7 +84,7 @@ float sun_visibility(Vertex p_x, vec3 p_l) {
 
 vec3 hit_radiance(Vertex p_x) {
     const vec3 diffuse = p_x.base * (1.0 - p_x.metallic);
-    vec3 radiance = p_x.emissive + diffuse * cached_irradiance(p_x.position, p_x.normal);
+    vec3 radiance = p_x.emissive + min(diffuse, vec3(BOUNCE_ALBEDO_MAX)) * cached_irradiance(p_x.position, p_x.normal);
     const vec3 l = -pc.direct_light.direction;
     const float n_dot_l = dot(p_x.normal, l);
     if (n_dot_l > 0.0) radiance += diffuse / PI * pc.direct_light.illuminance * n_dot_l * sun_visibility(p_x, l);

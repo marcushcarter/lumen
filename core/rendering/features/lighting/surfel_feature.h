@@ -1,6 +1,7 @@
 #pragma once
 #include <core/rendering/features/feature.h>
 #include <drivers/vulkan/device_driver_vulkan.h>
+#include <chrono>
 #include <vector>
 
 namespace lumen { struct GlobalSdfFeature; }
@@ -20,7 +21,9 @@ struct SurfelFeature : Feature
     static constexpr VkDeviceSize ANCHORS_SIZE = (VkDeviceSize)CAPACITY * ANCHOR_BYTES;
     static constexpr VkDeviceSize POOL_SIZE = (VkDeviceSize)(CAPACITY + 4) * sizeof(uint32_t);
     static constexpr VkDeviceSize IRRADIANCE_SIZE = (VkDeviceSize)CAPACITY * 16;
-    static constexpr uint32_t RAY_CAPACITY = 4096;
+    static constexpr uint32_t RAY_CAPACITY = 16384;
+    static constexpr float RAY_BUDGET = 2048.0f;
+    static constexpr float CACHE_RAY_BUDGET = 6144.0f;
     static constexpr VkDeviceSize RAYS_SIZE = 16 + (VkDeviceSize)RAY_CAPACITY * (sizeof(uint32_t) + 16);
     static constexpr VkDeviceSize PIXEL_ACCUM_SIZE = (VkDeviceSize)CAPACITY * 5 * sizeof(uint32_t);
     static constexpr uint32_t VIEW_RTGI_RAYS = 5;
@@ -65,6 +68,13 @@ struct SurfelFeature : Feature
     uint64_t static_version = UINT64_MAX;
     uint32_t frame = 0;
     uint32_t tiles_x = 0;
+    static constexpr float FADE_SECONDS = 0.5f;
+    static constexpr float CACHE_FADE_SECONDS = 0.75f;
+    static constexpr float FRAME_SECONDS_MIN = 1.0f / 240.0f;
+    static constexpr float FRAME_SECONDS_MAX = 0.1f;
+    std::chrono::steady_clock::time_point frame_clock;
+    float frame_seconds = 1.0f / 60.0f;
+    bool frame_clock_valid = false;
     uint32_t tiles_y = 0;
     bool reset = true;
     bool pixel_rays = false;

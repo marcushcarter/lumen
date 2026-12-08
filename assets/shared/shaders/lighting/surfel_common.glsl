@@ -222,9 +222,13 @@ vec3 surfel_cosine_dir(vec3 p_n, float p_u, float p_v) {
     return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + p_n * sqrt(max(1.0 - p_u, 0.0)));
 }
 
-vec3 surfel_ray_dir(uint p_index, vec3 p_normal, float p_samples, uint p_ray) {
-    const vec2 jitter = vec2(float(surfel_hash(p_index * 7919u) & 0xFFFFu), float(surfel_hash(p_index * 104729u + 1u) & 0xFFFFu)) / 65536.0;
-    const vec2 u = fract(jitter + SURFEL_R2 * (max(p_samples, 0.0) + float(p_ray)));
+const uvec2 SURFEL_R2_FIXED = uvec2(3242174889u, 2447445413u);
+const uint SURFEL_RAY_SEQUENCE_STRIDE = 32u;
+
+vec3 surfel_ray_dir(uint p_index, vec3 p_normal, uint p_frame, uint p_ray) {
+    const uint n = p_frame * SURFEL_RAY_SEQUENCE_STRIDE + p_ray;
+    const uvec2 q = uvec2(surfel_hash(p_index * 7919u), surfel_hash(p_index * 104729u + 1u)) + SURFEL_R2_FIXED * n;
+    const vec2 u = vec2(q >> 8u) * (1.0 / 16777216.0);
     return surfel_cosine_dir(p_normal, u.x, u.y);
 }
 

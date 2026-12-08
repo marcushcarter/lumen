@@ -96,6 +96,9 @@ struct SurfelFeature : Feature
     bool long_rays = true;
     uint32_t pixel_stride_x = 4;
     uint32_t pixel_stride_y = 4;
+    uint32_t gi_filter_count = GI_FILTER_PASSES;
+    uint32_t gi_filter_active = GI_FILTER_PASSES;
+    float ray_budget_scale = 1.0f;
     bool pixel_active = false;
     bool trace_active = false;
     bool ray_debug = false;

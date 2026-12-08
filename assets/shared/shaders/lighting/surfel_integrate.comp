@@ -15,6 +15,7 @@ layout(push_constant, scalar) uniform Push {
     SurfelBuffer surfels;
     uint pixel_enabled;
     float history_frames;
+    uint frame;
 } pc;
 
 const float SAMPLE_COUNT_MAX = 65504.0;
@@ -61,7 +62,7 @@ void main() {
         const float l = surfel_luminance(v.rgb);
         sum += vec4(v.rgb, 1.0);
         sum_l2 += l * l;
-        sum_sh += surfel_sh_sample(l, surfel_ray_dir(index, surfel_normal, history.w, r), surfel_normal);
+        sum_sh += surfel_sh_sample(l, surfel_ray_dir(index, surfel_normal, pc.frame, r), surfel_normal);
     }
     if (sum.w <= 0.0) return;
     vec3 mean = sum.rgb / sum.w;

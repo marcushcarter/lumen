@@ -54,17 +54,12 @@ layout(push_constant, scalar) uniform Push {
 const float SHORT_RAY = 32.0;
 const float RELAXED_RADIUS = 2.5;
 const uint MAX_TARGETS = 8u;
+const uint PIXEL_NEAR_STEPS = 40u;
+const uint PIXEL_GLOBAL_STEPS = 64u;
+const float PIXEL_CONE = 0.03;
 const uint FLAG_LONG = 256u;
 const vec3 DEBUG_SKIPPED = vec3(0.0, 0.0, 0.02);
 const vec3 DEBUG_UNCOVERED = vec3(1.0, 0.0, 1.0);
-const uint GROUP_SIZE = 64u;
-const uint TABLE_BITS = 8u;
-const uint TABLE_SIZE = 1u << TABLE_BITS;
-const uint TABLE_PROBES = 16u;
-const uint TABLE_EMPTY = 0xFFFFFFFFu;
-
-shared uint s_key[TABLE_SIZE];
-shared uint s_value[TABLE_SIZE * SURFEL_PIXEL_STRIDE];
 
 void debug_cell(uvec2 p_cell, uvec2 p_stride, vec3 p_color) {
     if (pc.debug_slot == 0xFFFFFFFFu) return;
@@ -81,8 +76,7 @@ float rand(inout uint r_seed) {
     return float(r_seed >> 8u) * (1.0 / 16777216.0);
 }
 
-bool pixel_ray(out uint r_targets[MAX_TARGETS], out float r_weights[MAX_TARGETS], out uint r_count, out vec3 r_radiance, out vec3 r_dir, out vec3 r_normal) {
-    r_count = 0u;
+void main() {
     g_size = uvec2(pc.size & 0xFFFFu, pc.size >> 16u);
     g_tiles_x = pc.tile_dims & 0xFFFFu;
     g_tiles_y = pc.tile_dims >> 16u;
@@ -90,22 +84,22 @@ bool pixel_ray(out uint r_targets[MAX_TARGETS], out float r_weights[MAX_TARGETS]
     const float ray_length = (pc.frame_flags & FLAG_LONG) != 0u ? RAY_FAR : SHORT_RAY;
     const uint frame = pc.frame_flags >> 9u;
     const uvec2 cell = gl_GlobalInvocationID.xy;
-    if (any(greaterThanEqual(cell * stride, g_size))) return false;
+    if (any(greaterThanEqual(cell * stride, g_size))) return;
     uint seed = surfel_hash(cell.x * 73856093u ^ cell.y * 19349663u ^ frame * 83492791u);
     const uvec2 p = min(cell * stride + uvec2(seed % stride.x, (seed >> 8u) % stride.y), g_size - 1u);
     const uvec2 tile_xy = p / SURFEL_TILE;
-    if (tile_xy.y >= g_tiles_y) return false;
+    if (tile_xy.y >= g_tiles_y) return;
     const float depth = texelFetch(u_textures[pc.depth_index], ivec2(p), 0).r;
     if (depth == 0.0) {
         debug_cell(cell, stride, vec3(0.0));
-        return false;
+        return;
     }
     bool skinned = false;
     if (pc.surface_index != 0xFFFFFFFFu) {
         const vec4 surface = texelFetch(u_textures[pc.surface_index], ivec2(p), 0);
         if (surface.y >= SURFEL_METALLIC_MAX) {
             debug_cell(cell, stride, DEBUG_SKIPPED);
-            return false;
+            return;
         }
         skinned = (gbuffer_unpack_bits(surface.w) & GB_FLAG_SKINNED) != 0u;
     }
@@ -118,10 +112,6 @@ bool pixel_ray(out uint r_targets[MAX_TARGETS], out float r_weights[MAX_TARGETS]
     uint targets[MAX_TARGETS];
     float weights[MAX_TARGETS];
     uint target_count = 0u;
-    for (uint k = 0u; k < MAX_TARGETS; k++) {
-        targets[k] = 0u;
-        weights[k] = 0.0;
-    }
     bool relaxed = true;
     float pick_radius = 0.0;
     float best = 0.0;
@@ -162,7 +152,7 @@ bool pixel_ray(out uint r_targets[MAX_TARGETS], out float r_weights[MAX_TARGETS]
     }
     if (target_count == 0u) {
         debug_cell(cell, stride, DEBUG_UNCOVERED);
-        return false;
+        return;
     }
     if (relaxed) {
         float total = 0.0;
@@ -175,84 +165,34 @@ bool pixel_ray(out uint r_targets[MAX_TARGETS], out float r_weights[MAX_TARGETS]
     Vertex x;
     vec3 radiance = vec3(0.0);
     g_trace_exhausted = false;
-    const bool hit = trace_vertex(origin, dir, ray_length, NEAR_RANGE_GI, RAY_NEAR_STEPS, GI_GLOBAL_STEPS, GI_CONE, x);
-    if (g_trace_exhausted) radiance = vec3(0.0);
-    else if (hit) radiance = hit_radiance(x);
+    const bool hit = trace_vertex(origin, dir, ray_length, NEAR_RANGE_GI, PIXEL_NEAR_STEPS, PIXEL_GLOBAL_STEPS, PIXEL_CONE, x);
+    if (g_trace_exhausted) {
+        debug_cell(cell, stride, DEBUG_SKIPPED);
+        return;
+    }
+    if (hit) radiance = hit_radiance(x);
     else if (ray_length < RAY_FAR) {
         vec4 own = vec4(0.0);
         for (uint k = 0u; k < target_count; k++) own += vec4(pc.irradiance.data[targets[k]].rgb * weights[k], weights[k]);
         radiance = own.rgb / own.w;
     }
     else radiance = sky_radiance(dir, -pc.direct_light.direction, pc.direct_light.angular_radius, false);
-    if (!finite(vec4(radiance, 0.0))) return false;
+    if (!finite(vec4(radiance, 0.0))) return;
     radiance = clamp(radiance, vec3(0.0), vec3(RADIANCE_MAX));
     debug_cell(cell, stride, radiance * pc.camera.pre_exposure);
-    r_targets = targets;
-    r_weights = weights;
-    r_count = target_count;
-    r_radiance = radiance;
-    r_dir = dir;
-    r_normal = normal;
-    return true;
-}
-
-void accumulate(uint p_base, uint p_values[SURFEL_PIXEL_STRIDE]) {
-    for (uint c = 0u; c < SURFEL_PIXEL_STRIDE; c++) atomicAdd(pc.accum.data[p_base + c], p_values[c]);
-}
-
-void main() {
-    const uint local = gl_LocalInvocationIndex;
-    for (uint i = local; i < TABLE_SIZE; i += GROUP_SIZE) s_key[i] = TABLE_EMPTY;
-    for (uint i = local; i < TABLE_SIZE * SURFEL_PIXEL_STRIDE; i += GROUP_SIZE) s_value[i] = 0u;
-    barrier();
-
-    uint targets[MAX_TARGETS];
-    float weights[MAX_TARGETS];
-    uint target_count;
-    vec3 radiance;
-    vec3 dir;
-    vec3 normal;
-    if (pixel_ray(targets, weights, target_count, radiance, dir, normal)) {
-        const float l = surfel_luminance(radiance);
-        for (uint k = 0u; k < target_count; k++) {
-            const float w = weights[k];
-            const vec4 sh = surfel_sh_sample(l, dir, normal) * w * SURFEL_PIXEL_SH_SCALE;
-            uint values[SURFEL_PIXEL_STRIDE];
-            values[0] = uint(radiance.r * w * SURFEL_PIXEL_SCALE + 0.5);
-            values[1] = uint(radiance.g * w * SURFEL_PIXEL_SCALE + 0.5);
-            values[2] = uint(radiance.b * w * SURFEL_PIXEL_SCALE + 0.5);
-            values[3] = uint(w * SURFEL_PIXEL_COUNT_SCALE + 0.5);
-            values[4] = uint(l * l * w * SURFEL_PIXEL_L2_SCALE + 0.5);
-            values[5] = uint(int(round(sh.x)));
-            values[6] = uint(int(round(sh.y)));
-            values[7] = uint(int(round(sh.z)));
-            values[8] = uint(int(round(sh.w)));
-            const uint id = targets[k];
-            uint slot = (id * 2654435761u) >> (32u - TABLE_BITS);
-            bool stored = false;
-            for (uint probe = 0u; probe < TABLE_PROBES; probe++) {
-                const uint prev = atomicCompSwap(s_key[slot], TABLE_EMPTY, id);
-                if (prev == TABLE_EMPTY || prev == id) {
-                    for (uint c = 0u; c < SURFEL_PIXEL_STRIDE; c++) {
-                        if (values[c] != 0u) atomicAdd(s_value[slot * SURFEL_PIXEL_STRIDE + c], values[c]);
-                    }
-                    stored = true;
-                    break;
-                }
-                slot = (slot + 1u) & (TABLE_SIZE - 1u);
-            }
-            if (!stored) accumulate(id * SURFEL_PIXEL_STRIDE, values);
-        }
-    }
-    barrier();
-
-    for (uint i = local; i < TABLE_SIZE; i += GROUP_SIZE) {
-        const uint id = s_key[i];
-        if (id == TABLE_EMPTY) continue;
-        const uint base = id * SURFEL_PIXEL_STRIDE;
-        for (uint c = 0u; c < SURFEL_PIXEL_STRIDE; c++) {
-            const uint v = s_value[i * SURFEL_PIXEL_STRIDE + c];
-            if (v != 0u) atomicAdd(pc.accum.data[base + c], v);
-        }
+    const float l = surfel_luminance(radiance);
+    for (uint k = 0u; k < target_count; k++) {
+        const float w = weights[k];
+        const uint base = targets[k] * SURFEL_PIXEL_STRIDE;
+        atomicAdd(pc.accum.data[base], uint(radiance.r * w * SURFEL_PIXEL_SCALE + 0.5));
+        atomicAdd(pc.accum.data[base + 1u], uint(radiance.g * w * SURFEL_PIXEL_SCALE + 0.5));
+        atomicAdd(pc.accum.data[base + 2u], uint(radiance.b * w * SURFEL_PIXEL_SCALE + 0.5));
+        atomicAdd(pc.accum.data[base + 3u], uint(w * SURFEL_PIXEL_COUNT_SCALE + 0.5));
+        atomicAdd(pc.accum.data[base + 4u], uint(l * l * w * SURFEL_PIXEL_L2_SCALE + 0.5));
+        const vec4 sh = surfel_sh_sample(l, dir, normal) * w * SURFEL_PIXEL_SH_SCALE;
+        atomicAdd(pc.accum.data[base + 5u], uint(int(round(sh.x))));
+        atomicAdd(pc.accum.data[base + 6u], uint(int(round(sh.y))));
+        atomicAdd(pc.accum.data[base + 7u], uint(int(round(sh.z))));
+        atomicAdd(pc.accum.data[base + 8u], uint(int(round(sh.w))));
     }
 }

@@ -67,6 +67,8 @@ void settings_apply_path(const UserSettings& p_settings, SceneRenderPath& r_path
     r_path.surfels.long_rays = lighting == 2 || lighting >= 4;
     r_path.surfels.pixel_stride_x = lighting >= 3 ? 2u : 4u;
     r_path.surfels.pixel_stride_y = lighting >= 5 ? 1u : lighting >= 3 ? 2u : 4u;
+    r_path.surfels.gi_filter_count = lighting >= 5 ? 4u : lighting >= 3 || !r_path.surfels.pixel_rays ? 3u : 2u;
+    r_path.surfels.ray_budget_scale = lighting >= 5 || !r_path.surfels.pixel_rays ? 1.0f : lighting < 3 ? 0.5f : 0.75f;
 }
 
 }

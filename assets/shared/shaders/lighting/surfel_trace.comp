@@ -41,6 +41,7 @@ layout(push_constant, scalar) uniform Push {
     uint depth_index;
     uint shadow_sampler_index;
     uint cascade_index[3];
+    uint frame;
 } pc;
 
 #include "sdf/scene_trace.glsl"
@@ -62,7 +63,7 @@ void main() {
     const vec3 normal = s.normal_valid.xyz;
     vec4 history = pc.irradiance.data[index];
     if (!finite(history)) history = vec4(0.0);
-    const vec3 dir = surfel_ray_dir(index, normal, history.w, r);
+    const vec3 dir = surfel_ray_dir(index, normal, pc.frame, r);
     const vec3 origin = position + normal * max(RAY_OFFSET_MIN, s.position_radius.w * RAY_OFFSET_RADIUS);
     Vertex x;
     vec3 radiance = vec3(0.0);

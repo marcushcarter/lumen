@@ -62,9 +62,7 @@ void main() {
     const vec3 normal = s.normal_valid.xyz;
     vec4 history = pc.irradiance.data[index];
     if (!finite(history)) history = vec4(0.0);
-    const vec2 jitter = vec2(float(surfel_hash(index * 7919u) & 0xFFFFu), float(surfel_hash(index * 104729u + 1u) & 0xFFFFu)) / 65536.0;
-    const vec2 u = fract(jitter + R2 * (max(history.w, 0.0) + float(r)));
-    const vec3 dir = cosine_dir(normal, u.x, u.y);
+    const vec3 dir = surfel_ray_dir(index, normal, history.w, r);
     const vec3 origin = position + normal * max(RAY_OFFSET_MIN, s.position_radius.w * RAY_OFFSET_RADIUS);
     Vertex x;
     vec3 radiance = vec3(0.0);

@@ -36,7 +36,8 @@ const float SURFEL_SHARE_SCALE = 256.0;
 uint surfel_range_count(uint p_range) {
     return (p_range >> SURFEL_RANGE_OFFSET_BITS) & ((1u << SURFEL_RAY_COUNT_BITS) - 1u);
 }
-const uint SURFEL_PIXEL_STRIDE = 5u;
+const uint SURFEL_PIXEL_STRIDE = 9u;
+const float SURFEL_PIXEL_SH_SCALE = 256.0;
 const float SURFEL_PIXEL_SCALE = 1024.0;
 const float SURFEL_PIXEL_COUNT_SCALE = 1024.0;
 const float SURFEL_PIXEL_L2_SCALE = 256.0;
@@ -201,6 +202,43 @@ uint surfel_hash(uint p_x) {
     p_x *= 0x846ca68bu;
     p_x ^= p_x >> 16u;
     return p_x;
+}
+
+const float SURFEL_PI = 3.14159265359;
+const vec2 SURFEL_R2 = vec2(0.7548776662, 0.5698402910);
+const float SURFEL_SH_Y0 = 0.282095;
+const float SURFEL_SH_Y1 = 0.488603;
+const float SURFEL_SH_E0 = 0.886227;
+const float SURFEL_SH_E1 = 1.023327;
+const float SURFEL_SH_COS_MIN = 0.1;
+const float SURFEL_SH_RATIO_MAX = 2.0;
+
+vec3 surfel_cosine_dir(vec3 p_n, float p_u, float p_v) {
+    const float r = sqrt(p_u);
+    const float phi = 2.0 * SURFEL_PI * p_v;
+    const vec3 up = abs(p_n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    const vec3 t = normalize(cross(up, p_n));
+    const vec3 b = cross(p_n, t);
+    return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + p_n * sqrt(max(1.0 - p_u, 0.0)));
+}
+
+vec3 surfel_ray_dir(uint p_index, vec3 p_normal, float p_samples, uint p_ray) {
+    const vec2 jitter = vec2(float(surfel_hash(p_index * 7919u) & 0xFFFFu), float(surfel_hash(p_index * 104729u + 1u) & 0xFFFFu)) / 65536.0;
+    const vec2 u = fract(jitter + SURFEL_R2 * (max(p_samples, 0.0) + float(p_ray)));
+    return surfel_cosine_dir(p_normal, u.x, u.y);
+}
+
+vec4 surfel_sh_sample(float p_luminance, vec3 p_dir, vec3 p_normal) {
+    const float w = SURFEL_PI / max(dot(p_dir, p_normal), SURFEL_SH_COS_MIN);
+    return vec4(p_luminance * SURFEL_SH_Y0 * w, p_luminance * SURFEL_SH_Y1 * w * p_dir);
+}
+
+float surfel_sh_ratio(vec4 p_sh, vec3 p_normal, vec3 p_surfel_normal) {
+    if (p_sh.x <= 1e-6 || any(isnan(p_sh)) || any(isinf(p_sh))) return 1.0;
+    const float base = SURFEL_SH_E0 * p_sh.x + SURFEL_SH_E1 * dot(p_sh.yzw, p_surfel_normal);
+    if (base <= 1e-6) return 1.0;
+    const float e = SURFEL_SH_E0 * p_sh.x + SURFEL_SH_E1 * dot(p_sh.yzw, p_normal);
+    return clamp(e / base, 0.0, SURFEL_SH_RATIO_MAX);
 }
 
 vec3 surfel_pixel_position(mat4 p_inv_view_proj, uvec2 p_pixel, uvec2 p_size, float p_depth) {

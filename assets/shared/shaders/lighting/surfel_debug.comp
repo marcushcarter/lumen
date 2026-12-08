@@ -75,11 +75,11 @@ void main() {
     vec3 normal = vec3(0.0, 1.0, 0.0);
     bool skinned = false;
     if (inside) {
-        depth = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], ivec2(p), 0).r;
-        if (pc.surface_index != 0xFFFFFFFFu) skinned = (gbuffer_unpack_bits(texelFetch(u_textures[nonuniformEXT(pc.surface_index)], ivec2(p), 0).w) & GB_FLAG_SKINNED) != 0u;
+        depth = texelFetch(u_textures[pc.depth_index], ivec2(p), 0).r;
+        if (pc.surface_index != 0xFFFFFFFFu) skinned = (gbuffer_unpack_bits(texelFetch(u_textures[pc.surface_index], ivec2(p), 0).w) & GB_FLAG_SKINNED) != 0u;
         if (depth != 0.0) {
             position = surfel_pixel_position(pc.camera.inv_view_proj, p, pc.size, depth);
-            normal = surfel_depth_normal(pc.depth_index, pc.camera.inv_view_proj, pc.camera.position.xyz, p, pc.size, position, gbuffer_decode_normal(texelFetch(u_textures[nonuniformEXT(pc.normal_index)], ivec2(p), 0).rg));
+            normal = surfel_depth_normal(pc.depth_index, pc.camera.inv_view_proj, pc.camera.position.xyz, p, pc.size, position, gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], ivec2(p), 0).rg));
         }
     }
 
@@ -118,7 +118,7 @@ void main() {
         color = OTHER_GEOMETRY;
         if (pc.mode == MODE_RTGI_RAYS) {
             if (pc.ray_debug_index != 0xFFFFFFFFu) {
-                const vec3 c = texelFetch(u_textures[nonuniformEXT(pc.ray_debug_index)], ivec2(p), 0).rgb;
+                const vec3 c = texelFetch(u_textures[pc.ray_debug_index], ivec2(p), 0).rgb;
                 color = c / (1.0 + c);
             }
         } else if (pc.mode == MODE_BLENDED) {
@@ -141,5 +141,5 @@ void main() {
             else color = hash_color(hash2(best, 0x53u));
         }
     }
-    imageStore(u_storage_rgba16f[nonuniformEXT(pc.out_slot)], ivec2(p), vec4(color, 1.0));
+    imageStore(u_storage_rgba16f[pc.out_slot], ivec2(p), vec4(color, 1.0));
 }

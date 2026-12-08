@@ -1,0 +1,67 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/gbuffer.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+#include "lighting/surfel_gi_guide.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    uint in_index;
+    uint raw_index;
+    uint position_index;
+    uint out_slot;
+    uint step;
+    uint final_pass;
+    ivec2 half_size;
+} pc;
+
+const float KERNEL[3] = float[3](0.375, 0.25, 0.0625);
+const float PLANE_TOLERANCE = 0.02;
+const float PLANE_MIN = 0.02;
+
+void main() {
+    const ivec2 h = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(h, pc.half_size))) return;
+    const vec4 center = texelFetch(u_textures[pc.in_index], h, 0);
+    const vec4 guide = texelFetch(u_textures[pc.position_index], h, 0);
+    if (guide.w <= 0.0) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(0.0));
+        return;
+    }
+    const float dist = texelFetch(u_textures[pc.raw_index], h, 0).a;
+    const vec3 n = surfel_gi_guide_normal(guide.w);
+    const float inv_tolerance = 1.0 / (PLANE_MIN + PLANE_TOLERANCE * dist);
+    const float plane = dot(n, guide.xyz);
+    const int step = max(int(pc.step), 1);
+    vec3 sum = vec3(0.0);
+    float wsum = 0.0;
+    for (int y = -2; y <= 2; y++) {
+        const int ty = h.y + y * step;
+        if (ty < 0 || ty >= pc.half_size.y) continue;
+        const float ky = KERNEL[abs(y)];
+        for (int x = -2; x <= 2; x++) {
+            const ivec2 t = ivec2(h.x + x * step, ty);
+            if (t.x < 0 || t.x >= pc.half_size.x) continue;
+            const vec4 tg = texelFetch(u_textures[pc.position_index], t, 0);
+            if (tg.w <= 0.0) continue;
+            float wn = max(dot(n, surfel_gi_guide_normal(tg.w)), 0.0);
+            wn *= wn;
+            wn *= wn;
+            wn *= wn;
+            wn *= wn;
+            const float w = KERNEL[abs(x)] * ky * wn * exp(-abs(dot(n, tg.xyz) - plane) * inv_tolerance);
+            sum += texelFetch(u_textures[pc.in_index], t, 0).rgb * w;
+            wsum += w;
+        }
+    }
+    const vec3 filtered = wsum > 1e-5 ? sum / wsum : center.rgb;
+    imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(filtered, pc.final_pass != 0u ? dist : center.a));
+}

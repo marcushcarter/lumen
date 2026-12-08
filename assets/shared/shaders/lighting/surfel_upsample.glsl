@@ -3,7 +3,7 @@
 
 bool surfel_upsample(uint p_gi_index, ivec2 p_pixel, float p_distance, out vec3 r_irradiance) {
     r_irradiance = vec3(0.0);
-    const ivec2 half_size = textureSize(u_textures[nonuniformEXT(p_gi_index)], 0);
+    const ivec2 half_size = textureSize(u_textures[p_gi_index], 0);
     const vec2 f = vec2(p_pixel) * 0.5;
     const ivec2 base = ivec2(floor(f));
     const vec2 t = f - vec2(base);
@@ -13,7 +13,7 @@ bool surfel_upsample(uint p_gi_index, ivec2 p_pixel, float p_distance, out vec3 
     float nearest_gap = 1e30;
     for (int k = 0; k < 4; k++) {
         const ivec2 o = ivec2(k & 1, k >> 1);
-        const vec4 v = texelFetch(u_textures[nonuniformEXT(p_gi_index)], clamp(base + o, ivec2(0), half_size - 1), 0);
+        const vec4 v = texelFetch(u_textures[p_gi_index], clamp(base + o, ivec2(0), half_size - 1), 0);
         if (v.a <= 0.0) continue;
         const float gap = abs(v.a - p_distance);
         if (gap < nearest_gap) {

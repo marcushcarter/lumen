@@ -3,7 +3,7 @@
 
 vec3 surfel_depth_position(uint p_depth_index, mat4 p_inv_view_proj, ivec2 p_pixel, uvec2 p_size, out bool r_valid) {
     const ivec2 c = clamp(p_pixel, ivec2(0), ivec2(p_size) - 1);
-    const float depth = texelFetch(u_textures[nonuniformEXT(p_depth_index)], c, 0).r;
+    const float depth = texelFetch(u_textures[p_depth_index], c, 0).r;
     r_valid = depth != 0.0;
     return surfel_pixel_position(p_inv_view_proj, uvec2(c), p_size, depth);
 }
@@ -37,7 +37,7 @@ bool surfel_depth_occluded(uint p_depth_index, mat4 p_view_proj, mat4 p_inv_view
     const vec2 ndc = clip.xy / clip.w;
     const vec2 uv = ndc * 0.5 + 0.5;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return false;
-    const float depth = texelFetch(u_textures[nonuniformEXT(p_depth_index)], ivec2(min(uvec2(uv * vec2(p_size)), p_size - 1u)), 0).r;
+    const float depth = texelFetch(u_textures[p_depth_index], ivec2(min(uvec2(uv * vec2(p_size)), p_size - 1u)), 0).r;
     if (depth == 0.0) return false;
     const vec4 h = p_inv_view_proj * vec4(ndc, depth, 1.0);
     const float d = distance(p_eye, m);

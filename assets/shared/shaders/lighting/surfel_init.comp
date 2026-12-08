@@ -20,5 +20,6 @@ void main() {
     pc.anchors.data[i].radius = 0.0;
     pc.irradiance.data[i] = vec4(0.0);
     pc.moments.data[i] = vec4(0.0);
+    pc.moments.data[SURFEL_CAPACITY + i] = vec4(0.0);
     pc.pool.free_list[i] = SURFEL_CAPACITY - 1u - i;
 }

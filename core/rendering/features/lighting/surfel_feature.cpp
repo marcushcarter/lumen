@@ -5,6 +5,7 @@
 #include <bit>
 #include <chrono>
 #include <cstring>
+#include <string>
 
 namespace lumen {
 
@@ -13,6 +14,22 @@ static constexpr VkAccessFlags2 STORAGE_READ = VK_ACCESS_2_SHADER_STORAGE_READ_B
 static constexpr VkAccessFlags2 STORAGE_RW = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
 
 static constexpr const char* CASCADE_IMAGES[3] = { "SunCascade0", "SunCascade1", "SunCascade2" };
+static constexpr const char* GI_HISTORY_NAMES[2] = { "Surfel_GIHistory", "Surfel_GIHistoryPrev" };
+static constexpr const char* GI_POSITION_NAMES[2] = { "Surfel_GIPosition", "Surfel_GIPositionPrev" };
+static constexpr const char* GI_FILTER_IN[4] = { "Surfel_GIHistory", "Surfel_GIFilterA", "Surfel_GIFilterB", "Surfel_GIFilterC" };
+static constexpr const char* GI_FILTER_OUT[4] = { "Surfel_GIFilterA", "Surfel_GIFilterB", "Surfel_GIFilterC", "Surfel_GI" };
+static constexpr uint32_t GI_FILTER_STEPS[4] = { 1, 2, 4, 8 };
+
+static drivers::DeviceDriverVulkan::ImageCreateInfo _half_image(const char* p_name)
+{
+    drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
+    ci.name = p_name;
+    ci.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    ci.width_scale = 0.5f;
+    ci.height_scale = 0.5f;
+    return ci;
+}
 
 static void _read_image(RenderGraph::Builder& b, const char* p_name)
 {
@@ -361,22 +378,25 @@ void SurfelFeature::_create_passes()
         if (pixel_active) b.read_buffer("SurfelPixelAccum", COMPUTE, STORAGE_READ);
         b.read_buffer("SurfelRays", COMPUTE, STORAGE_READ);
         b.read_buffer("SurfelRayRanges", COMPUTE, STORAGE_READ);
+        b.read_buffer("Surfels", COMPUTE, STORAGE_READ);
         b.write_buffer("SurfelIrradiance", COMPUTE, STORAGE_RW);
         b.write_buffer("SurfelMoments", COMPUTE, STORAGE_RW);
     };
     integrate_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto* rays = cl.graph->buffer("SurfelRays");
         auto* ranges = cl.graph->buffer("SurfelRayRanges");
-        if (!rays || !ranges) return;
+        auto* surfels = cl.graph->buffer("Surfels");
+        if (!rays || !ranges || !surfels) return;
         struct Push {
             VkDeviceAddress irradiance;
             VkDeviceAddress moments;
             VkDeviceAddress rays;
             VkDeviceAddress ranges;
             VkDeviceAddress pixels;
+            VkDeviceAddress surfels;
             uint32_t pixel_enabled;
             float history_frames;
-        } pc{ irradiance.device_address, moments.device_address, rays->device_address, ranges->device_address, 0, 0u, (pixel_active ? FADE_SECONDS : CACHE_FADE_SECONDS) / frame_seconds };
+        } pc{ irradiance.device_address, moments.device_address, rays->device_address, ranges->device_address, 0, surfels->device_address, 0u, (pixel_active ? FADE_SECONDS : CACHE_FADE_SECONDS) / frame_seconds };
         if (auto* pixels = pixel_active ? cl.graph->buffer("SurfelPixelAccum") : nullptr) {
             pc.pixels = pixels->device_address;
             pc.pixel_enabled = 1u;
@@ -488,26 +508,22 @@ void SurfelFeature::_create_passes()
 
     resolve_pass.name = "SurfelResolve";
     resolve_pass.category = PASS_CATEGORY_GI;
-    resolve_pass.setup = [](RenderGraph::Builder& b) {
-        drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
-        ci.name = "Surfel_GI";
-        ci.format = VK_FORMAT_R16G16B16A16_SFLOAT;
-        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        ci.width_scale = 0.5f;
-        ci.height_scale = 0.5f;
-        b.create_image("Surfel_GI", ci);
+    resolve_pass.setup = [this](RenderGraph::Builder& b) {
+        const char* out_name = denoise ? "Surfel_GIRaw" : "Surfel_GI";
+        b.create_image(out_name, _half_image(out_name));
         for (const char* name : { "G_Depth", "G_Normal" }) _read_image(b, name);
         if (b.graph->image_resource("G_Surface")) _read_image(b, "G_Surface");
         b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Surfels", COMPUTE, STORAGE_READ);
         b.read_buffer("SurfelTiles", COMPUTE, STORAGE_READ);
         b.read_buffer("SurfelShared", COMPUTE, STORAGE_READ);
-        b.write_image("Surfel_GI", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.read_buffer("SurfelMoments", COMPUTE, STORAGE_READ);
+        b.write_image(out_name, VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     resolve_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto* depth = cl.graph->image("G_Depth");
         auto* normal = cl.graph->image("G_Normal");
-        auto* out = cl.graph->image("Surfel_GI");
+        auto* out = cl.graph->image(denoise ? "Surfel_GIRaw" : "Surfel_GI");
         auto* camera = cl.graph->buffer("Camera");
         auto* surfels = cl.graph->buffer("Surfels");
         auto* tiles = cl.graph->buffer("SurfelTiles");
@@ -518,6 +534,7 @@ void SurfelFeature::_create_passes()
             VkDeviceAddress surfels;
             VkDeviceAddress tiles;
             VkDeviceAddress irradiance;
+            VkDeviceAddress moments;
             uint32_t depth_index;
             uint32_t normal_index;
             uint32_t surface_index;
@@ -526,13 +543,85 @@ void SurfelFeature::_create_passes()
             uint32_t half_size[2];
             uint32_t tiles_x;
             uint32_t tile_count;
-        } pc{ camera->device_address, surfels->device_address, tiles->device_address, shared->device_address, depth->bindless_sampled, normal->bindless_sampled, UINT32_MAX, out->bindless_storage, { depth->extent.width, depth->extent.height }, { out->extent.width, out->extent.height }, tiles_x, tiles_x * tiles_y };
+        } pc{ camera->device_address, surfels->device_address, tiles->device_address, shared->device_address, moments.device_address, depth->bindless_sampled, normal->bindless_sampled, UINT32_MAX, out->bindless_storage, { depth->extent.width, depth->extent.height }, { out->extent.width, out->extent.height }, tiles_x, tiles_x * tiles_y };
         if (auto* surface = cl.graph->image("G_Surface")) pc.surface_index = surface->bindless_sampled;
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         cl.dd->command_bind_pipeline(cl.cmd, resolve_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
         cl.dispatch("Surfel resolve", (out->extent.width + 7) / 8, (out->extent.height + 7) / 8);
     };
+
+    gi_temporal_pass.name = "SurfelGiTemporal";
+    gi_temporal_pass.category = PASS_CATEGORY_GI;
+    gi_temporal_pass.setup = [](RenderGraph::Builder& b) {
+        for (const char* name : { "Surfel_GIRaw", "G_Depth", "G_Motion", "G_Normal", GI_HISTORY_NAMES[1], GI_POSITION_NAMES[1] }) _read_image(b, name);
+        b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+        b.write_image(GI_HISTORY_NAMES[0], VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.write_image(GI_POSITION_NAMES[0], VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    };
+    gi_temporal_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* raw = cl.graph->image("Surfel_GIRaw");
+        auto* depth = cl.graph->image("G_Depth");
+        auto* motion = cl.graph->image("G_Motion");
+        auto* normal = cl.graph->image("G_Normal");
+        auto* prev_history = cl.graph->image(GI_HISTORY_NAMES[1]);
+        auto* prev_position = cl.graph->image(GI_POSITION_NAMES[1]);
+        auto* history = cl.graph->image(GI_HISTORY_NAMES[0]);
+        auto* position = cl.graph->image(GI_POSITION_NAMES[0]);
+        auto* camera = cl.graph->buffer("Camera");
+        if (!raw || !depth || !motion || !normal || !prev_history || !prev_position || !history || !position || !camera) return;
+        struct Push {
+            VkDeviceAddress camera;
+            uint32_t raw_index;
+            uint32_t depth_index;
+            uint32_t motion_index;
+            uint32_t normal_index;
+            uint32_t prev_history_index;
+            uint32_t prev_position_index;
+            uint32_t history_slot;
+            uint32_t position_slot;
+            uint32_t history_valid;
+            uint32_t size[2];
+            uint32_t half_size[2];
+            float frames_max;
+        } pc{ camera->device_address, raw->bindless_sampled, depth->bindless_sampled, motion->bindless_sampled, normal->bindless_sampled, prev_history->bindless_sampled, prev_position->bindless_sampled, history->bindless_storage, position->bindless_storage, (gi_valid && ctx->frame->hiz_history_valid) ? 1u : 0u, { depth->extent.width, depth->extent.height }, { std::min(raw->extent.width, history->extent.width), std::min(raw->extent.height, history->extent.height) }, GI_FRAMES_MAX };
+        static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
+        cl.dd->command_bind_pipeline(cl.cmd, gi_temporal_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("Surfel GI temporal", (pc.half_size[0] + 7) / 8, (pc.half_size[1] + 7) / 8);
+        gi_written = true;
+    };
+
+    for (uint32_t i = 0; i < GI_FILTER_PASSES; i++) {
+        RenderGraph::Pass& pass = gi_filter_passes[i];
+        pass.name = std::string("SurfelGiFilter") + std::to_string(i);
+        pass.category = PASS_CATEGORY_GI;
+        pass.setup = [i](RenderGraph::Builder& b) {
+            b.create_image(GI_FILTER_OUT[i], _half_image(GI_FILTER_OUT[i]));
+            for (const char* name : { GI_FILTER_IN[i], "Surfel_GIRaw", GI_POSITION_NAMES[0] }) _read_image(b, name);
+            b.write_image(GI_FILTER_OUT[i], VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        };
+        pass.execute = [this, i](RenderGraph::CommandList& cl) {
+            auto* in = cl.graph->image(GI_FILTER_IN[i]);
+            auto* raw = cl.graph->image("Surfel_GIRaw");
+            auto* position = cl.graph->image(GI_POSITION_NAMES[0]);
+            auto* out = cl.graph->image(GI_FILTER_OUT[i]);
+            if (!in || !raw || !position || !out) return;
+            struct Push {
+                uint32_t in_index;
+                uint32_t raw_index;
+                uint32_t position_index;
+                uint32_t out_slot;
+                uint32_t step;
+                uint32_t final_pass;
+                uint32_t half_size[2];
+            } pc{ in->bindless_sampled, raw->bindless_sampled, position->bindless_sampled, out->bindless_storage, GI_FILTER_STEPS[i], i + 1 == GI_FILTER_PASSES ? 1u : 0u, { std::min({ in->extent.width, raw->extent.width, out->extent.width, position->extent.width }), std::min({ in->extent.height, raw->extent.height, out->extent.height, position->extent.height }) } };
+            static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
+            cl.dd->command_bind_pipeline(cl.cmd, gi_filter_pipe);
+            cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+            cl.dispatch("Surfel GI filter", (pc.half_size[0] + 7) / 8, (pc.half_size[1] + 7) / 8);
+        };
+    }
 
     debug_pass.name = "SurfelDebug";
     debug_pass.category = PASS_CATEGORY_GI;
@@ -656,7 +745,7 @@ Error SurfelFeature::create_resources()
     LUMEN_ERR_FAIL_COND_V(!pool.buffer, Error::FAILED);
     irradiance = ctx->dd->buffer_create(_device_buffer(IRRADIANCE_SIZE, "SurfelIrradiance"));
     LUMEN_ERR_FAIL_COND_V(!irradiance.buffer, Error::FAILED);
-    moments = ctx->dd->buffer_create(_device_buffer(IRRADIANCE_SIZE, "SurfelMoments"));
+    moments = ctx->dd->buffer_create(_device_buffer(MOMENTS_SIZE, "SurfelMoments"));
     LUMEN_ERR_FAIL_COND_V(!moments.buffer, Error::FAILED);
     drivers::DeviceDriverVulkan::SamplerCreateInfo sampler_ci{};
     sampler_ci.filter = VK_FILTER_LINEAR;
@@ -686,12 +775,14 @@ Error SurfelFeature::create_pipelines()
     integrate_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_INTEGRATE_COMP", "lighting/surfel_integrate.comp");
     resolve_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_RESOLVE_COMP", "lighting/surfel_resolve.comp");
     share_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_SHARE_COMP", "lighting/surfel_share.comp");
+    gi_temporal_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_GI_TEMPORAL_COMP", "lighting/surfel_gi_temporal.comp");
+    gi_filter_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_GI_FILTER_COMP", "lighting/surfel_gi_filter.comp");
     return Error::OK;
 }
 
 void SurfelFeature::destroy_resources()
 {
-    for (drivers::DeviceDriverVulkan::Pipeline* p : { &init_pipe, &update_pipe, &spawn_pipe, &bin_pipe, &scan_pipe, &debug_pipe, &trace_pipe, &resolve_pipe, &share_pipe, &rays_pipe, &integrate_pipe, &pixel_pipe }) {
+    for (drivers::DeviceDriverVulkan::Pipeline* p : { &init_pipe, &update_pipe, &spawn_pipe, &bin_pipe, &scan_pipe, &debug_pipe, &trace_pipe, &resolve_pipe, &share_pipe, &rays_pipe, &integrate_pipe, &pixel_pipe, &gi_temporal_pipe, &gi_filter_pipe }) {
         if (p->pipeline) ctx->dd->pipeline_free(*p);
         *p = {};
     }
@@ -704,6 +795,14 @@ void SurfelFeature::destroy_resources()
     for (drivers::DeviceDriverVulkan::Buffer& b : entity_buffers) {
         if (b.buffer) ctx->dd->buffer_free(b);
     }
+    _collect(0, true);
+    for (uint32_t i = 0; i < 2; i++) {
+        for (drivers::DeviceDriverVulkan::Image* img : { &gi_history[i], &gi_position[i] }) {
+            if (img->image) ctx->dd->image_free(*img);
+            *img = {};
+        }
+    }
+    gi_written = gi_valid = false;
     entity_buffers.clear();
     entity_table.clear();
     dynamic_entities.clear();
@@ -757,8 +856,64 @@ void SurfelFeature::build(RenderGraph& g)
     }
     g.add(&spawn_pass);
     g.add(&share_pass);
+    _collect(g.epoch, false);
+    denoise = g.image_resource("G_Motion") && gi_temporal_pipe.pipeline && gi_filter_pipe.pipeline;
+    if (denoise) {
+        _gi_histories_fit(g);
+        denoise = gi_history[0].image && gi_position[0].image;
+    }
+    gi_valid = denoise && gi_written;
+    gi_written = false;
     g.add(&resolve_pass);
+    if (denoise) {
+        gi_parity ^= 1u;
+        for (uint32_t i = 0; i < 2; i++) {
+            const uint32_t slot = gi_parity ^ i;
+            g.import_image(GI_HISTORY_NAMES[i], &gi_history[slot], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
+            g.import_image(GI_POSITION_NAMES[i], &gi_position[slot], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
+        }
+        g.add(&gi_temporal_pass);
+        for (RenderGraph::Pass& pass : gi_filter_passes) g.add(&pass);
+    }
     if (f->surfel_view) g.add(&debug_pass);
+}
+
+void SurfelFeature::_gi_histories_fit(RenderGraph& g)
+{
+    const uint32_t w = (g.width + 1) / 2;
+    const uint32_t h = (g.height + 1) / 2;
+    if (gi_history[0].image && gi_history[0].extent.width == w && gi_history[0].extent.height == h) return;
+    auto make = [&](drivers::DeviceDriverVulkan::Image& r_img, const char* p_name, VkFormat p_format) {
+        if (r_img.image) retired.emplace_back(g.epoch, std::move(r_img));
+        r_img = {};
+        drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
+        ci.name = p_name;
+        ci.format = p_format;
+        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        ci.sizing = drivers::DeviceDriverVulkan::ImageCreateInfo::Sizing::FIXED;
+        ci.fixed_width = w;
+        ci.fixed_height = h;
+        ci.pool = ctx->dd->image_persistent_pool;
+        r_img = ctx->dd->image_create_dedicated(ci, { w, h });
+    };
+    for (uint32_t i = 0; i < 2; i++) {
+        make(gi_history[i], "surfel_gi_history", VK_FORMAT_R16G16B16A16_SFLOAT);
+        make(gi_position[i], "surfel_gi_position", VK_FORMAT_R32G32B32A32_SFLOAT);
+    }
+    gi_written = gi_valid = false;
+}
+
+void SurfelFeature::_collect(uint64_t p_epoch, bool p_all)
+{
+    for (size_t i = 0; i < retired.size();) {
+        if (p_all || p_epoch >= retired[i].first + ctx->graph->frame_count) {
+            ctx->dd->image_free(retired[i].second);
+            retired[i] = std::move(retired.back());
+            retired.pop_back();
+        } else {
+            ++i;
+        }
+    }
 }
 
 }

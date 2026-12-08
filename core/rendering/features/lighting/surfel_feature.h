@@ -2,6 +2,7 @@
 #include <core/rendering/features/feature.h>
 #include <drivers/vulkan/device_driver_vulkan.h>
 #include <chrono>
+#include <utility>
 #include <vector>
 
 namespace lumen { struct GlobalSdfFeature; }
@@ -22,10 +23,13 @@ struct SurfelFeature : Feature
     static constexpr VkDeviceSize POOL_SIZE = (VkDeviceSize)(CAPACITY + 4) * sizeof(uint32_t);
     static constexpr VkDeviceSize IRRADIANCE_SIZE = (VkDeviceSize)CAPACITY * 16;
     static constexpr uint32_t RAY_CAPACITY = 16384;
-    static constexpr float RAY_BUDGET = 2048.0f;
-    static constexpr float CACHE_RAY_BUDGET = 6144.0f;
+    static constexpr float RAY_BUDGET = 4096.0f;
+    static constexpr float CACHE_RAY_BUDGET = 8192.0f;
+    static constexpr float GI_FRAMES_MAX = 16.0f;
+    static constexpr uint32_t GI_FILTER_PASSES = 4;
     static constexpr VkDeviceSize RAYS_SIZE = 16 + (VkDeviceSize)RAY_CAPACITY * (sizeof(uint32_t) + 16);
-    static constexpr VkDeviceSize PIXEL_ACCUM_SIZE = (VkDeviceSize)CAPACITY * 5 * sizeof(uint32_t);
+    static constexpr VkDeviceSize PIXEL_ACCUM_SIZE = (VkDeviceSize)CAPACITY * 9 * sizeof(uint32_t);
+    static constexpr VkDeviceSize MOMENTS_SIZE = IRRADIANCE_SIZE * 2;
     static constexpr uint32_t VIEW_RTGI_RAYS = 5;
     static constexpr VkDeviceSize RECTS_SIZE = (VkDeviceSize)CAPACITY * sizeof(uint32_t);
     static constexpr uint32_t AMBIENT_SIZE = 24;
@@ -44,6 +48,8 @@ struct SurfelFeature : Feature
     RenderGraph::Pass share_pass;
     RenderGraph::Pass resolve_pass;
     RenderGraph::Pass debug_pass;
+    RenderGraph::Pass gi_temporal_pass;
+    RenderGraph::Pass gi_filter_passes[GI_FILTER_PASSES];
     drivers::DeviceDriverVulkan::Pipeline init_pipe;
     drivers::DeviceDriverVulkan::Pipeline update_pipe;
     drivers::DeviceDriverVulkan::Pipeline spawn_pipe;
@@ -56,6 +62,15 @@ struct SurfelFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline integrate_pipe;
     drivers::DeviceDriverVulkan::Pipeline share_pipe;
     drivers::DeviceDriverVulkan::Pipeline resolve_pipe;
+    drivers::DeviceDriverVulkan::Pipeline gi_temporal_pipe;
+    drivers::DeviceDriverVulkan::Pipeline gi_filter_pipe;
+    drivers::DeviceDriverVulkan::Image gi_history[2];
+    drivers::DeviceDriverVulkan::Image gi_position[2];
+    std::vector<std::pair<uint64_t, drivers::DeviceDriverVulkan::Image>> retired;
+    uint32_t gi_parity = 0;
+    bool gi_written = false;
+    bool gi_valid = false;
+    bool denoise = false;
     drivers::DeviceDriverVulkan::Buffer anchors;
     drivers::DeviceDriverVulkan::Buffer pool;
     drivers::DeviceDriverVulkan::Buffer irradiance;
@@ -86,6 +101,8 @@ struct SurfelFeature : Feature
     bool ray_debug = false;
 
     void _create_passes();
+    void _gi_histories_fit(RenderGraph& g);
+    void _collect(uint64_t p_epoch, bool p_all);
     bool _upload_entities(uint32_t p_slot);
 
     Error create_resources() override;

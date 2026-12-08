@@ -20,6 +20,7 @@ layout(push_constant, scalar) uniform Push {
     SurfelBuffer surfels;
     SurfelTileBuffer tiles;
     SurfelIrradianceBuffer irradiance;
+    SurfelIrradianceBuffer moments;
     uint depth_index;
     uint normal_index;
     uint surface_index;
@@ -38,6 +39,7 @@ const uint THREADS = 64u;
 shared vec4 s_position[THREADS];
 shared vec4 s_normal[THREADS];
 shared vec4 s_irradiance[THREADS];
+shared vec4 s_direction[THREADS];
 
 void main() {
     const uint tile = gl_WorkGroupID.y * pc.tiles_x + gl_WorkGroupID.x;
@@ -54,12 +56,12 @@ void main() {
     bool skinned = false;
     bool metallic = false;
     if (inside) {
-        depth = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], ivec2(p), 0).r;
+        depth = texelFetch(u_textures[pc.depth_index], ivec2(p), 0).r;
         if (depth != 0.0) {
             position = surfel_pixel_position(pc.camera.inv_view_proj, p, pc.size, depth);
-            normal = gbuffer_decode_normal(texelFetch(u_textures[nonuniformEXT(pc.normal_index)], ivec2(p), 0).rg);
+            normal = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], ivec2(p), 0).rg);
             if (pc.surface_index != 0xFFFFFFFFu) {
-                const vec4 surface = texelFetch(u_textures[nonuniformEXT(pc.surface_index)], ivec2(p), 0);
+                const vec4 surface = texelFetch(u_textures[pc.surface_index], ivec2(p), 0);
                 skinned = (gbuffer_unpack_bits(surface.w) & GB_FLAG_SKINNED) != 0u;
                 metallic = surface.y >= SURFEL_METALLIC_MAX;
             }
@@ -81,6 +83,7 @@ void main() {
             s_position[li] = usable ? s.position_radius : vec4(0.0);
             s_normal[li] = s.normal_valid;
             s_irradiance[li] = e;
+            s_direction[li] = pc.moments.data[SURFEL_CAPACITY + index];
         }
         barrier();
         if (shade) {
@@ -89,18 +92,19 @@ void main() {
                 if (s_position[i].w <= 0.0 || surfel_tag_skinned(s_normal[i].w) != skinned) continue;
                 const float wr = surfel_coverage(vec4(s_position[i].xyz, s_position[i].w * RELAXED_RADIUS), s_normal[i].xyz, position, normal);
                 if (wr <= 0.0) continue;
-                relaxed += vec4(s_irradiance[i].rgb * wr, wr);
+                const vec3 directed = s_irradiance[i].rgb * surfel_sh_ratio(s_direction[i], normal, s_normal[i].xyz);
+                relaxed += vec4(directed * wr, wr);
                 const float w = surfel_coverage(s_position[i], s_normal[i].xyz, position, normal);
                 if (w <= 0.0) continue;
                 if (distance(position, s_position[i].xyz) > s_position[i].w * OCCLUSION_MIN && surfel_depth_occluded(pc.depth_index, pc.camera.curr_view_proj, pc.camera.inv_view_proj, pc.camera.position.xyz, pc.size, lifted, s_position[i].xyz + s_normal[i].xyz * OCCLUSION_LIFT)) continue;
-                sum += vec4(s_irradiance[i].rgb * w, w);
+                sum += vec4(directed * w, w);
             }
         }
     }
 
     if (!inside) return;
     if (depth == 0.0) {
-        imageStore(u_storage_rgba16f[nonuniformEXT(pc.out_slot)], ivec2(hp), vec4(0.0));
+        imageStore(u_storage_rgba16f[pc.out_slot], ivec2(hp), vec4(0.0));
         return;
     }
     const float coverage = clamp(sum.w / SURFEL_FULL_WEIGHT, 0.0, 1.0);
@@ -112,5 +116,5 @@ void main() {
         if (near < 1.0) fallback = mix(surfel_ambient(pc.tiles, normal), fallback, near);
         irradiance = sum.w > 0.0 ? mix(fallback, sum.rgb / sum.w, coverage) : fallback;
     }
-    imageStore(u_storage_rgba16f[nonuniformEXT(pc.out_slot)], ivec2(hp), vec4(min(irradiance, vec3(60000.0)), distance(pc.camera.position.xyz, position)));
+    imageStore(u_storage_rgba16f[pc.out_slot], ivec2(hp), vec4(min(irradiance, vec3(60000.0)), distance(pc.camera.position.xyz, position)));
 }

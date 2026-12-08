@@ -55,7 +55,7 @@ bool hit_visible(vec3 p_position) {
     const vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return false;
     const uvec2 p = min(uvec2(uv * vec2(g_size)), g_size - 1u);
-    const float depth = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], ivec2(p), 0).r;
+    const float depth = texelFetch(u_textures[pc.depth_index], ivec2(p), 0).r;
     if (depth == 0.0) return false;
     const float d = distance(p_position, pc.camera.position.xyz);
     return distance(surfel_pixel_position(pc.camera.inv_view_proj, p, g_size, depth), p_position) < VISIBLE_TOLERANCE + d * VISIBLE_TOLERANCE_SLOPE;
@@ -70,7 +70,7 @@ bool cascade_lit(vec3 p_position, vec3 p_normal, out float r_lit) {
         const vec3 s = (pc.direct_light.cascade_view_proj[c] * vec4(p_position + p_normal * params.x, 1.0)).xyz;
         if (max(abs(s.x), abs(s.y)) >= CASCADE_EDGE || s.z >= 1.0) continue;
         const float bias = c == 0u ? params.y : params.y * CASCADE_WIDE_BIAS;
-        r_lit = texture(sampler2DShadow(u_textures[nonuniformEXT(index)], u_shadow_samplers[nonuniformEXT(pc.shadow_sampler_index)]), vec3(s.xy * 0.5 + 0.5, max(s.z, 0.0) - bias));
+        r_lit = texture(sampler2DShadow(u_textures[nonuniformEXT(index)], u_shadow_samplers[pc.shadow_sampler_index]), vec3(s.xy * 0.5 + 0.5, max(s.z, 0.0) - bias));
         return true;
     }
     return false;

@@ -88,7 +88,7 @@ void main() {
             const vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
             if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
                 const uvec2 p = min(uvec2(uv * vec2(pc.size)), pc.size - 1u);
-                const float depth = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], ivec2(p), 0).r;
+                const float depth = texelFetch(u_textures[pc.depth_index], ivec2(p), 0).r;
                 if (depth != 0.0 && distance(surfel_pixel_position(pc.camera.inv_view_proj, p, pc.size, depth), position) < a.radius * 2.0) seen = pc.frame;
             } else {
                 seen = pc.frame;

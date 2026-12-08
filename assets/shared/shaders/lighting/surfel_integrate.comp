@@ -12,6 +12,7 @@ layout(push_constant, scalar) uniform Push {
     SurfelRayBuffer rays;
     SurfelListBuffer ranges;
     SurfelPixelBuffer pixels;
+    SurfelBuffer surfels;
     uint pixel_enabled;
     float history_frames;
 } pc;
@@ -32,6 +33,7 @@ void main() {
     const uint range = pc.ranges.data[index];
     const uint count = surfel_range_count(range);
     vec4 sum = vec4(0.0);
+    vec4 sum_sh = vec4(0.0);
     float sum_l2 = 0.0;
     float pixel_count = 0.0;
     if (pc.pixel_enabled != 0u) {
@@ -40,9 +42,17 @@ void main() {
         if (pixel_count > 0.0) {
             sum = vec4(vec3(float(pc.pixels.data[base]), float(pc.pixels.data[base + 1u]), float(pc.pixels.data[base + 2u])) / SURFEL_PIXEL_SCALE, pixel_count);
             sum_l2 = float(pc.pixels.data[base + 4u]) / SURFEL_PIXEL_L2_SCALE;
+            sum_sh = vec4(float(int(pc.pixels.data[base + 5u])), float(int(pc.pixels.data[base + 6u])), float(int(pc.pixels.data[base + 7u])), float(int(pc.pixels.data[base + 8u]))) / SURFEL_PIXEL_SH_SCALE;
         }
     }
     if (count == 0u && pixel_count == 0.0) return;
+    vec4 history = pc.irradiance.data[index];
+    vec4 moments = pc.moments.data[index];
+    vec4 direction = pc.moments.data[SURFEL_CAPACITY + index];
+    if (!finite(history)) history = vec4(0.0);
+    if (!finite(moments)) moments = vec4(history.rgb, 0.0);
+    if (!finite(direction)) direction = vec4(0.0);
+    const vec3 surfel_normal = pc.surfels.data[index].normal_valid.xyz;
     const uint offset = range & ((1u << SURFEL_RANGE_OFFSET_BITS) - 1u);
     const float budget = count == 0u ? 0.0 : float(range >> SURFEL_RANGE_SHARE_SHIFT) / SURFEL_SHARE_SCALE;
     for (uint r = 0u; r < count; r++) {
@@ -51,19 +61,20 @@ void main() {
         const float l = surfel_luminance(v.rgb);
         sum += vec4(v.rgb, 1.0);
         sum_l2 += l * l;
+        sum_sh += surfel_sh_sample(l, surfel_ray_dir(index, surfel_normal, history.w, r), surfel_normal);
     }
     if (sum.w <= 0.0) return;
-    vec4 history = pc.irradiance.data[index];
-    vec4 moments = pc.moments.data[index];
-    if (!finite(history)) history = vec4(0.0);
-    if (!finite(moments)) moments = vec4(history.rgb, 0.0);
     vec3 mean = sum.rgb / sum.w;
+    vec4 mean_sh = sum_sh / sum.w;
     if (history.w >= OUTLIER_MIN_SAMPLES) {
         const float fast_l = surfel_luminance(moments.rgb);
         const float sigma = sqrt(max(moments.w - fast_l * fast_l, 0.0));
         const float limit = max(max(fast_l * OUTLIER_RATIO, fast_l + OUTLIER_SIGMA * sigma), OUTLIER_FLOOR);
         const float l = surfel_luminance(mean);
-        if (l > limit) mean *= limit / l;
+        if (l > limit) {
+            mean *= limit / l;
+            mean_sh *= limit / l;
+        }
     }
     const float mean_l2 = sum_l2 / sum.w;
     const float samples = history.w + sum.w;
@@ -76,4 +87,6 @@ void main() {
     const float l2 = history.w > 0.0 ? mix(moments.w, mean_l2, alpha) : mean_l2;
     pc.irradiance.data[index] = vec4(slow, min(samples, SAMPLE_COUNT_MAX));
     pc.moments.data[index] = vec4(fast, l2);
+    const vec4 sh = history.w > 0.0 ? mix(direction, mean_sh, alpha) : mean_sh;
+    pc.moments.data[SURFEL_CAPACITY + index] = finite(sh) ? sh : vec4(0.0);
 }

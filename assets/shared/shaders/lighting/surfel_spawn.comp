@@ -190,14 +190,14 @@ void main() {
     bool valid = false;
     bool skinned = false;
     if (tile_valid && all(lessThan(p, pc.size))) {
-        const float depth = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], ivec2(p), 0).r;
-        const vec4 surface = pc.surface_index != 0xFFFFFFFFu ? texelFetch(u_textures[nonuniformEXT(pc.surface_index)], ivec2(p), 0) : vec4(0.0);
+        const float depth = texelFetch(u_textures[pc.depth_index], ivec2(p), 0).r;
+        const vec4 surface = pc.surface_index != 0xFFFFFFFFu ? texelFetch(u_textures[pc.surface_index], ivec2(p), 0) : vec4(0.0);
         const float metallic = surface.y;
         skinned = (gbuffer_unpack_bits(surface.w) & GB_FLAG_SKINNED) != 0u;
         if (depth != 0.0 && metallic < SURFEL_METALLIC_MAX) {
             valid = true;
             position = surfel_pixel_position(pc.camera.inv_view_proj, p, pc.size, depth);
-            normal = surfel_depth_normal(pc.depth_index, pc.camera.inv_view_proj, pc.camera.position.xyz, p, pc.size, position, gbuffer_decode_normal(texelFetch(u_textures[nonuniformEXT(pc.normal_index)], ivec2(p), 0).rg));
+            normal = surfel_depth_normal(pc.depth_index, pc.camera.inv_view_proj, pc.camera.position.xyz, p, pc.size, position, gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], ivec2(p), 0).rg));
         }
     }
 
@@ -248,7 +248,7 @@ void main() {
 
     if (key != s_min || coverage > PLACEMENT_THRESHOLD || chance >= SPAWN_CHANCE) return;
     const float radius = surfel_radius(position, normal, pc.camera.position.xyz, pc.camera.tan_half_fov_y);
-    const uint vis = texelFetch(u_textures_uint[nonuniformEXT(pc.vis_index)], ivec2(p), 0).x;
+    const uint vis = texelFetch(u_textures_uint[pc.vis_index], ivec2(p), 0).x;
     SurfelAnchor anchor;
     if (!make_anchor(vis, position, normal, radius, anchor)) return;
     const int top = atomicAdd(pc.pool.free_top, -1);
@@ -261,6 +261,7 @@ void main() {
     pc.surfels.data[index].position_radius = vec4(position, radius);
     pc.surfels.data[index].normal_valid = vec4(normal, surfel_tag(SURFEL_LIVE, anchor.weights != 0u));
     vec4 inherited = vec4(0.0);
+    vec4 inherited_sh = vec4(0.0);
     float donor_samples = 0.0;
     for (uint i = 0u; i < count; i++) {
         const uint slot = start + i;
@@ -275,10 +276,13 @@ void main() {
         if (surfel_depth_occluded(pc.depth_index, pc.camera.curr_view_proj, pc.camera.inv_view_proj, pc.camera.position.xyz, pc.size, position + normal * 0.05, o.position_radius.xyz + o.normal_valid.xyz * 0.05)) continue;
         inherited += vec4(e.rgb * w, w);
         donor_samples += min(e.w, SURFEL_NEW_SAMPLES) * w;
+        const vec4 sh = pc.moments.data[SURFEL_CAPACITY + other];
+        if (!any(isnan(sh)) && !any(isinf(sh))) inherited_sh += sh * w;
     }
     const vec3 start_rgb = inherited.w > 0.0 ? inherited.rgb / inherited.w : vec3(0.0);
     const float start_l = surfel_luminance(start_rgb);
     const float trust = inherited.w > 0.0 ? max(SURFEL_INHERITED_SAMPLES, donor_samples / inherited.w * clamp(inherited.w / SURFEL_FULL_WEIGHT, 0.0, 1.0)) : SURFEL_BLACK_PRIOR;
     pc.irradiance.data[index] = vec4(start_rgb, trust);
     pc.moments.data[index] = vec4(start_rgb, start_l * start_l);
+    pc.moments.data[SURFEL_CAPACITY + index] = inherited.w > 0.0 ? inherited_sh / inherited.w : vec4(0.0);
 }

@@ -42,7 +42,7 @@ uint surfel_footprint(CameraBuffer p_camera, uint p_depth_index, uvec2 p_size, u
         if (any(lessThan(sp, vec2(0.0))) || any(greaterThanEqual(sp, vec2(p_size)))) continue;
         tested = true;
         const uvec2 p = uvec2(sp);
-        const float depth = texelFetch(u_textures[nonuniformEXT(p_depth_index)], ivec2(p), 0).r;
+        const float depth = texelFetch(u_textures[p_depth_index], ivec2(p), 0).r;
         if (depth == 0.0 || distance(surfel_pixel_position(p_camera.inv_view_proj, p, p_size, depth), eye) >= surfel_distance) occluded = false;
     }
     if (occluded && tested) return SURFEL_NONE;

@@ -21,11 +21,18 @@ layout(push_constant, scalar) uniform Push {
     uint step;
     uint final_pass;
     ivec2 half_size;
+    float ray_density;
 } pc;
 
 const float KERNEL[3] = float[3](0.375, 0.25, 0.0625);
 const float PLANE_TOLERANCE = 0.02;
 const float PLANE_MIN = 0.02;
+const float LUMINANCE_SIGMA = 4.0;
+const float LUMINANCE_EPSILON = 1e-4;
+
+float luminance(vec3 p_rgb) {
+    return dot(p_rgb, vec3(0.2126, 0.7152, 0.0722));
+}
 
 void main() {
     const ivec2 h = ivec2(gl_GlobalInvocationID.xy);
@@ -41,6 +48,8 @@ void main() {
     const float inv_tolerance = 1.0 / (PLANE_MIN + PLANE_TOLERANCE * dist);
     const float plane = dot(n, guide.xyz);
     const int step = max(int(pc.step), 1);
+    const float center_l = luminance(center.rgb);
+    const float luminance_tolerance = LUMINANCE_SIGMA * inversesqrt(max(center.a * pc.ray_density, 1.0));
     vec3 sum = vec3(0.0);
     float wsum = 0.0;
     for (int y = -2; y <= 2; y++) {
@@ -57,8 +66,13 @@ void main() {
             wn *= wn;
             wn *= wn;
             wn *= wn;
-            const float w = KERNEL[abs(x)] * ky * wn * exp(-abs(dot(n, tg.xyz) - plane) * inv_tolerance);
-            sum += texelFetch(u_textures[pc.in_index], t, 0).rgb * w;
+            const vec3 value = texelFetch(u_textures[pc.in_index], t, 0).rgb;
+            float w = KERNEL[abs(x)] * ky * wn * exp(-abs(dot(n, tg.xyz) - plane) * inv_tolerance);
+            if (pc.ray_density > 0.0) {
+                const float tl = luminance(value);
+                w *= exp(-abs(center_l - tl) / (luminance_tolerance * max(center_l, tl) + LUMINANCE_EPSILON));
+            }
+            sum += value * w;
             wsum += w;
         }
     }

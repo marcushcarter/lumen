@@ -1,8 +1,8 @@
 #include <core/rendering/features/lighting/surfel_feature.h>
 #include <core/rendering/frame_data.h>
-#include <core/rendering/features/lighting/global_sdf_feature.h>
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <chrono>
 #include <cstring>
 #include <string>
@@ -183,6 +183,73 @@ void SurfelFeature::_create_passes()
         cl.dispatch("Surfel fill", CAPACITY / 64);
     };
 
+    grid_count_pass.name = "SurfelGridCount";
+    grid_count_pass.category = PASS_CATEGORY_GI;
+    grid_count_pass.setup = [](RenderGraph::Builder& b) {
+        b.read_buffer("Surfels", COMPUTE, STORAGE_READ);
+        b.write_buffer("SurfelTiles", VK_PIPELINE_STAGE_2_TRANSFER_BIT | COMPUTE, VK_ACCESS_2_TRANSFER_WRITE_BIT | STORAGE_RW);
+    };
+    grid_count_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* surfels = cl.graph->buffer("Surfels");
+        auto* tiles = cl.graph->buffer("SurfelTiles");
+        if (!surfels || !tiles) return;
+        cl.fill_buffer("Surfel grid clear", *tiles, 0, GRID_OFFSET, (VkDeviceSize)GRID_BUCKETS * sizeof(uint32_t));
+        VkMemoryBarrier2 barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        barrier.dstStageMask = COMPUTE;
+        barrier.dstAccessMask = STORAGE_RW;
+        VkDependencyInfo dep{ VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
+        dep.memoryBarrierCount = 1;
+        dep.pMemoryBarriers = &barrier;
+        vkCmdPipelineBarrier2(cl.cmd, &dep);
+        struct Push {
+            VkDeviceAddress surfels;
+            VkDeviceAddress tiles;
+            uint32_t fill;
+        } pc{ surfels->device_address, tiles->device_address, 0u };
+        cl.dd->command_bind_pipeline(cl.cmd, grid_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("Surfel grid count", CAPACITY / 64);
+    };
+
+    grid_scan_pass.name = "SurfelGridScan";
+    grid_scan_pass.category = PASS_CATEGORY_GI;
+    grid_scan_pass.setup = [](RenderGraph::Builder& b) {
+        b.write_buffer("SurfelTiles", COMPUTE, STORAGE_RW);
+    };
+    grid_scan_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* tiles = cl.graph->buffer("SurfelTiles");
+        if (!tiles) return;
+        struct Push {
+            VkDeviceAddress tiles;
+            uint32_t tile_count;
+        } pc{ tiles->device_address + GRID_OFFSET, GRID_BUCKETS };
+        cl.dd->command_bind_pipeline(cl.cmd, scan_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("Surfel grid scan", 1);
+    };
+
+    grid_fill_pass.name = "SurfelGridFill";
+    grid_fill_pass.category = PASS_CATEGORY_GI;
+    grid_fill_pass.setup = [](RenderGraph::Builder& b) {
+        b.read_buffer("Surfels", COMPUTE, STORAGE_READ);
+        b.write_buffer("SurfelTiles", COMPUTE, STORAGE_RW);
+    };
+    grid_fill_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* surfels = cl.graph->buffer("Surfels");
+        auto* tiles = cl.graph->buffer("SurfelTiles");
+        if (!surfels || !tiles) return;
+        struct Push {
+            VkDeviceAddress surfels;
+            VkDeviceAddress tiles;
+            uint32_t fill;
+        } pc{ surfels->device_address, tiles->device_address, 1u };
+        cl.dd->command_bind_pipeline(cl.cmd, grid_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("Surfel grid fill", CAPACITY / 64);
+    };
+
     rays_pass.name = "SurfelRays";
     rays_pass.category = PASS_CATEGORY_GI;
     rays_pass.setup = [](RenderGraph::Builder& b) {
@@ -242,8 +309,6 @@ void SurfelFeature::_create_passes()
         b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("DirectLight", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
-        b.read_buffer("GlobalSdf", COMPUTE, STORAGE_READ);
-        GlobalSdfFeature::read_levels(b);
         if (b.graph->buffer_resource("Terrain") && b.graph->buffer_resource("TerrainHeights")) {
             b.read_buffer("Terrain", COMPUTE, STORAGE_READ);
             b.read_buffer("TerrainHeights", COMPUTE, STORAGE_READ);
@@ -257,18 +322,15 @@ void SurfelFeature::_create_passes()
         auto* camera = cl.graph->buffer("Camera");
         auto* light = cl.graph->buffer("DirectLight");
         auto* geometry = cl.graph->buffer("Geometry");
-        auto* global = cl.graph->buffer("GlobalSdf");
         auto* terrain = cl.graph->buffer("Terrain");
         auto* surfels = cl.graph->buffer("Surfels");
         auto* tiles = cl.graph->buffer("SurfelTiles");
         auto* rays = cl.graph->buffer("SurfelRays");
         auto* depth = cl.graph->image("G_Depth");
-        if (!camera || !light || !geometry || !global || !sdf || !surfels || !tiles || !rays || !depth) return;
+        if (!camera || !light || !geometry || !surfels || !tiles || !rays || !depth) return;
         struct Push {
             VkDeviceAddress camera;
             VkDeviceAddress direct_light;
-            VkDeviceAddress sdf;
-            VkDeviceAddress info;
             VkDeviceAddress geometry;
             VkDeviceAddress terrain;
             VkDeviceAddress surfels;
@@ -283,7 +345,7 @@ void SurfelFeature::_create_passes()
             uint32_t shadow_sampler_index;
             uint32_t cascade_index[3];
             uint32_t frame;
-        } pc{ camera->device_address, light->device_address, global->device_address, sdf->info_address(), geometry->device_address, terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0, surfels->device_address, irradiance.device_address, tiles->device_address, rays->device_address, cl.dd->default_sampler.bindless_sampler, { depth->extent.width, depth->extent.height }, tiles_x, tiles_y, depth->bindless_sampled, shadow_sampler.bindless_sampler, { UINT32_MAX, UINT32_MAX, UINT32_MAX }, frame };
+        } pc{ camera->device_address, light->device_address, geometry->device_address, terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0, surfels->device_address, irradiance.device_address, tiles->device_address, rays->device_address, cl.dd->default_sampler.bindless_sampler, { depth->extent.width, depth->extent.height }, tiles_x, tiles_y, depth->bindless_sampled, shadow_sampler.bindless_sampler, { UINT32_MAX, UINT32_MAX, UINT32_MAX }, frame };
         for (uint32_t c = 0; c < 3; c++) {
             if (auto* cascade = cl.graph->image(CASCADE_IMAGES[c])) pc.cascade_index[c] = cascade->bindless_sampled;
         }
@@ -305,6 +367,11 @@ void SurfelFeature::_create_passes()
             b.create_image("Surfel_RayDebug", ci);
             b.write_image("Surfel_RayDebug", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         }
+        if (pixel_gi_active) {
+            b.create_image("Surfel_PixelGI", _half_image("Surfel_PixelGI"));
+            b.write_image("Surfel_PixelGI", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            _read_image(b, "G_Normal");
+        }
         _read_image(b, "G_Depth");
         if (b.graph->image_resource("G_Surface")) _read_image(b, "G_Surface");
         for (const char* name : CASCADE_IMAGES) {
@@ -313,8 +380,6 @@ void SurfelFeature::_create_passes()
         b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("DirectLight", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
-        b.read_buffer("GlobalSdf", COMPUTE, STORAGE_READ);
-        GlobalSdfFeature::read_levels(b);
         if (b.graph->buffer_resource("Terrain") && b.graph->buffer_resource("TerrainHeights")) {
             b.read_buffer("Terrain", COMPUTE, STORAGE_READ);
             b.read_buffer("TerrainHeights", COMPUTE, STORAGE_READ);
@@ -328,13 +393,12 @@ void SurfelFeature::_create_passes()
         auto* camera = cl.graph->buffer("Camera");
         auto* light = cl.graph->buffer("DirectLight");
         auto* geometry = cl.graph->buffer("Geometry");
-        auto* global = cl.graph->buffer("GlobalSdf");
         auto* terrain = cl.graph->buffer("Terrain");
         auto* surfels = cl.graph->buffer("Surfels");
         auto* tiles = cl.graph->buffer("SurfelTiles");
         auto* accum = cl.graph->buffer("SurfelPixelAccum");
         auto* depth = cl.graph->image("G_Depth");
-        if (!camera || !light || !geometry || !global || !sdf || !surfels || !tiles || !accum || !depth) return;
+        if (!camera || !light || !geometry || !surfels || !tiles || !accum || !depth) return;
         cl.fill_buffer("Surfel pixel accum clear", *accum, 0, 0, PIXEL_ACCUM_SIZE);
         VkMemoryBarrier2 barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
         barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
@@ -350,8 +414,6 @@ void SurfelFeature::_create_passes()
         struct Push {
             VkDeviceAddress camera;
             VkDeviceAddress direct_light;
-            VkDeviceAddress sdf;
-            VkDeviceAddress info;
             VkDeviceAddress geometry;
             VkDeviceAddress terrain;
             VkDeviceAddress surfels;
@@ -364,15 +426,27 @@ void SurfelFeature::_create_passes()
             uint32_t depth_index;
             uint32_t shadow_sampler_index;
             uint32_t cascade_index[3];
-            uint32_t surface_index;
+            uint32_t surface_debug;
             uint32_t frame_flags;
-            uint32_t debug_slot;
-        } pc{ camera->device_address, light->device_address, global->device_address, sdf->info_address(), geometry->device_address, terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0, surfels->device_address, irradiance.device_address, tiles->device_address, accum->device_address, cl.dd->default_sampler.bindless_sampler, depth->extent.width | (depth->extent.height << 16), tiles_x | (tiles_y << 16), depth->bindless_sampled, shadow_sampler.bindless_sampler, { UINT32_MAX, UINT32_MAX, UINT32_MAX }, UINT32_MAX, (frame << 9) | (long_rays ? 256u : 0u) | (stride_y << 4) | stride_x, UINT32_MAX };
-        if (auto* ray_image = ray_debug ? cl.graph->image("Surfel_RayDebug") : nullptr) pc.debug_slot = ray_image->bindless_storage;
+            uint32_t gi_normal;
+        } pc{ camera->device_address, light->device_address, geometry->device_address, terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0, surfels->device_address, irradiance.device_address, tiles->device_address, accum->device_address, cl.dd->default_sampler.bindless_sampler, depth->extent.width | (depth->extent.height << 16), tiles_x | (tiles_y << 16), depth->bindless_sampled, shadow_sampler.bindless_sampler, { UINT32_MAX, UINT32_MAX, UINT32_MAX }, UINT32_MAX, (frame << 9) | (stride_y << 4) | stride_x, UINT32_MAX };
+        uint32_t surface_index = 0xFFFFu;
+        uint32_t debug_slot = 0xFFFFu;
+        uint32_t gi_slot = 0xFFFFu;
+        uint32_t normal_index = 0xFFFFu;
+        if (auto* ray_image = ray_debug ? cl.graph->image("Surfel_RayDebug") : nullptr) debug_slot = ray_image->bindless_storage;
         for (uint32_t c = 0; c < 3; c++) {
             if (auto* cascade = cl.graph->image(CASCADE_IMAGES[c])) pc.cascade_index[c] = cascade->bindless_sampled;
         }
-        if (auto* surface = cl.graph->image("G_Surface")) pc.surface_index = surface->bindless_sampled;
+        if (auto* surface = cl.graph->image("G_Surface")) surface_index = surface->bindless_sampled;
+        auto* pixel_gi_image = pixel_gi_active ? cl.graph->image("Surfel_PixelGI") : nullptr;
+        auto* normal = pixel_gi_active ? cl.graph->image("G_Normal") : nullptr;
+        if (pixel_gi_image && normal) {
+            gi_slot = pixel_gi_image->bindless_storage;
+            normal_index = normal->bindless_sampled;
+        }
+        pc.surface_debug = (surface_index & 0xFFFFu) | (debug_slot << 16);
+        pc.gi_normal = (gi_slot & 0xFFFFu) | (normal_index << 16);
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         const uint32_t cells_x = (depth->extent.width + stride_x - 1) / stride_x;
         const uint32_t cells_y = (depth->extent.height + stride_y - 1) / stride_y;
@@ -564,8 +638,9 @@ void SurfelFeature::_create_passes()
 
     gi_temporal_pass.name = "SurfelGiTemporal";
     gi_temporal_pass.category = PASS_CATEGORY_GI;
-    gi_temporal_pass.setup = [](RenderGraph::Builder& b) {
+    gi_temporal_pass.setup = [this](RenderGraph::Builder& b) {
         for (const char* name : { "Surfel_GIRaw", "G_Depth", "G_Motion", "G_Normal", GI_HISTORY_NAMES[1], GI_POSITION_NAMES[1] }) _read_image(b, name);
+        if (pixel_gi_active) _read_image(b, "Surfel_PixelGI");
         b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.write_image(GI_HISTORY_NAMES[0], VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         b.write_image(GI_POSITION_NAMES[0], VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -595,7 +670,14 @@ void SurfelFeature::_create_passes()
             uint32_t size[2];
             uint32_t half_size[2];
             float frames_max;
-        } pc{ camera->device_address, raw->bindless_sampled, depth->bindless_sampled, motion->bindless_sampled, normal->bindless_sampled, prev_history->bindless_sampled, prev_position->bindless_sampled, history->bindless_storage, position->bindless_storage, (gi_valid && ctx->frame->hiz_history_valid) ? 1u : 0u, { depth->extent.width, depth->extent.height }, { std::min(raw->extent.width, history->extent.width), std::min(raw->extent.height, history->extent.height) }, GI_FRAMES_MAX };
+            uint32_t pixel_index;
+        } pc{ camera->device_address, raw->bindless_sampled, depth->bindless_sampled, motion->bindless_sampled, normal->bindless_sampled, prev_history->bindless_sampled, prev_position->bindless_sampled, history->bindless_storage, position->bindless_storage, (gi_valid && ctx->frame->hiz_history_valid) ? 1u : 0u, { depth->extent.width, depth->extent.height }, { std::min(raw->extent.width, history->extent.width), std::min(raw->extent.height, history->extent.height) }, GI_FRAMES_MAX, UINT32_MAX };
+        if (pixel_gi_active) pc.frames_max = std::clamp(GI_FRAMES_MAX / std::sqrt(_pixel_ray_density()), GI_FRAMES_MAX, PIXEL_GI_FRAMES_MAX);
+        if (auto* pixels = pixel_gi_active ? cl.graph->image("Surfel_PixelGI") : nullptr) {
+            pc.pixel_index = pixels->bindless_sampled;
+            pc.half_size[0] = std::min(pc.half_size[0], pixels->extent.width);
+            pc.half_size[1] = std::min(pc.half_size[1], pixels->extent.height);
+        }
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         cl.dd->command_bind_pipeline(cl.cmd, gi_temporal_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
@@ -628,7 +710,8 @@ void SurfelFeature::_create_passes()
                 uint32_t step;
                 uint32_t final_pass;
                 uint32_t half_size[2];
-            } pc{ in->bindless_sampled, raw->bindless_sampled, position->bindless_sampled, out->bindless_storage, GI_FILTER_STEPS[count - 1][i], i + 1 == count ? 1u : 0u, { std::min({ in->extent.width, raw->extent.width, out->extent.width, position->extent.width }), std::min({ in->extent.height, raw->extent.height, out->extent.height, position->extent.height }) } };
+                float ray_density;
+            } pc{ in->bindless_sampled, raw->bindless_sampled, position->bindless_sampled, out->bindless_storage, GI_FILTER_STEPS[count - 1][i], i + 1 == count ? 1u : 0u, { std::min({ in->extent.width, raw->extent.width, out->extent.width, position->extent.width }), std::min({ in->extent.height, raw->extent.height, out->extent.height, position->extent.height }) }, pixel_gi_active ? _pixel_ray_density() : 0.0f };
             static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
             cl.dd->command_bind_pipeline(cl.cmd, gi_filter_pipe);
             cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
@@ -655,6 +738,7 @@ void SurfelFeature::_create_passes()
         b.read_buffer("SurfelTiles", COMPUTE, STORAGE_READ);
         b.read_buffer("SurfelShared", COMPUTE, STORAGE_READ);
         if (b.graph->image_resource("Surfel_GI")) _read_image(b, "Surfel_GI");
+        if (denoise && ctx->frame && ctx->frame->surfel_view == VIEW_RTGI_TEMPORAL) _read_image(b, GI_HISTORY_NAMES[0]);
         b.write_image("Surfel_Debug", VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     debug_pass.execute = [this](RenderGraph::CommandList& cl) {
@@ -697,6 +781,10 @@ void SurfelFeature::_create_passes()
         }
         if (auto* ray_image = ray_debug ? cl.graph->image("Surfel_RayDebug") : nullptr) pc.ray_debug_index = ray_image->bindless_sampled;
         if (auto* gi = cl.graph->image("Surfel_GI")) pc.gi_index = gi->bindless_sampled;
+        if (pc.mode == VIEW_RTGI_TEMPORAL) {
+            auto* history = denoise ? cl.graph->image(GI_HISTORY_NAMES[0]) : nullptr;
+            pc.gi_index = history ? history->bindless_sampled : UINT32_MAX;
+        }
         if (auto* surface = cl.graph->image("G_Surface")) pc.surface_index = surface->bindless_sampled;
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         cl.dd->command_bind_pipeline(cl.cmd, debug_pipe);
@@ -781,6 +869,7 @@ Error SurfelFeature::create_pipelines()
     spawn_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_SPAWN_COMP", "lighting/surfel_spawn.comp");
     bin_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_BIN_COMP", "lighting/surfel_bin.comp");
     scan_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_SCAN_COMP", "lighting/surfel_scan.comp");
+    grid_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_GRID_COMP", "lighting/surfel_grid.comp");
     debug_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_DEBUG_COMP", "lighting/surfel_debug.comp");
     trace_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_TRACE_COMP", "lighting/surfel_trace.comp");
     rays_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFEL_RAYS_COMP", "lighting/surfel_rays.comp");
@@ -795,7 +884,7 @@ Error SurfelFeature::create_pipelines()
 
 void SurfelFeature::destroy_resources()
 {
-    for (drivers::DeviceDriverVulkan::Pipeline* p : { &init_pipe, &update_pipe, &spawn_pipe, &bin_pipe, &scan_pipe, &debug_pipe, &trace_pipe, &resolve_pipe, &share_pipe, &rays_pipe, &integrate_pipe, &pixel_pipe, &gi_temporal_pipe, &gi_filter_pipe }) {
+    for (drivers::DeviceDriverVulkan::Pipeline* p : { &init_pipe, &update_pipe, &spawn_pipe, &bin_pipe, &scan_pipe, &grid_pipe, &debug_pipe, &trace_pipe, &resolve_pipe, &share_pipe, &rays_pipe, &integrate_pipe, &pixel_pipe, &gi_temporal_pipe, &gi_filter_pipe }) {
         if (p->pipeline) ctx->dd->pipeline_free(*p);
         *p = {};
     }
@@ -833,7 +922,7 @@ void SurfelFeature::build(RenderGraph& g)
     for (const char* name : { "Camera", "Geometry", "Instances", "Transforms", "ClusterRefs" }) {
         if (!g.buffer_resource(name)) return;
     }
-    if (!init_pipe.pipeline || !update_pipe.pipeline || !spawn_pipe.pipeline || !bin_pipe.pipeline || !scan_pipe.pipeline || !debug_pipe.pipeline || !trace_pipe.pipeline || !resolve_pipe.pipeline || !share_pipe.pipeline || !rays_pipe.pipeline || !integrate_pipe.pipeline || !pixel_pipe.pipeline) return;
+    if (!init_pipe.pipeline || !update_pipe.pipeline || !spawn_pipe.pipeline || !bin_pipe.pipeline || !scan_pipe.pipeline || !grid_pipe.pipeline || !debug_pipe.pipeline || !trace_pipe.pipeline || !resolve_pipe.pipeline || !share_pipe.pipeline || !rays_pipe.pipeline || !integrate_pipe.pipeline || !pixel_pipe.pipeline) return;
     if (!_upload_entities(g.current_frame)) return;
     const auto now = std::chrono::steady_clock::now();
     if (frame_clock_valid) frame_seconds = std::clamp(std::chrono::duration<float>(now - frame_clock).count(), FRAME_SECONDS_MIN, FRAME_SECONDS_MAX);
@@ -848,8 +937,15 @@ void SurfelFeature::build(RenderGraph& g)
     g.import_buffer("SurfelIrradiance", &irradiance, COMPUTE, STORAGE_RW);
     g.import_buffer("SurfelMoments", &moments, COMPUTE, STORAGE_RW);
     pixel_active = false;
+    pixel_gi_active = false;
     trace_active = false;
     ray_debug = false;
+    _collect(g.epoch, false);
+    denoise = g.image_resource("G_Motion") && gi_temporal_pipe.pipeline && gi_filter_pipe.pipeline;
+    if (denoise) {
+        _gi_histories_fit(g);
+        denoise = gi_history[0].image && gi_position[0].image;
+    }
     g.import_buffer("SurfelEntities", &entity_buffers[g.current_frame], COMPUTE, STORAGE_READ);
     if (reset) {
         g.add(&init_pass);
@@ -858,23 +954,21 @@ void SurfelFeature::build(RenderGraph& g)
     g.add(&update_pass);
     g.add(&scan_pass);
     g.add(&fill_pass);
-    if (sdf && sdf->active && g.buffer_resource("DirectLight") && g.buffer_resource("GlobalSdf")) {
+    if (g.buffer_resource("DirectLight")) {
         trace_active = true;
+        g.add(&grid_count_pass);
+        g.add(&grid_scan_pass);
+        g.add(&grid_fill_pass);
         g.add(&rays_pass);
         g.add(&trace_pass);
         pixel_active = pixel_rays;
+        pixel_gi_active = pixel_active && denoise;
         ray_debug = pixel_active && f->surfel_view == VIEW_RTGI_RAYS;
         if (pixel_active) g.add(&pixel_pass);
         g.add(&integrate_pass);
     }
     g.add(&spawn_pass);
     g.add(&share_pass);
-    _collect(g.epoch, false);
-    denoise = g.image_resource("G_Motion") && gi_temporal_pipe.pipeline && gi_filter_pipe.pipeline;
-    if (denoise) {
-        _gi_histories_fit(g);
-        denoise = gi_history[0].image && gi_position[0].image;
-    }
     gi_valid = denoise && gi_written;
     gi_written = false;
     g.add(&resolve_pass);
@@ -890,6 +984,13 @@ void SurfelFeature::build(RenderGraph& g)
         for (uint32_t i = 0; i < gi_filter_active; i++) g.add(&gi_filter_passes[i]);
     }
     if (f->surfel_view) g.add(&debug_pass);
+}
+
+float SurfelFeature::_pixel_ray_density() const
+{
+    const uint32_t sx = std::clamp(pixel_stride_x, 1u, 8u);
+    const uint32_t sy = std::clamp(pixel_stride_y, 1u, 8u);
+    return std::min(4.0f / (float)(sx * sy), 1.0f);
 }
 
 void SurfelFeature::_gi_histories_fit(RenderGraph& g)

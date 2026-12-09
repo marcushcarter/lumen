@@ -22,18 +22,9 @@ struct EditorRenderPath : SceneRenderPath
     bool lit() const override {
         if (!debug.enabled) return true;
         const DebugView& d = DEBUG_VIEWS[debug.view < (uint32_t)DEBUG_VIEW_COUNT ? debug.view : 0];
-        if (d.inputs & (DebugViewInputs::SDF | DebugViewInputs::SDF_ALBEDO | DebugViewInputs::SDF_GBUFFER | DebugViewInputs::SDF_RAYMARCH)) return false;
         return d.op == DebugViewOp::COPY || (d.inputs & DebugViewInputs::LIT);
     }
 
-    uint32_t sdf_view() const override {
-        if (!debug.enabled) return 0;
-        const DebugView& d = DEBUG_VIEWS[debug.view < (uint32_t)DEBUG_VIEW_COUNT ? debug.view : 0];
-        if (d.inputs & DebugViewInputs::SDF) return 1;
-        if (d.inputs & DebugViewInputs::SDF_ALBEDO) return 2;
-        if (d.inputs & DebugViewInputs::SDF_RAYMARCH) return SDF_VIEW_RAYMARCH;
-        return (d.inputs & DebugViewInputs::SDF_GBUFFER) ? 3 : 0;
-    }
     uint32_t surfel_view() const override {
         if (!debug.enabled) return 0;
         const DebugView& d = DEBUG_VIEWS[debug.view < (uint32_t)DEBUG_VIEW_COUNT ? debug.view : 0];
@@ -44,6 +35,7 @@ struct EditorRenderPath : SceneRenderPath
         if (d.inputs & DebugViewInputs::SURFEL_RTGI_SAMPLES) return 6;
         if (d.inputs & DebugViewInputs::SURFEL_RAY_BUDGET) return 7;
         if (d.inputs & DebugViewInputs::SURFEL_NOISE) return 8;
+        if (d.inputs & DebugViewInputs::SURFEL_RTGI_TEMPORAL) return 9;
         return (d.inputs & DebugViewInputs::SURFELS) ? 1 : 0;
     }
     void _register_features() override {

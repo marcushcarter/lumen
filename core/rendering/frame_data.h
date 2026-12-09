@@ -12,9 +12,6 @@
 
 namespace lumen {
 
-static constexpr uint32_t SDF_VIEW_GBUFFER = 3;
-static constexpr uint32_t SDF_VIEW_RAYMARCH = 4;
-
 struct StaticInstances
 {
     std::vector<Instance> instances;
@@ -99,7 +96,6 @@ struct FrameData
     bool plain_materials = false;
     bool dev = false;
     bool lit = true;
-    uint32_t sdf_view = 0;
     uint32_t surfel_view = 0;
     bool hiz_history_valid = false;
 

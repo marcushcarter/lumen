@@ -57,7 +57,6 @@ void RenderPath::build(RenderGraph& g, bool p_scene)
 {
     if (ctx.frame) {
         ctx.frame->lit = lit();
-        ctx.frame->sdf_view = sdf_view();
         ctx.frame->surfel_view = surfel_view();
     }
     for (Feature* f : features) {

@@ -5,8 +5,6 @@
 #include <utility>
 #include <vector>
 
-namespace lumen { struct GlobalSdfFeature; }
-
 namespace lumen {
 
 struct SurfelFeature : Feature
@@ -26,20 +24,28 @@ struct SurfelFeature : Feature
     static constexpr float RAY_BUDGET = 4096.0f;
     static constexpr float CACHE_RAY_BUDGET = 8192.0f;
     static constexpr float GI_FRAMES_MAX = 16.0f;
+    static constexpr float PIXEL_GI_FRAMES_MAX = 32.0f;
     static constexpr uint32_t GI_FILTER_PASSES = 4;
     static constexpr VkDeviceSize RAYS_SIZE = 16 + (VkDeviceSize)RAY_CAPACITY * (sizeof(uint32_t) + 16);
     static constexpr VkDeviceSize PIXEL_ACCUM_SIZE = (VkDeviceSize)CAPACITY * 9 * sizeof(uint32_t);
     static constexpr VkDeviceSize MOMENTS_SIZE = IRRADIANCE_SIZE * 2;
     static constexpr uint32_t VIEW_RTGI_RAYS = 5;
+    static constexpr uint32_t VIEW_RTGI_TEMPORAL = 9;
     static constexpr VkDeviceSize RECTS_SIZE = (VkDeviceSize)CAPACITY * sizeof(uint32_t);
     static constexpr uint32_t AMBIENT_SIZE = 24;
     static constexpr VkDeviceSize AMBIENT_OFFSET = ((VkDeviceSize)MAX_TILES * 2 + TILE_SLOTS) * sizeof(uint32_t);
-    static constexpr VkDeviceSize TILES_SIZE = AMBIENT_OFFSET + AMBIENT_SIZE * sizeof(uint32_t);
+    static constexpr uint32_t GRID_BUCKETS = MAX_TILES;
+    static constexpr uint32_t GRID_SLOTS = CAPACITY * 8;
+    static constexpr VkDeviceSize GRID_OFFSET = AMBIENT_OFFSET + AMBIENT_SIZE * sizeof(uint32_t);
+    static constexpr VkDeviceSize TILES_SIZE = GRID_OFFSET + ((VkDeviceSize)GRID_BUCKETS * 2 + GRID_SLOTS) * sizeof(uint32_t);
 
     RenderGraph::Pass init_pass;
     RenderGraph::Pass update_pass;
     RenderGraph::Pass scan_pass;
     RenderGraph::Pass fill_pass;
+    RenderGraph::Pass grid_count_pass;
+    RenderGraph::Pass grid_scan_pass;
+    RenderGraph::Pass grid_fill_pass;
     RenderGraph::Pass rays_pass;
     RenderGraph::Pass trace_pass;
     RenderGraph::Pass pixel_pass;
@@ -55,6 +61,7 @@ struct SurfelFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline spawn_pipe;
     drivers::DeviceDriverVulkan::Pipeline bin_pipe;
     drivers::DeviceDriverVulkan::Pipeline scan_pipe;
+    drivers::DeviceDriverVulkan::Pipeline grid_pipe;
     drivers::DeviceDriverVulkan::Pipeline debug_pipe;
     drivers::DeviceDriverVulkan::Pipeline rays_pipe;
     drivers::DeviceDriverVulkan::Pipeline trace_pipe;
@@ -76,7 +83,6 @@ struct SurfelFeature : Feature
     drivers::DeviceDriverVulkan::Buffer irradiance;
     drivers::DeviceDriverVulkan::Buffer moments;
     drivers::DeviceDriverVulkan::Sampler shadow_sampler;
-    const GlobalSdfFeature* sdf = nullptr;
     std::vector<drivers::DeviceDriverVulkan::Buffer> entity_buffers;
     std::vector<uint32_t> entity_table;
     std::vector<uint32_t> dynamic_entities;
@@ -93,18 +99,19 @@ struct SurfelFeature : Feature
     uint32_t tiles_y = 0;
     bool reset = true;
     bool pixel_rays = false;
-    bool long_rays = true;
     uint32_t pixel_stride_x = 4;
     uint32_t pixel_stride_y = 4;
     uint32_t gi_filter_count = GI_FILTER_PASSES;
     uint32_t gi_filter_active = GI_FILTER_PASSES;
     float ray_budget_scale = 1.0f;
     bool pixel_active = false;
+    bool pixel_gi_active = false;
     bool trace_active = false;
     bool ray_debug = false;
 
     void _create_passes();
     void _gi_histories_fit(RenderGraph& g);
+    float _pixel_ray_density() const;
     void _collect(uint64_t p_epoch, bool p_all);
     bool _upload_entities(uint32_t p_slot);
 

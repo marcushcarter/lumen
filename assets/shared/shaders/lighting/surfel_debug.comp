@@ -49,6 +49,7 @@ const uint MODE_RTGI_RAYS = 5u;
 const uint MODE_RTGI_SAMPLES = 6u;
 const uint MODE_RAY_BUDGET = 7u;
 const uint MODE_NOISE = 8u;
+const uint MODE_RTGI_TEMPORAL = 9u;
 const float RTGI_SAMPLES_MAX = 256.0;
 const float NOISE_MAX = 2.0;
 
@@ -65,7 +66,7 @@ shared vec4 s_irradiance[SURFEL_CHUNK];
 void main() {
     const uint tile = gl_WorkGroupID.y * pc.tiles_x + gl_WorkGroupID.x;
     const uint li = gl_LocalInvocationIndex;
-    const uint count = (tile < pc.tile_count && pc.mode != MODE_BLENDED && pc.mode != MODE_RTGI_RAYS) ? surfel_tile_count(pc.tiles, tile) : 0u;
+    const uint count = (tile < pc.tile_count && pc.mode != MODE_BLENDED && pc.mode != MODE_RTGI_RAYS && pc.mode != MODE_RTGI_TEMPORAL) ? surfel_tile_count(pc.tiles, tile) : 0u;
     const uint start = tile < pc.tile_count ? surfel_tile_start(pc.tiles, tile) : 0u;
 
     const uvec2 p = gl_GlobalInvocationID.xy;
@@ -120,6 +121,11 @@ void main() {
             if (pc.ray_debug_index != 0xFFFFFFFFu) {
                 const vec3 c = texelFetch(u_textures[pc.ray_debug_index], ivec2(p), 0).rgb;
                 color = c / (1.0 + c);
+            }
+        } else if (pc.mode == MODE_RTGI_TEMPORAL) {
+            if (pc.gi_index != 0xFFFFFFFFu) {
+                const vec4 v = texelFetch(u_textures[pc.gi_index], min(ivec2(p) / 2, textureSize(u_textures[pc.gi_index], 0) - 1), 0);
+                if (v.a > 0.0) color = display(v.rgb);
             }
         } else if (pc.mode == MODE_BLENDED) {
             vec3 irradiance;

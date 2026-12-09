@@ -1,0 +1,38 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+
+#include "lighting/surfel_common.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(push_constant, scalar) uniform Push {
+    SurfelBuffer surfels;
+    SurfelTileBuffer tiles;
+    uint fill;
+} pc;
+
+void main() {
+    const uint index = gl_GlobalInvocationID.x;
+    if (index >= SURFEL_CAPACITY) return;
+    const Surfel s = pc.surfels.data[index];
+    if (s.normal_valid.w == 0.0 || s.position_radius.w <= 0.0) return;
+    const float reach = surfel_grid_reach(s.position_radius.w);
+    const int level = surfel_grid_level(reach);
+    const float cell = surfel_grid_cell(level);
+    const ivec3 lo = ivec3(floor((s.position_radius.xyz - reach) / cell));
+    const ivec3 hi = ivec3(floor((s.position_radius.xyz + reach) / cell));
+    for (int z = lo.z; z <= hi.z; z++) {
+        for (int y = lo.y; y <= hi.y; y++) {
+            for (int x = lo.x; x <= hi.x; x++) {
+                const uint bucket = surfel_grid_bucket(ivec3(x, y, z), level);
+                if (pc.fill == 0u) {
+                    atomicAdd(pc.tiles.data[SURFEL_GRID_BASE + bucket], 1u);
+                } else {
+                    const uint slot = atomicAdd(pc.tiles.data[SURFEL_GRID_CURSORS + bucket], 1u);
+                    if (slot < SURFEL_GRID_SLOTS) pc.tiles.data[SURFEL_GRID_SLOT_BASE + slot] = index;
+                }
+            }
+        }
+    }
+}

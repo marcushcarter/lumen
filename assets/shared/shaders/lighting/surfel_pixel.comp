@@ -12,8 +12,7 @@
 #include "common/color.glsl"
 #include "common/sky.glsl"
 #include "common/gbuffer.glsl"
-#include "sdf/global_sdf.glsl"
-#include "sdf/sdf_terrain.glsl"
+#include "common/terrain.glsl"
 #include "lighting/surfel_gather.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -28,8 +27,6 @@ layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
 layout(push_constant, scalar) uniform Push {
     CameraBuffer camera;
     DirectLightBuffer direct_light;
-    GlobalSdfBuffer sdf;
-    GlobalSdfInfo info;
     GeometryBuffer geometry;
     TerrainBuffer terrain;
     SurfelBuffer surfels;
@@ -42,63 +39,92 @@ layout(push_constant, scalar) uniform Push {
     uint depth_index;
     uint shadow_sampler_index;
     uint cascade_index[3];
-    uint surface_index;
+    uint surface_debug;
     uint frame_flags;
-    uint debug_slot;
+    uint gi_normal;
 } pc;
 
-#include "sdf/scene_trace.glsl"
-#include "sdf/scene_vertex.glsl"
+#include "lighting/scene_ray.glsl"
 #include "lighting/surfel_ray.glsl"
 
-const float SHORT_RAY = 32.0;
 const float RELAXED_RADIUS = 2.5;
 const uint MAX_TARGETS = 8u;
-const uint PIXEL_NEAR_STEPS = 40u;
-const uint PIXEL_GLOBAL_STEPS = 64u;
-const float PIXEL_CONE = 0.03;
-const uint FLAG_LONG = 256u;
 const vec3 DEBUG_SKIPPED = vec3(0.0, 0.0, 0.02);
 const vec3 DEBUG_UNCOVERED = vec3(1.0, 0.0, 1.0);
+const uint SLOT_NONE = 0xFFFFu;
+const float SHADING_NORMAL_MIN = 0.05;
+
+uint g_debug_slot = SLOT_NONE;
+uint g_gi_slot = SLOT_NONE;
+ivec2 g_gi_lo = ivec2(0);
+ivec2 g_gi_hi = ivec2(-1);
+ivec2 g_gi_sample = ivec2(-1);
 
 void debug_cell(uvec2 p_cell, uvec2 p_stride, vec3 p_color) {
-    if (pc.debug_slot == 0xFFFFFFFFu) return;
+    if (g_debug_slot == SLOT_NONE) return;
     for (uint y = 0u; y < p_stride.y; y++) {
         for (uint x = 0u; x < p_stride.x; x++) {
             const uvec2 q = p_cell * p_stride + uvec2(x, y);
-            if (all(lessThan(q, g_size))) imageStore(u_storage_rgba16f[pc.debug_slot], ivec2(q), vec4(p_color, 1.0));
+            if (all(lessThan(q, g_size))) imageStore(u_storage_rgba16f[g_debug_slot], ivec2(q), vec4(p_color, 1.0));
         }
     }
 }
 
-float rand(inout uint r_seed) {
-    r_seed = surfel_hash(r_seed);
-    return float(r_seed >> 8u) * (1.0 / 16777216.0);
+void gi_store(vec4 p_value) {
+    if (g_gi_slot == SLOT_NONE) return;
+    const ivec2 extent = imageSize(u_storage_rgba16f[g_gi_slot]);
+    for (int y = g_gi_lo.y; y <= g_gi_hi.y; y++) {
+        for (int x = g_gi_lo.x; x <= g_gi_hi.x; x++) {
+            const ivec2 t = ivec2(x, y);
+            if (all(lessThan(t, extent))) imageStore(u_storage_rgba16f[g_gi_slot], t, t == g_gi_sample ? p_value : vec4(0.0));
+        }
+    }
 }
+
 
 void main() {
     g_size = uvec2(pc.size & 0xFFFFu, pc.size >> 16u);
     g_tiles_x = pc.tile_dims & 0xFFFFu;
     g_tiles_y = pc.tile_dims >> 16u;
     const uvec2 stride = uvec2(pc.frame_flags & 0xFu, (pc.frame_flags >> 4u) & 0xFu);
-    const float ray_length = (pc.frame_flags & FLAG_LONG) != 0u ? RAY_FAR : SHORT_RAY;
     const uint frame = pc.frame_flags >> 9u;
     const uvec2 cell = gl_GlobalInvocationID.xy;
     if (any(greaterThanEqual(cell * stride, g_size))) return;
-    uint seed = surfel_hash(cell.x * 73856093u ^ cell.y * 19349663u ^ frame * 83492791u);
-    const uvec2 p = min(cell * stride + uvec2(seed % stride.x, (seed >> 8u) % stride.y), g_size - 1u);
+    g_debug_slot = pc.surface_debug >> 16u;
+    const uint surface_index = pc.surface_debug & 0xFFFFu;
+    const uint normal_index = pc.gi_normal >> 16u;
+    const ivec2 origin_pixel = ivec2(cell * stride);
+    g_gi_slot = pc.gi_normal & 0xFFFFu;
+    g_gi_lo = (origin_pixel + 1) / 2;
+    g_gi_hi = (origin_pixel + ivec2(stride) - 1) / 2;
+    const uint phase = surfel_hash(cell.x * 73856093u ^ cell.y * 19349663u);
+    const uvec2 half_cells = max(stride / 2u, uvec2(1u));
+    const uvec2 sub_dims = min(stride, uvec2(2u));
+    const uint half_count = half_cells.x * half_cells.y;
+    const uint order = frame + phase;
+    const uint half_pick = order % half_count;
+    const uint visit = order / half_count;
+    const uint sub = surfel_hash(visit ^ phase) % (sub_dims.x * sub_dims.y);
+    const uvec2 offset = uvec2(half_pick % half_cells.x, half_pick / half_cells.x) * sub_dims + uvec2(sub % sub_dims.x, sub / sub_dims.x);
+    const uvec2 p = min(cell * stride + offset, g_size - 1u);
+    g_gi_sample = ivec2(p / 2u);
     const uvec2 tile_xy = p / SURFEL_TILE;
-    if (tile_xy.y >= g_tiles_y) return;
+    if (tile_xy.y >= g_tiles_y) {
+        gi_store(vec4(0.0));
+        return;
+    }
     const float depth = texelFetch(u_textures[pc.depth_index], ivec2(p), 0).r;
     if (depth == 0.0) {
         debug_cell(cell, stride, vec3(0.0));
+        gi_store(vec4(0.0));
         return;
     }
     bool skinned = false;
-    if (pc.surface_index != 0xFFFFFFFFu) {
-        const vec4 surface = texelFetch(u_textures[pc.surface_index], ivec2(p), 0);
+    if (surface_index != SLOT_NONE) {
+        const vec4 surface = texelFetch(u_textures[surface_index], ivec2(p), 0);
         if (surface.y >= SURFEL_METALLIC_MAX) {
             debug_cell(cell, stride, DEBUG_SKIPPED);
+            gi_store(vec4(0.0));
             return;
         }
         skinned = (gbuffer_unpack_bits(surface.w) & GB_FLAG_SKINNED) != 0u;
@@ -152,6 +178,7 @@ void main() {
     }
     if (target_count == 0u) {
         debug_cell(cell, stride, DEBUG_UNCOVERED);
+        gi_store(vec4(0.0));
         return;
     }
     if (relaxed) {
@@ -160,26 +187,28 @@ void main() {
         for (uint k = 0u; k < target_count; k++) weights[k] /= total;
     }
 
-    const vec3 dir = cosine_dir(normal, rand(seed), rand(seed));
+    vec3 shading = normal;
+    if (normal_index != SLOT_NONE) {
+        const vec3 n = gbuffer_decode_normal(texelFetch(u_textures[normal_index], ivec2(p), 0).rg);
+        if (dot(n, normal) > SHADING_NORMAL_MIN) shading = n;
+    }
+    const uvec2 texel = p / 2u;
+    const uvec2 rotation = uvec2(surfel_hash(texel.x * 7919u ^ texel.y * 104729u), surfel_hash(texel.x * 15485863u ^ texel.y * 32452843u + 1u));
+    const vec2 u = vec2((rotation + SURFEL_R2_FIXED * visit) >> 8u) * (1.0 / 16777216.0);
+    vec3 dir = cosine_dir(shading, u.x, u.y);
+    if (dot(dir, normal) <= 0.0) dir = reflect(dir, normal);
     const vec3 origin = position + normal * max(RAY_OFFSET_MIN, pick_radius * RAY_OFFSET_RADIUS);
     Vertex x;
     vec3 radiance = vec3(0.0);
-    g_trace_exhausted = false;
-    const bool hit = trace_vertex(origin, dir, ray_length, NEAR_RANGE_GI, PIXEL_NEAR_STEPS, PIXEL_GLOBAL_STEPS, PIXEL_CONE, x);
-    if (g_trace_exhausted) {
-        debug_cell(cell, stride, DEBUG_SKIPPED);
+    if (trace_vertex(origin, dir, RAY_FAR, x)) radiance = hit_radiance(x);
+    else radiance = sky_radiance(dir, -pc.direct_light.direction, pc.direct_light.angular_radius, false);
+    if (!finite(vec4(radiance, 0.0))) {
+        gi_store(vec4(0.0));
         return;
     }
-    if (hit) radiance = hit_radiance(x);
-    else if (ray_length < RAY_FAR) {
-        vec4 own = vec4(0.0);
-        for (uint k = 0u; k < target_count; k++) own += vec4(pc.irradiance.data[targets[k]].rgb * weights[k], weights[k]);
-        radiance = own.rgb / own.w;
-    }
-    else radiance = sky_radiance(dir, -pc.direct_light.direction, pc.direct_light.angular_radius, false);
-    if (!finite(vec4(radiance, 0.0))) return;
     radiance = clamp(radiance, vec3(0.0), vec3(RADIANCE_MAX));
     debug_cell(cell, stride, radiance * pc.camera.pre_exposure);
+    gi_store(vec4(radiance, 1.0));
     const float l = surfel_luminance(radiance);
     for (uint k = 0u; k < target_count; k++) {
         const float w = weights[k];
@@ -189,7 +218,7 @@ void main() {
         atomicAdd(pc.accum.data[base + 2u], uint(radiance.b * w * SURFEL_PIXEL_SCALE + 0.5));
         atomicAdd(pc.accum.data[base + 3u], uint(w * SURFEL_PIXEL_COUNT_SCALE + 0.5));
         atomicAdd(pc.accum.data[base + 4u], uint(l * l * w * SURFEL_PIXEL_L2_SCALE + 0.5));
-        const vec4 sh = surfel_sh_sample(l, dir, normal) * w * SURFEL_PIXEL_SH_SCALE;
+        const vec4 sh = surfel_sh_sample(l, dir, shading) * w * SURFEL_PIXEL_SH_SCALE;
         atomicAdd(pc.accum.data[base + 5u], uint(int(round(sh.x))));
         atomicAdd(pc.accum.data[base + 6u], uint(int(round(sh.y))));
         atomicAdd(pc.accum.data[base + 7u], uint(int(round(sh.z))));

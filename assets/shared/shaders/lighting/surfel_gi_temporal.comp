@@ -30,6 +30,7 @@ layout(push_constant, scalar) uniform Push {
     uvec2 size;
     uvec2 half_size;
     float frames_max;
+    uint pixel_index;
 } pc;
 
 const float POSITION_TOLERANCE = 0.05;
@@ -37,6 +38,12 @@ const float POSITION_SLOPE = 0.02;
 const float MIN_WEIGHT = 0.5;
 const float CLAMP_SIGMA = 1.5;
 const float CLAMP_RELATIVE = 0.1;
+const float PIXEL_PRIOR_FRAMES = 2.0;
+const float PIXEL_CLAMP_MIN_COUNT = 4.0;
+const float FIREFLY_RATIO = 8.0;
+const float FIREFLY_REFERENCE_MIN = 1e-4;
+const float RECON_KERNEL[2] = float[2](1.0, 0.5);
+const float RECON_MIN_WEIGHT = 0.05;
 
 bool finite4(vec4 p_v) {
     return !any(isnan(p_v)) && !any(isinf(p_v));
@@ -56,6 +63,12 @@ void main() {
     const vec3 world = surfel_pixel_position(pc.camera.inv_view_proj, p, pc.size, depth);
     imageStore(u_storage_rgba32f[pc.position_slot], h, vec4(world, surfel_gi_guide_pack(texelFetch(u_textures[pc.normal_index], ivec2(p), 0).rg)));
 
+    const bool pixel = pc.pixel_index != 0xFFFFFFFFu;
+    const uint stats_index = pixel ? pc.pixel_index : pc.raw_index;
+    const vec3 center_normal = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], ivec2(p), 0).rg);
+    const float plane_tolerance = POSITION_TOLERANCE + POSITION_SLOPE * raw.a;
+    const float cap_reference = surfel_luminance(raw.rgb);
+    vec4 recon = vec4(0.0);
     vec3 m1 = vec3(0.0);
     vec3 m2 = vec3(0.0);
     float count = 0.0;
@@ -63,15 +76,31 @@ void main() {
         for (int x = -1; x <= 1; x++) {
             const ivec2 t = h + ivec2(x, y);
             if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(uvec2(t), pc.half_size))) continue;
-            const vec4 v = texelFetch(u_textures[pc.raw_index], t, 0);
-            if (v.a <= 0.0) continue;
+            vec4 v = texelFetch(u_textures[stats_index], t, 0);
+            if (v.a <= 0.0 || !finite4(v)) continue;
+            if (pixel) {
+                const float l = surfel_luminance(v.rgb);
+                const float cap = cap_reference * FIREFLY_RATIO;
+                if (cap_reference > FIREFLY_REFERENCE_MIN && l > cap) v.rgb *= cap / l;
+                const uvec2 tp = min(uvec2(t) * 2u, pc.size - 1u);
+                const float td = texelFetch(u_textures[pc.depth_index], ivec2(tp), 0).r;
+                if (td == 0.0) continue;
+                const vec3 tw = surfel_pixel_position(pc.camera.inv_view_proj, tp, pc.size, td);
+                const vec3 tn = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], ivec2(tp), 0).rg);
+                float wn = max(dot(center_normal, tn), 0.0);
+                wn *= wn;
+                wn *= wn;
+                wn *= wn;
+                const float w = RECON_KERNEL[abs(x)] * RECON_KERNEL[abs(y)] * wn * exp(-abs(dot(center_normal, tw - world)) / plane_tolerance);
+                recon += vec4(v.rgb * w, w);
+            }
             m1 += v.rgb;
             m2 += v.rgb * v.rgb;
             count += 1.0;
         }
     }
-    m1 /= count;
-    m2 /= count;
+    m1 /= max(count, 1.0);
+    m2 /= max(count, 1.0);
     const vec3 extent = CLAMP_SIGMA * sqrt(max(m2 - m1 * m1, vec3(0.0))) + m1 * CLAMP_RELATIVE;
 
     vec4 history = vec4(0.0);
@@ -98,7 +127,18 @@ void main() {
         }
     }
     vec4 result = vec4(raw.rgb, 1.0);
-    if (weight > MIN_WEIGHT) {
+    if (pixel) {
+        vec4 prior = vec4(raw.rgb, PIXEL_PRIOR_FRAMES);
+        if (weight > MIN_WEIGHT) {
+            prior = history / weight;
+            if (count >= PIXEL_CLAMP_MIN_COUNT) prior.rgb = clamp(prior.rgb, m1 - extent, m1 + extent);
+        }
+        result = prior;
+        if (recon.w > RECON_MIN_WEIGHT) {
+            const float frames = min(prior.a + 1.0, pc.frames_max);
+            result = vec4(mix(prior.rgb, recon.rgb / recon.w, 1.0 / frames), frames);
+        }
+    } else if (weight > MIN_WEIGHT) {
         history /= weight;
         const vec3 clamped = clamp(history.rgb, m1 - extent, m1 + extent);
         const float frames = min(history.a + 1.0, pc.frames_max);

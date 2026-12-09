@@ -906,7 +906,7 @@ void SunShadowFeature::build(RenderGraph& g)
 {
     if (!ctx->frame || !ctx->geometry || slots.empty()) return;
     if (!g.buffer_resource("Instances") || !g.buffer_resource("Geometry")) return;
-    if (!ctx->frame->lit && ctx->frame->sdf_view != SDF_VIEW_GBUFFER) {
+    if (!ctx->frame->lit) {
         for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) ctx->frame->sun_cascade_history[c] = false;
         return;
     }

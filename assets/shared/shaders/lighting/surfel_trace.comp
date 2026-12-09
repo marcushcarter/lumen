@@ -11,8 +11,7 @@
 #include "common/direct_light.glsl"
 #include "common/color.glsl"
 #include "common/sky.glsl"
-#include "sdf/global_sdf.glsl"
-#include "sdf/sdf_terrain.glsl"
+#include "common/terrain.glsl"
 #include "lighting/surfel_gather.glsl"
 
 layout(local_size_x = 64) in;
@@ -26,8 +25,6 @@ layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
 layout(push_constant, scalar) uniform Push {
     CameraBuffer camera;
     DirectLightBuffer direct_light;
-    GlobalSdfBuffer sdf;
-    GlobalSdfInfo info;
     GeometryBuffer geometry;
     TerrainBuffer terrain;
     SurfelBuffer surfels;
@@ -44,8 +41,7 @@ layout(push_constant, scalar) uniform Push {
     uint frame;
 } pc;
 
-#include "sdf/scene_trace.glsl"
-#include "sdf/scene_vertex.glsl"
+#include "lighting/scene_ray.glsl"
 
 #include "lighting/surfel_ray.glsl"
 
@@ -67,10 +63,7 @@ void main() {
     const vec3 origin = position + normal * max(RAY_OFFSET_MIN, s.position_radius.w * RAY_OFFSET_RADIUS);
     Vertex x;
     vec3 radiance = vec3(0.0);
-    g_trace_exhausted = false;
-    const bool hit = trace_vertex(origin, dir, RAY_FAR, NEAR_RANGE_GI, RAY_NEAR_STEPS, GI_GLOBAL_STEPS, GI_CONE, x);
-    if (g_trace_exhausted) radiance = vec3(0.0);
-    else if (hit) radiance = hit_radiance(x);
+    if (trace_vertex(origin, dir, RAY_FAR, x)) radiance = hit_radiance(x);
     else radiance = sky_radiance(dir, -pc.direct_light.direction, pc.direct_light.angular_radius, false);
     pc.rays.results[ray] = finite(vec4(radiance, 0.0)) ? vec4(clamp(radiance, vec3(0.0), vec3(RADIANCE_MAX)), 1.0) : vec4(0.0);
 }

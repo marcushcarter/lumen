@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <core/rendering/advanced_lighting.h>
 #include <IconsFontAwesome6.h>
 
 namespace lumen {
@@ -34,9 +35,6 @@ enum class DebugViewInputs : uint32_t {
     GEOMETRY = 1u << 3,
     TERRAIN = 1u << 4,
     LIT = 1u << 5,
-    SDF = 1u << 6,
-    SDF_ALBEDO = 1u << 7,
-    SDF_GBUFFER = 1u << 8,
     SURFELS = 1u << 9,
     SURFEL_IRRADIANCE = 1u << 10,
     SURFEL_SAMPLES = 1u << 11,
@@ -45,7 +43,7 @@ enum class DebugViewInputs : uint32_t {
     SURFEL_RTGI_SAMPLES = 1u << 14,
     SURFEL_RAY_BUDGET = 1u << 15,
     SURFEL_NOISE = 1u << 16,
-    SDF_RAYMARCH = 1u << 17,
+    SURFEL_RTGI_TEMPORAL = 1u << 18,
 };
 
 constexpr DebugViewInputs operator|(DebugViewInputs a, DebugViewInputs b) { return (DebugViewInputs)((uint32_t)a | (uint32_t)b); }
@@ -76,7 +74,6 @@ static constexpr DebugViewCategory DV_CAT_BUFFERS = { ICON_FA_LAYER_GROUP, "Buff
 static constexpr DebugViewCategory DV_CAT_LIGHTING = { ICON_FA_SUN, "Lighting" };
 static constexpr DebugViewCategory DV_CAT_GI = { ICON_FA_LIGHTBULB, "Global Illumination" };
 static constexpr DebugViewCategory DV_CAT_REFLECTIONS = { ICON_FA_MOON, "Reflections" };
-static constexpr DebugViewCategory DV_CAT_SDF = { ICON_FA_CUBE, "SDF" };
 static constexpr DebugViewCategory DV_CAT_WATER = { ICON_FA_WATER, "Water" };
 
 static constexpr DebugView DEBUG_VIEWS[] = {
@@ -92,27 +89,23 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, nullptr, &DV_CAT_LIGHTING, nullptr, DebugViewOp::COPY, DebugViewInputs::NONE, 0, true },
 
     { nullptr, "Ambient Occlusion", &DV_CAT_GI, "SS_AoHistory", DebugViewOp::AO, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "Surfels", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFELS },
-    { nullptr, "Surfel Irradiance", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_IRRADIANCE },
-    { nullptr, "Surfel GI Blended", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_BLENDED },
-    { nullptr, "Surfel Samples", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_SAMPLES },
-    { nullptr, "Surfel Ray Budget", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_RAY_BUDGET },
-    { nullptr, "Surfel Noise", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_NOISE },
-    { nullptr, "RTGI Rays", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_RTGI_RAYS },
-    { nullptr, "RTGI Samples", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_RTGI_SAMPLES },
+    { nullptr, "Surfels", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFELS, 0, !ADVANCED_LIGHTING },
+    { nullptr, "Surfel Irradiance", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_IRRADIANCE, 0, !ADVANCED_LIGHTING },
+    { nullptr, "Surfel GI Blended", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_BLENDED, 0, !ADVANCED_LIGHTING },
+    { nullptr, "Surfel Samples", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_SAMPLES, 0, !ADVANCED_LIGHTING },
+    { nullptr, "Surfel Ray Budget", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_RAY_BUDGET, 0, !ADVANCED_LIGHTING },
+    { nullptr, "Surfel Noise", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_NOISE, 0, !ADVANCED_LIGHTING },
+    { nullptr, "RTGI Rays", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_RTGI_RAYS, 0, !ADVANCED_LIGHTING },
+    { nullptr, "RTGI Samples", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_RTGI_SAMPLES, 0, !ADVANCED_LIGHTING },
+    { nullptr, "RTGI Temporal", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_RTGI_TEMPORAL, 0, !ADVANCED_LIGHTING },
 
-    { nullptr, "SSR Samples", &DV_CAT_REFLECTIONS, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "SSR Filtered", &DV_CAT_REFLECTIONS, "SS_RfFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "SSR History Length", &DV_CAT_REFLECTIONS, "SS_RfHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-
-    { nullptr, "SDF Traced (2 Bounces)", &DV_CAT_SDF, "SDF_Reference", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::SDF, 0, true },
-    { nullptr, "SDF Albedo", &DV_CAT_SDF, "SDF_Reference", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::SDF_ALBEDO, 0, true },
-    { nullptr, "SDF GI (G-Buffer Primary)", &DV_CAT_SDF, "SDF_Reference", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::SDF_GBUFFER, 0, true },
+    { nullptr, "SSR Samples", &DV_CAT_REFLECTIONS, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
+    { nullptr, "SSR Filtered", &DV_CAT_REFLECTIONS, "SS_RfFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
+    { nullptr, "SSR History Length", &DV_CAT_REFLECTIONS, "SS_RfHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
 
     { nullptr, "UV Checker", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::UV_CHECKER, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY | DebugViewInputs::TERRAIN },
     { nullptr, "Triangles", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TRIANGLES, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
     { nullptr, "Depth Normal", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::DEPTH_NORMAL, DebugViewInputs::DEPTH },
-    { nullptr, "Global SDF", &DV_CAT_GEOMETRY, "SDF_View", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::SDF_RAYMARCH },
 
     { nullptr, "Clusters", &DV_CAT_CLUSTERS, nullptr, DebugViewOp::CLUSTERS, DebugViewInputs::VISBUF },
     { nullptr, "Cluster Streaming", &DV_CAT_CLUSTERS, nullptr, DebugViewOp::CLUSTER_STREAMING, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY },

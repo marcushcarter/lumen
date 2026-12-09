@@ -255,4 +255,31 @@ vec3 surfel_cofactor_normal(mat3 p_m, vec3 p_n) {
     return normalize(cross(p_m[1], p_m[2]) * p_n.x + cross(p_m[2], p_m[0]) * p_n.y + cross(p_m[0], p_m[1]) * p_n.z);
 }
 
+const uint SURFEL_GRID_BASE = SURFEL_AMBIENT_BASE + SURFEL_AMBIENT_SIZE;
+const uint SURFEL_GRID_BUCKETS = 32768u;
+const uint SURFEL_GRID_CURSORS = SURFEL_GRID_BASE + SURFEL_GRID_BUCKETS;
+const uint SURFEL_GRID_SLOT_BASE = SURFEL_GRID_BASE + 2u * SURFEL_GRID_BUCKETS;
+const uint SURFEL_GRID_SLOTS = SURFEL_CAPACITY * 8u;
+const float SURFEL_GRID_CELL_MIN = 0.05;
+const int SURFEL_GRID_LEVELS = 16;
+const float SURFEL_GRID_REACH_SCALE = 1.5;
+const float SURFEL_GRID_REACH_MIN = 0.05;
+
+float surfel_grid_reach(float p_radius) {
+    return max(p_radius * SURFEL_GRID_REACH_SCALE, p_radius + SURFEL_GRID_REACH_MIN);
+}
+
+int surfel_grid_level(float p_reach) {
+    return clamp(int(ceil(log2(max(2.0 * p_reach / SURFEL_GRID_CELL_MIN, 1.0)))), 0, SURFEL_GRID_LEVELS - 1);
+}
+
+float surfel_grid_cell(int p_level) {
+    return SURFEL_GRID_CELL_MIN * exp2(float(p_level));
+}
+
+uint surfel_grid_bucket(ivec3 p_cell, int p_level) {
+    const uvec3 c = uvec3(p_cell);
+    return surfel_hash(c.x * 73856093u ^ c.y * 19349663u ^ c.z * 83492791u ^ uint(p_level) * 2654435761u) & (SURFEL_GRID_BUCKETS - 1u);
+}
+
 #endif

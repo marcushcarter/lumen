@@ -1,4 +1,5 @@
 #include <core/settings/settings_apply.h>
+#include <core/rendering/advanced_lighting.h>
 #include <core/rendering/render_view.h>
 #include <core/rendering/render_path/scene_render_path.h>
 #include <drivers/vulkan/device_driver_vulkan.h>
@@ -55,20 +56,18 @@ void settings_apply_view(const UserSettings& p_settings, RenderView& r_view)
     r_view.shadow.heightfield_size = tier.heightfield;
 }
 
-void settings_apply_path(const UserSettings& p_settings, SceneRenderPath& r_path)
+void settings_apply_path(const UserSettings&, SceneRenderPath& r_path)
 {
     r_path.screen_space.gi_guide = false;
-    r_path.screen_space.rf_enabled = p_settings.ray_tracing == 0 || settings_get(p_settings, &UserSettings::reflection_quality) <= 2;
-    const int lighting = settings_get(p_settings, &UserSettings::lighting_quality);
+    r_path.screen_space.rf_enabled = ADVANCED_LIGHTING;
     r_path.screen_space.ao_enabled = true;
-    r_path.screen_space.ao_slices = lighting >= 4 ? 3u : lighting >= 2 ? 2u : 1u;
-    r_path.screen_space.ao_steps = lighting >= 4 ? 6u : lighting >= 2 ? 4u : 3u;
-    r_path.surfels.pixel_rays = p_settings.ray_tracing != 0 && lighting > 0;
-    r_path.surfels.long_rays = lighting == 2 || lighting >= 4;
-    r_path.surfels.pixel_stride_x = lighting >= 3 ? 2u : 4u;
-    r_path.surfels.pixel_stride_y = lighting >= 5 ? 1u : lighting >= 3 ? 2u : 4u;
-    r_path.surfels.gi_filter_count = lighting >= 5 ? 4u : lighting >= 3 || !r_path.surfels.pixel_rays ? 3u : 2u;
-    r_path.surfels.ray_budget_scale = lighting >= 5 || !r_path.surfels.pixel_rays ? 1.0f : lighting < 3 ? 0.5f : 0.75f;
+    r_path.screen_space.ao_slices = 2u;
+    r_path.screen_space.ao_steps = 4u;
+    r_path.surfels.pixel_rays = true;
+    r_path.surfels.pixel_stride_x = 2u;
+    r_path.surfels.pixel_stride_y = 2u;
+    r_path.surfels.gi_filter_count = 3u;
+    r_path.surfels.ray_budget_scale = 0.75f;
 }
 
 }

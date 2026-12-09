@@ -6,14 +6,12 @@ uint g_tiles_x;
 uint g_tiles_y;
 
 const float PI = 3.14159265359;
-const uint GI_GLOBAL_STEPS = 96u;
-const float GI_CONE = 0.02;
-const uint SHADOW_GLOBAL_STEPS = 48u;
-const float SHADOW_CONE = 0.03;
 const uint HIT_GATHER_MAX = 16u;
+const int GRID_LEVEL_PROBES = 5;
+const float GRID_PLANE_MIN = 0.05;
+const float GRID_PLANE_RADIUS = 0.25;
 const vec2 R2 = vec2(0.7548776662, 0.5698402910);
 const float RAY_FAR = 256.0;
-const uint RAY_NEAR_STEPS = 64u;
 const float RAY_OFFSET_MIN = 0.05;
 const float RAY_OFFSET_RADIUS = 0.25;
 const float RADIANCE_MAX = 16.0;
@@ -37,16 +35,30 @@ vec3 cosine_dir(vec3 p_n, float p_u, float p_v) {
 }
 
 vec3 cached_irradiance(vec3 p_position, vec3 p_normal) {
-    uint tile;
-    if (!surfel_screen_tile(pc.camera.curr_view_proj, pc.camera.near_z, p_position, g_size, g_tiles_x, g_tiles_y, tile)) return vec3(0.0);
-    const vec4 g = surfel_gather(pc.surfels, pc.irradiance, pc.tiles, tile, p_position, p_normal, HIT_GATHER_MAX);
-    return g.w > 0.0 ? g.rgb / g.w : vec3(0.0);
-}
-
-bool sun_blocked(vec3 p_origin, vec3 p_dir) {
-    float t;
-    uint level;
-    return gsdf_trace_cone(pc.sdf, pc.info, p_origin, p_dir, RAY_FAR, SHADOW_GLOBAL_STEPS, SHADOW_CONE, t, level);
+    const float expected = surfel_radius(p_position, p_normal, pc.camera.position.xyz, pc.camera.tan_half_fov_y);
+    const int base_level = surfel_grid_level(surfel_grid_reach(expected));
+    vec4 sum = vec4(0.0);
+    for (int k = 0; k < GRID_LEVEL_PROBES; k++) {
+        const int level = base_level + ((k & 1) != 0 ? (k + 1) / 2 : -(k / 2));
+        if (level < 0 || level >= SURFEL_GRID_LEVELS) continue;
+        const uint bucket = surfel_grid_bucket(ivec3(floor(p_position / surfel_grid_cell(level))), level);
+        const uint count = min(pc.tiles.data[SURFEL_GRID_BASE + bucket], HIT_GATHER_MAX);
+        const uint start = pc.tiles.data[SURFEL_GRID_CURSORS + bucket] - pc.tiles.data[SURFEL_GRID_BASE + bucket];
+        for (uint i = 0u; i < count; i++) {
+            const uint slot = start + i;
+            if (slot >= SURFEL_GRID_SLOTS) break;
+            const uint index = pc.tiles.data[SURFEL_GRID_SLOT_BASE + slot];
+            const Surfel s = pc.surfels.data[index];
+            if (s.normal_valid.w == 0.0) continue;
+            const vec4 e = pc.irradiance.data[index];
+            if (e.w <= 0.0) continue;
+            if (abs(dot(p_position - s.position_radius.xyz, s.normal_valid.xyz)) > max(GRID_PLANE_MIN, s.position_radius.w * GRID_PLANE_RADIUS)) continue;
+            const float w = surfel_coverage(vec4(s.position_radius.xyz, surfel_grid_reach(s.position_radius.w)), s.normal_valid.xyz, p_position, p_normal);
+            if (w > 0.0) sum += vec4(e.rgb * w, w);
+        }
+        if (sum.w >= SURFEL_FULL_WEIGHT) break;
+    }
+    return sum.w > 0.0 ? sum.rgb / sum.w : vec3(0.0);
 }
 
 bool hit_visible(vec3 p_position) {
@@ -79,7 +91,7 @@ bool cascade_lit(vec3 p_position, vec3 p_normal, out float r_lit) {
 float sun_visibility(Vertex p_x, vec3 p_l) {
     float lit;
     if (hit_visible(p_x.position) && cascade_lit(p_x.position, p_x.normal, lit)) return lit;
-    return sun_blocked(p_x.position + p_x.normal * p_x.offset, p_l) ? 0.0 : 1.0;
+    return trace_occluded(p_x.position + p_x.normal * p_x.offset, p_l, RAY_FAR) ? 0.0 : 1.0;
 }
 
 vec3 hit_radiance(Vertex p_x) {

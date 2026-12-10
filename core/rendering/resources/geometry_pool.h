@@ -148,6 +148,9 @@ struct GeometryPool
     struct ProxyInfo {
         uint32_t nodes = 0;
         uint32_t vertices = 0;
+        uint32_t lod_offset = 0;
+        uint32_t lod_nodes = 0;
+        uint32_t lod_vertices = 0;
         bool skinned = false;
     };
 

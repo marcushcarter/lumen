@@ -112,8 +112,10 @@ struct TraceInstance
     uint32_t slot_base;
     uint32_t tint;
     uint32_t skinned;
+    uint32_t proxy;
+    uint32_t _pad[3];
 };
-static_assert(sizeof(TraceInstance) == 64, "TraceInstance layout changed");
+static_assert(sizeof(TraceInstance) == 80, "TraceInstance layout changed");
 
 struct SkinInstance
 {

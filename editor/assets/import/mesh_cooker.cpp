@@ -578,7 +578,7 @@ Error MeshCooker::cook_scene(const Job& p_job, const aiScene* p_scene)
         ProxyCooker::Stats stats;
         proxy = ProxyCooker::cook(ps, stats);
         if (proxy.empty()) log_write("MeshCooker: %s: no proxy (source tris=%u)", p_job.source.string().c_str(), stats.source_tris);
-        else log_write("MeshCooker: %s: proxy tris=%u/%u verts=%u nodes=%u depth=%u interior=%u error=%.4f", p_job.source.string().c_str(), stats.tris, stats.source_tris, stats.vertices, stats.nodes, stats.depth, stats.interior, stats.error);
+        else log_write("MeshCooker: %s: proxy tris=%u/%u lod=%u verts=%u nodes=%u depth=%u interior=%u error=%.4f", p_job.source.string().c_str(), stats.tris, stats.source_tris, stats.lod_tris, stats.vertices, stats.nodes, stats.depth, stats.interior, stats.error);
     }
 
     LMeshSource out;

@@ -61,7 +61,7 @@ static void _compute_barrier(RenderGraph::CommandList& cl, VkPipelineStageFlags2
     vkCmdPipelineBarrier2(cl.cmd, &dep);
 }
 
-void TraceSceneFeature::_record(RenderGraph::CommandList& cl, uint32_t p_first, uint32_t p_count, const char* p_nodes, const char* p_instances, const char* p_scratch, VkDeviceAddress p_skin_map, VkDeviceAddress p_remap)
+void TraceSceneFeature::_record(RenderGraph::CommandList& cl, uint32_t p_first, uint32_t p_count, const char* p_nodes, const char* p_instances, const char* p_scratch, VkDeviceAddress p_proxy_map, VkDeviceAddress p_remap)
 {
     auto* nodes = cl.graph->buffer(p_nodes);
     auto* instances = cl.graph->buffer(p_instances);
@@ -83,7 +83,7 @@ void TraceSceneFeature::_record(RenderGraph::CommandList& cl, uint32_t p_first, 
         VkDeviceAddress scratch;
         VkDeviceAddress nodes;
         VkDeviceAddress out_instances;
-        VkDeviceAddress skin_map;
+        VkDeviceAddress proxy_map;
         VkDeviceAddress remap;
         uint32_t first;
         uint32_t count;
@@ -97,7 +97,7 @@ void TraceSceneFeature::_record(RenderGraph::CommandList& cl, uint32_t p_first, 
     pc.scratch = scratch->device_address;
     pc.nodes = nodes->device_address;
     pc.out_instances = instances->device_address;
-    pc.skin_map = p_skin_map;
+    pc.proxy_map = p_proxy_map;
     pc.remap = p_remap;
     pc.first = p_first;
     pc.count = p_count;
@@ -178,16 +178,17 @@ Error TraceSceneFeature::create_resources()
         b.create_buffer("TlasDynamicScratch", ci);
         ci.size = (VkDeviceSize)std::max<uint32_t>(skinned_words, 4u) * sizeof(uint32_t);
         b.create_buffer("ProxySkinned", ci);
-        ci.size = (VkDeviceSize)std::max<size_t>(refit_jobs.size(), 1) * sizeof(glm::uvec2);
+        ci.size = (VkDeviceSize)std::max<size_t>(refit_jobs.size(), 1) * sizeof(glm::uvec3);
         b.create_buffer("ProxySkinJobs", ci);
+        ci.size = (VkDeviceSize)std::max<uint32_t>(dynamic_count, 1u) * sizeof(glm::uvec2);
+        b.create_buffer("ProxyMap", ci);
         ci.size = (VkDeviceSize)std::max<uint32_t>(dynamic_count, 1u) * sizeof(uint32_t);
-        b.create_buffer("ProxySkinMap", ci);
         b.create_buffer("TlasDynamicRemap", ci);
         const VkPipelineStageFlags2 stages = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
         const VkAccessFlags2 access = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
         b.write_buffer("ProxySkinned", stages, access);
         b.write_buffer("ProxySkinJobs", stages, access);
-        b.write_buffer("ProxySkinMap", stages, access);
+        b.write_buffer("ProxyMap", stages, access);
         b.write_buffer("TlasDynamicRemap", stages, access);
         _setup(b, "TraceDynamicNodes", "TraceDynamicInstances", "TlasDynamicScratch");
     };
@@ -195,7 +196,7 @@ Error TraceSceneFeature::create_resources()
         auto* remap = cl.graph->buffer("TlasDynamicRemap");
         if (remap) _upload_chunks(cl, "TLAS dynamic remap", *remap, dynamic_remap.data(), (VkDeviceSize)dynamic_remap.size() * sizeof(uint32_t));
         _refit(cl);
-        auto* map = cl.graph->buffer("ProxySkinMap");
+        auto* map = cl.graph->buffer("ProxyMap");
         _record(cl, 0, dynamic_count, "TraceDynamicNodes", "TraceDynamicInstances", "TlasDynamicScratch", map ? map->device_address : 0, remap ? remap->device_address : 0);
     };
     return Error::OK;
@@ -205,6 +206,7 @@ void TraceSceneFeature::_gather_dynamic(uint32_t p_dynamics)
 {
     dynamic_remap.clear();
     refit_jobs.clear();
+    proxy_map.clear();
     skinned_words = 0;
     _candidates.clear();
     FrameData& f = *ctx->frame;
@@ -222,17 +224,21 @@ void TraceSceneFeature::_gather_dynamic(uint32_t p_dynamics)
         const float radius = mesh->bounds_sphere.w * scale;
         const float distance = glm::length(center - camera);
         if (distance > radius && radius < (distance - radius) * MIN_ANGULAR_SIZE) continue;
+        const bool low = info->lod_offset && distance > radius && radius < (distance - radius) * LOD_ANGULAR_SIZE;
+        const uint32_t proxy = mesh->proxy + (low ? info->lod_offset : 0u);
+        const uint32_t nodes = low ? info->lod_nodes : info->nodes;
+        const uint32_t vertices = low ? info->lod_vertices : info->vertices;
         const uint32_t compact = (uint32_t)dynamic_remap.size();
         dynamic_remap.push_back(statics + d);
-        if (inst.skin_id != SKIN_NONE && info->skinned) _candidates.push_back({ distance, compact, info->nodes * (LMESH_PROXY_NODE_WORDS + LMESH_PROXY_BOX_WORDS) + info->vertices * LMESH_PROXY_VERTEX_WORDS });
+        proxy_map.push_back(glm::uvec2(SKINNED_NONE, proxy));
+        if (inst.skin_id != SKIN_NONE && info->skinned) _candidates.push_back({ distance, compact, nodes * (LMESH_PROXY_NODE_WORDS + LMESH_PROXY_BOX_WORDS) + vertices * LMESH_PROXY_VERTEX_WORDS, proxy });
     }
     dynamic_count = (uint32_t)dynamic_remap.size();
-    skin_map.assign(dynamic_count, SKINNED_NONE);
     std::sort(_candidates.begin(), _candidates.end(), [](const RefitCandidate& p_a, const RefitCandidate& p_b) { return p_a.distance < p_b.distance; });
     for (const RefitCandidate& c : _candidates) {
         if (skinned_words + c.words > SKINNED_BUDGET_WORDS) continue;
-        skin_map[c.dynamic_index] = skinned_words;
-        refit_jobs.push_back(glm::uvec2(dynamic_remap[c.dynamic_index], skinned_words));
+        proxy_map[c.dynamic_index].x = skinned_words;
+        refit_jobs.push_back(glm::uvec3(dynamic_remap[c.dynamic_index], skinned_words, c.proxy));
         skinned_words += c.words;
     }
 }
@@ -249,10 +255,10 @@ void TraceSceneFeature::_refit(RenderGraph::CommandList& cl)
 {
     auto* skinned = cl.graph->buffer("ProxySkinned");
     auto* jobs = cl.graph->buffer("ProxySkinJobs");
-    auto* map = cl.graph->buffer("ProxySkinMap");
+    auto* map = cl.graph->buffer("ProxyMap");
     if (!skinned || !jobs || !map) return;
-    _upload_chunks(cl, "Proxy skin map", *map, skin_map.data(), (VkDeviceSize)skin_map.size() * sizeof(uint32_t));
-    _upload_chunks(cl, "Proxy skin jobs", *jobs, refit_jobs.data(), (VkDeviceSize)refit_jobs.size() * sizeof(glm::uvec2));
+    _upload_chunks(cl, "Proxy map", *map, proxy_map.data(), (VkDeviceSize)proxy_map.size() * sizeof(glm::uvec2));
+    _upload_chunks(cl, "Proxy skin jobs", *jobs, refit_jobs.data(), (VkDeviceSize)refit_jobs.size() * sizeof(glm::uvec3));
     _compute_barrier(cl, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     if (refit_jobs.empty()) return;
 

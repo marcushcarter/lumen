@@ -9,7 +9,7 @@
 
 layout(local_size_x = 256) in;
 
-layout(buffer_reference, scalar) readonly buffer RefitJobBuffer { uvec2 data[]; };
+layout(buffer_reference, scalar) readonly buffer RefitJobBuffer { uvec3 data[]; };
 layout(buffer_reference, scalar) coherent buffer SkinnedProxyBuffer { uint data[]; };
 
 layout(push_constant) uniform Push {
@@ -68,9 +68,9 @@ void main() {
     const uint job_index = gl_WorkGroupID.x;
     if (job_index >= pc.job_count) return;
     const uint lid = gl_LocalInvocationIndex;
-    const uvec2 job = pc.jobs.data[job_index];
+    const uvec3 job = pc.jobs.data[job_index];
     const Instance inst = pc.instances.data[job.x];
-    const uint base = pc.geometry.meshes.data[inst.mesh_id].proxy;
+    const uint base = job.z;
     UintBuffer words = pc.geometry.proxies;
     const uint node_count = words.data[base];
     const uint vertex_count = words.data[base + 2u];

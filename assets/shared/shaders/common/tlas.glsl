@@ -28,6 +28,10 @@ struct TraceInstance {
     uint slot_base;
     uint tint;
     uint skinned;
+    uint proxy;
+    uint _pad0;
+    uint _pad1;
+    uint _pad2;
 };
 
 const uint TRACE_SKINNED_NONE = 0xFFFFFFFFu;

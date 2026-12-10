@@ -20,12 +20,14 @@ struct TraceSceneFeature : Feature
     static constexpr uint32_t SKINNED_NONE = 0xFFFFFFFFu;
     static constexpr uint32_t MATERIAL_GROUP = 64;
     static constexpr float MIN_ANGULAR_SIZE = 0.01f;
+    static constexpr float LOD_ANGULAR_SIZE = 0.06f;
     static constexpr VkDeviceSize UPDATE_CHUNK_BYTES = 65536;
 
     struct RefitCandidate {
         float distance;
         uint32_t dynamic_index;
         uint32_t words;
+        uint32_t proxy;
     };
 
     drivers::DeviceDriverVulkan::Pipeline build_pipe;
@@ -44,8 +46,8 @@ struct TraceSceneFeature : Feature
     uint32_t static_count = 0;
     uint32_t dynamic_count = 0;
     uint32_t skinned_words = 0;
-    std::vector<glm::uvec2> refit_jobs;
-    std::vector<uint32_t> skin_map;
+    std::vector<glm::uvec3> refit_jobs;
+    std::vector<glm::uvec2> proxy_map;
     std::vector<uint32_t> dynamic_remap;
     std::vector<RefitCandidate> _candidates;
 
@@ -54,7 +56,7 @@ struct TraceSceneFeature : Feature
     static VkDeviceSize _scratch_bytes(uint32_t p_count);
     void _ensure_static(uint32_t p_count);
     void _setup(RenderGraph::Builder& b, const char* p_nodes, const char* p_instances, const char* p_scratch);
-    void _record(RenderGraph::CommandList& cl, uint32_t p_first, uint32_t p_count, const char* p_nodes, const char* p_instances, const char* p_scratch, VkDeviceAddress p_skin_map, VkDeviceAddress p_remap);
+    void _record(RenderGraph::CommandList& cl, uint32_t p_first, uint32_t p_count, const char* p_nodes, const char* p_instances, const char* p_scratch, VkDeviceAddress p_proxy_map, VkDeviceAddress p_remap);
     void _gather_dynamic(uint32_t p_dynamics);
     void _refit(RenderGraph::CommandList& cl);
 

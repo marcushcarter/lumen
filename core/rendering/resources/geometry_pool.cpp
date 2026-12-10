@@ -519,6 +519,13 @@ void GeometryPool::_set_proxy_info(uint32_t p_id, const std::vector<uint32_t>& p
         info.nodes = h.node_count;
         info.vertices = h.vertex_count;
         info.skinned = h.skin_offset != 0 && h.refit_offset != 0;
+        if (h.lod_offset && (size_t)h.lod_offset + LMESH_PROXY_HEADER_WORDS <= p_words.size()) {
+            LMeshProxyHeader low;
+            std::memcpy(&low, p_words.data() + h.lod_offset, sizeof(low));
+            info.lod_offset = h.lod_offset;
+            info.lod_nodes = low.node_count;
+            info.lod_vertices = low.vertex_count;
+        }
     }
     mesh_proxies[p_id] = info;
 }

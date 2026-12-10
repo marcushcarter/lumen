@@ -19,6 +19,7 @@ layout(local_size_x = 64) in;
 layout(buffer_reference, scalar) readonly buffer ClusterRefsBuffer { uint count; uint _pad; uvec2 data[]; };
 layout(buffer_reference, scalar) readonly buffer ClusterRetestBuffer { uint count; uint data[]; };
 layout(buffer_reference, scalar) buffer ClusterListBuffer { uint count; uint data[]; };
+layout(buffer_reference, scalar) buffer SkinListBuffer { uint count; uint groups_x; uint groups_y; uint groups_z; uint data[]; };
 
 layout(push_constant) uniform Push {
     CameraBuffer camera;
@@ -28,7 +29,7 @@ layout(push_constant) uniform Push {
     ClusterRefsBuffer cluster_refs;
     ClusterRetestBuffer cluster_retest;
     ClusterListBuffer visible_clusters;
-    ClusterListBuffer skin_clusters;
+    SkinListBuffer skin_clusters;
     uint hiz_index;
     uint hiz_mips;
     uint hiz_enabled;
@@ -78,7 +79,10 @@ void main() {
     uint sbase = 0u;
     if (subgroupElect()) {
         if (kn > 0u) base = atomicAdd(pc.visible_clusters.count, kn);
-        if (sn > 0u) sbase = atomicAdd(pc.skin_clusters.count, sn);
+        if (sn > 0u) {
+            sbase = atomicAdd(pc.skin_clusters.count, sn);
+            atomicMax(pc.skin_clusters.groups_x, (sbase + sn + 63u) / 64u);
+        }
     }
     base = subgroupBroadcastFirst(base);
     sbase = subgroupBroadcastFirst(sbase);

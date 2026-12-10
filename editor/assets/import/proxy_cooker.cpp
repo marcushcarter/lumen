@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <iterator>
 #include <cfloat>
+#include <cstddef>
 #include <cstring>
 
 namespace lumen {
@@ -352,73 +353,10 @@ static std::vector<bool> _visible_tris(const std::vector<ProxyBuildTri>& p_tris,
     return visible;
 }
 
-std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, Stats& r_stats)
+static std::vector<uint32_t> _build_level(const std::vector<ProxyWeldKey>& welded, const std::vector<vec3>& positions, std::vector<uint32_t> simplified, bool skinned, ProxyCooker::Stats& r_stats)
 {
-    r_stats = {};
-    const size_t index_count = p_src.indices.size() - p_src.indices.size() % 3;
-    if (index_count == 0 || p_src.positions.empty()) return {};
-    r_stats.source_tris = (uint32_t)(index_count / 3);
-
-    const size_t vertex_count = p_src.positions.size();
-    std::vector<ProxyWeldKey> keys(vertex_count);
-    const bool skinned = p_src.skin.size() == vertex_count;
-    for (size_t v = 0; v < vertex_count; v++) {
-        const SkinVertex sv = skinned ? p_src.skin[v] : SkinVertex{ u8vec4(0), u8vec4(0) };
-        keys[v] = { p_src.positions[v], p_src.normals[v], std::min<uint32_t>(p_src.vertex_slots[v], LMESH_PROXY_MAX_SLOTS), sv.joints, sv.weights };
-    }
-
-    std::vector<uint32_t> remap(vertex_count);
-    const size_t welded_count = meshopt_generateVertexRemap(remap.data(), p_src.indices.data(), index_count, keys.data(), vertex_count, sizeof(ProxyWeldKey));
-    std::vector<ProxyWeldKey> welded(welded_count);
-    meshopt_remapVertexBuffer(welded.data(), keys.data(), vertex_count, sizeof(ProxyWeldKey), remap.data());
-    std::vector<uint32_t> indices(index_count);
-    meshopt_remapIndexBuffer(indices.data(), p_src.indices.data(), index_count, remap.data());
-
-    std::vector<vec3> positions(welded_count), normals(welded_count);
-    for (size_t v = 0; v < welded_count; v++) {
-        positions[v] = welded[v].position;
-        normals[v] = _oct_decode(welded[v].normal);
-    }
-
-    const float weights[3] = { NORMAL_WEIGHT, NORMAL_WEIGHT, NORMAL_WEIGHT };
-    const float error_limit = std::max(p_src.radius, 1e-4f) * ERROR_RELATIVE;
-    const uint32_t target = budget(p_src.radius);
-    const uint32_t hard = target * HARD_CAP_SCALE;
-    std::vector<uint32_t> simplified(index_count);
-    float error = 0.0f;
-    size_t n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)MIN_TRIS * 3, error_limit, meshopt_SimplifyErrorAbsolute, &error);
-    if (n / 3 > target) n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)target * 3, error_limit * CAP_ERROR_SCALE, meshopt_SimplifyErrorAbsolute, &error);
-    if (n / 3 > hard) n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)hard * 3, FLT_MAX, meshopt_SimplifyErrorAbsolute, &error);
-    if (n < 3) {
-        if (index_count / 3 > hard) return {};
-        simplified = indices;
-        n = index_count;
-        error = 0.0f;
-    }
-    simplified.resize(n);
-
-    if (p_src.radius <= INTERIOR_MAX_RADIUS) {
-        const uint32_t count = (uint32_t)(simplified.size() / 3);
-        std::vector<ProxyBuildTri> probe(count);
-        std::vector<vec3> corners((size_t)count * 3);
-        for (uint32_t t = 0; t < count; t++) {
-            for (uint32_t k = 0; k < 3; k++) corners[t * 3 + k] = positions[simplified[t * 3 + k]];
-            probe[t].min = glm::min(corners[t * 3], glm::min(corners[t * 3 + 1], corners[t * 3 + 2]));
-            probe[t].max = glm::max(corners[t * 3], glm::max(corners[t * 3 + 1], corners[t * 3 + 2]));
-            probe[t].center = (probe[t].min + probe[t].max) * 0.5f;
-        }
-        const std::vector<bool> visible = _visible_tris(probe, corners, p_src.radius);
-        std::vector<uint32_t> kept;
-        kept.reserve(simplified.size());
-        for (uint32_t t = 0; t < count; t++) {
-            if (visible[t]) kept.insert(kept.end(), simplified.begin() + t * 3, simplified.begin() + t * 3 + 3);
-        }
-        if (kept.size() >= 3) {
-            r_stats.interior = count - (uint32_t)(kept.size() / 3);
-            simplified = std::move(kept);
-        }
-    }
-
+    const size_t welded_count = welded.size();
+    constexpr uint32_t LEAF_TRIS = ProxyCooker::LEAF_TRIS;
     std::vector<uint32_t> used(welded_count, UINT32_MAX);
     std::vector<uint32_t> vertex_of;
     for (uint32_t& i : simplified) {
@@ -506,6 +444,100 @@ std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, Stats& r_stats)
     r_stats.vertices = h.vertex_count;
     r_stats.nodes = h.node_count;
     r_stats.depth = wide.max_depth;
+    return words;
+}
+
+std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, Stats& r_stats)
+{
+    r_stats = {};
+    const size_t index_count = p_src.indices.size() - p_src.indices.size() % 3;
+    if (index_count == 0 || p_src.positions.empty()) return {};
+    r_stats.source_tris = (uint32_t)(index_count / 3);
+
+    const size_t vertex_count = p_src.positions.size();
+    std::vector<ProxyWeldKey> keys(vertex_count);
+    const bool skinned = p_src.skin.size() == vertex_count;
+    for (size_t v = 0; v < vertex_count; v++) {
+        const SkinVertex sv = skinned ? p_src.skin[v] : SkinVertex{ u8vec4(0), u8vec4(0) };
+        keys[v] = { p_src.positions[v], p_src.normals[v], std::min<uint32_t>(p_src.vertex_slots[v], LMESH_PROXY_MAX_SLOTS), sv.joints, sv.weights };
+    }
+
+    std::vector<uint32_t> remap(vertex_count);
+    const size_t welded_count = meshopt_generateVertexRemap(remap.data(), p_src.indices.data(), index_count, keys.data(), vertex_count, sizeof(ProxyWeldKey));
+    std::vector<ProxyWeldKey> welded(welded_count);
+    meshopt_remapVertexBuffer(welded.data(), keys.data(), vertex_count, sizeof(ProxyWeldKey), remap.data());
+    std::vector<uint32_t> indices(index_count);
+    meshopt_remapIndexBuffer(indices.data(), p_src.indices.data(), index_count, remap.data());
+
+    std::vector<vec3> positions(welded_count), normals(welded_count);
+    for (size_t v = 0; v < welded_count; v++) {
+        positions[v] = welded[v].position;
+        normals[v] = _oct_decode(welded[v].normal);
+    }
+
+    const float weights[3] = { NORMAL_WEIGHT, NORMAL_WEIGHT, NORMAL_WEIGHT };
+    const float error_limit = std::max(p_src.radius, 1e-4f) * ERROR_RELATIVE;
+    const uint32_t target = budget(p_src.radius);
+    const uint32_t hard = target * HARD_CAP_SCALE;
+    std::vector<uint32_t> simplified(index_count);
+    float error = 0.0f;
+    const unsigned int flags = meshopt_SimplifyErrorAbsolute | meshopt_SimplifyLockBorder;
+    size_t n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)MIN_TRIS * 3, error_limit, flags, &error);
+    if (n / 3 > target) n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)target * 3, error_limit * CAP_ERROR_SCALE, flags, &error);
+    if (n / 3 > hard) n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)hard * 3, FLT_MAX, meshopt_SimplifyErrorAbsolute, &error);
+    if (n < 3) {
+        if (index_count / 3 > hard) return {};
+        simplified = indices;
+        n = index_count;
+        error = 0.0f;
+    }
+    simplified.resize(n);
+
+    if (p_src.radius <= INTERIOR_MAX_RADIUS) {
+        const uint32_t count = (uint32_t)(simplified.size() / 3);
+        std::vector<ProxyBuildTri> probe(count);
+        std::vector<vec3> corners((size_t)count * 3);
+        for (uint32_t t = 0; t < count; t++) {
+            for (uint32_t k = 0; k < 3; k++) corners[t * 3 + k] = positions[simplified[t * 3 + k]];
+            probe[t].min = glm::min(corners[t * 3], glm::min(corners[t * 3 + 1], corners[t * 3 + 2]));
+            probe[t].max = glm::max(corners[t * 3], glm::max(corners[t * 3 + 1], corners[t * 3 + 2]));
+            probe[t].center = (probe[t].min + probe[t].max) * 0.5f;
+        }
+        const std::vector<bool> visible = _visible_tris(probe, corners, p_src.radius);
+        std::vector<uint32_t> kept;
+        kept.reserve(simplified.size());
+        for (uint32_t t = 0; t < count; t++) {
+            if (visible[t]) kept.insert(kept.end(), simplified.begin() + t * 3, simplified.begin() + t * 3 + 3);
+        }
+        if (kept.size() >= 3) {
+            r_stats.interior = count - (uint32_t)(kept.size() / 3);
+            simplified = std::move(kept);
+        }
+    }
+
+    std::vector<uint32_t> words = _build_level(welded, positions, simplified, skinned, r_stats);
+    if (words.empty()) return {};
+
+    const uint32_t high_tris = (uint32_t)(simplified.size() / 3);
+    if (high_tris >= LOD_MIN_TRIS) {
+        const uint32_t lod_target = std::max(MIN_TRIS, high_tris / LOD_RATIO);
+        const float lod_error = std::max(p_src.radius, 1e-4f) * LOD_ERROR_RELATIVE;
+        std::vector<uint32_t> low(simplified.size());
+        float low_error = 0.0f;
+        size_t ln = meshopt_simplifyWithAttributes(low.data(), simplified.data(), simplified.size(), &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)lod_target * 3, lod_error, flags | meshopt_SimplifySparse, &low_error);
+        if (ln / 3 > lod_target * 2) ln = meshopt_simplifyWithAttributes(low.data(), simplified.data(), simplified.size(), &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)lod_target * 3, lod_error, meshopt_SimplifyErrorAbsolute | meshopt_SimplifySparse, &low_error);
+        low.resize(ln);
+        if (ln >= 3 && ln / 3 <= high_tris * 3 / 4) {
+            Stats low_stats;
+            const std::vector<uint32_t> low_words = _build_level(welded, positions, low, skinned, low_stats);
+            if (!low_words.empty()) {
+                const uint32_t lod_offset = (uint32_t)words.size();
+                words[offsetof(LMeshProxyHeader, lod_offset) / sizeof(uint32_t)] = lod_offset;
+                words.insert(words.end(), low_words.begin(), low_words.end());
+                r_stats.lod_tris = low_stats.tris;
+            }
+        }
+    }
     r_stats.error = error;
     return words;
 }

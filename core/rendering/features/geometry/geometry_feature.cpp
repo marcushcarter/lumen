@@ -382,8 +382,8 @@ void GeometryFeature::_create_cluster_cull_args_pass()
 
             if (skin_frame) {
                 drivers::DeviceDriverVulkan::BufferCreateInfo skin_ci{};
-                skin_ci.size = ((VkDeviceSize)ref_capacity + 1) * sizeof(uint32_t);
-                skin_ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+                skin_ci.size = ((VkDeviceSize)ref_capacity + SKIN_LIST_HEADER_UINTS) * sizeof(uint32_t);
+                skin_ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
                 skin_ci.device_local = true;
                 b.create_buffer("SkinClusters", skin_ci);
                 b.create_buffer("SkinClusters2", skin_ci);
@@ -447,8 +447,12 @@ void GeometryFeature::_create_cluster_cull_args_pass()
         }
 
         if (!frozen) {
-            if (auto* skin = cl.graph->buffer("SkinClusters")) cl.fill_buffer("Clear skin clusters", *skin, 0, 0, sizeof(uint32_t));
-            if (auto* skin = cl.graph->buffer("SkinClusters2")) cl.fill_buffer("Clear skin clusters 2", *skin, 0, 0, sizeof(uint32_t));
+            for (const char* name : { "SkinClusters", "SkinClusters2" }) {
+                auto* skin = cl.graph->buffer(name);
+                if (!skin) continue;
+                cl.fill_buffer("Clear skin clusters", *skin, 0, 0, 2 * sizeof(uint32_t));
+                cl.fill_buffer("Clear skin clusters", *skin, 1, 2 * sizeof(uint32_t), 2 * sizeof(uint32_t));
+            }
         }
         if (auto* table = cl.graph->buffer("PlayerSkinTable")) cl.fill_buffer("Clear player skin table", *table, 0xFFFFFFFFu, 0, (VkDeviceSize)player_skin_table_entries * sizeof(uint32_t));
         cl.dd->command_bind_pipeline(cl.cmd, cluster_cull_args_pipe);
@@ -525,16 +529,14 @@ void GeometryFeature::_create_skin_pass(RenderGraph::Pass& r_pass, bool p_late)
         b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Instances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer(p_late ? "SkinClusters2" : "SkinClusters", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer(p_late ? "ClusterRetestArgs" : "ClusterCullArgs", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+        b.read_buffer(p_late ? "SkinClusters2" : "SkinClusters", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
         b.write_buffer("SkinCache", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         if (b.graph->buffer_resource("PlayerSkinTable")) b.write_buffer("PlayerSkinTable", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     r_pass.execute = [this, p_late](RenderGraph::CommandList& cl) {
         auto* cache = cl.graph->buffer("SkinCache");
-        auto* args = cl.graph->buffer(p_late ? "ClusterRetestArgs" : "ClusterCullArgs");
         auto* list = cl.graph->buffer(p_late ? "SkinClusters2" : "SkinClusters");
-        if (!cache || !args || !list) return;
+        if (!cache || !list) return;
 
         drivers::DeviceDriverVulkan::Buffer& header_buffer = skin_headers[cl.graph->current_frame];
         if (!p_late) {
@@ -578,7 +580,7 @@ void GeometryFeature::_create_skin_pass(RenderGraph::Pass& r_pass, bool p_late)
 
         cl.dd->command_bind_pipeline(cl.cmd, skin_clusters_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch_indirect(p_late ? "Skin clusters 2" : "Skin clusters", *args);
+        cl.dispatch_indirect(p_late ? "Skin clusters 2" : "Skin clusters", *list, sizeof(uint32_t));
     };
 }
 
@@ -1216,8 +1218,9 @@ bool GeometryFeature::_frozen_allocate()
     frozen_retest = ctx->dd->buffer_create({ .size = list_size, .usage = usage, .device_local = true, .name = "frozen_cluster_retest" });
     bool ok = frozen_refs.buffer && frozen_visible.buffer && frozen_visible2.buffer && frozen_retest.buffer;
     if (frozen_has_skin) {
-        frozen_skin = ctx->dd->buffer_create({ .size = list_size, .usage = usage, .device_local = true, .name = "frozen_skin_clusters" });
-        frozen_skin2 = ctx->dd->buffer_create({ .size = list_size, .usage = usage, .device_local = true, .name = "frozen_skin_clusters_2" });
+        const VkDeviceSize skin_size = ((VkDeviceSize)ref_capacity + SKIN_LIST_HEADER_UINTS) * sizeof(uint32_t);
+        frozen_skin = ctx->dd->buffer_create({ .size = skin_size, .usage = usage, .device_local = true, .name = "frozen_skin_clusters" });
+        frozen_skin2 = ctx->dd->buffer_create({ .size = skin_size, .usage = usage, .device_local = true, .name = "frozen_skin_clusters_2" });
         ok = ok && frozen_skin.buffer && frozen_skin2.buffer;
     }
     if (!ok) {

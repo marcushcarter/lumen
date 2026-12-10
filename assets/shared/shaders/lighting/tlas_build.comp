@@ -13,6 +13,7 @@ layout(local_size_x = 256) in;
 layout(buffer_reference, scalar) coherent buffer TlasScratch { uint data[]; };
 layout(buffer_reference, scalar) coherent buffer TlasNodeWords { uint data[]; };
 layout(buffer_reference, scalar) writeonly buffer TraceInstanceOut { TraceInstance data[]; };
+layout(buffer_reference, scalar) readonly buffer ProxyMapBuffer { uvec2 data[]; };
 
 layout(push_constant) uniform Push {
     CameraBuffer camera;
@@ -22,7 +23,7 @@ layout(push_constant) uniform Push {
     TlasScratch scratch;
     TlasNodeWords nodes;
     TraceInstanceOut out_instances;
-    UintBuffer skin_map;
+    ProxyMapBuffer proxy_map;
     UintBuffer remap;
     uint first;
     uint count;
@@ -222,7 +223,16 @@ void build_hierarchy(uint p_i) {
         t.mesh_id = inst.mesh_id;
         t.slot_base = inst.slot_base;
         t.tint = inst.tint;
-        t.skinned = any(notEqual(uvec2(pc.skin_map), uvec2(0u))) ? pc.skin_map.data[src] : TRACE_SKINNED_NONE;
+        t.skinned = TRACE_SKINNED_NONE;
+        t.proxy = pc.geometry.meshes.data[inst.mesh_id].proxy;
+        if (any(notEqual(uvec2(pc.proxy_map), uvec2(0u)))) {
+            const uvec2 m = pc.proxy_map.data[src];
+            t.skinned = m.x;
+            t.proxy = m.y;
+        }
+        t._pad0 = 0u;
+        t._pad1 = 0u;
+        t._pad2 = 0u;
         pc.out_instances.data[p_i] = t;
     }
     if (n < 2u || p_i >= n - 1u) return;

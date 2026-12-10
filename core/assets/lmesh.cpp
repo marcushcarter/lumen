@@ -767,13 +767,12 @@ static bool _decode(const uint8_t* p_src, size_t p_bytes, size_t p_count, std::v
     return p_bytes > 0 && meshopt_decodeVertexBuffer(r_out.data(), p_count, sizeof(T), p_src, p_bytes) == 0;
 }
 
-const char* lmesh_validate_proxy(const std::vector<uint32_t>& p_words)
+static const char* _validate_proxy_level(const uint32_t* p_words, uint64_t p_size, LMeshProxyHeader& r_h)
 {
-    if (p_words.empty()) return nullptr;
-    if (p_words.size() < LMESH_PROXY_HEADER_WORDS) return "truncated proxy header";
-    LMeshProxyHeader h;
-    std::memcpy(&h, p_words.data(), sizeof(h));
-    const uint64_t size = p_words.size();
+    if (p_size < LMESH_PROXY_HEADER_WORDS) return "truncated proxy header";
+    LMeshProxyHeader& h = r_h;
+    std::memcpy(&h, p_words, sizeof(h));
+    const uint64_t size = p_size;
     if (h.node_count == 0 || h.tri_count == 0 || h.vertex_count == 0 || h.vertex_count > LMESH_PROXY_MAX_VERTS) return "bad proxy counts";
     if (h.node_offset < LMESH_PROXY_HEADER_WORDS || (uint64_t)h.node_offset + (uint64_t)h.node_count * LMESH_PROXY_NODE_WORDS > size) return "proxy nodes out of bounds";
     if ((uint64_t)h.tri_offset + (uint64_t)h.tri_count * LMESH_PROXY_TRI_WORDS > size) return "proxy triangles out of bounds";
@@ -781,7 +780,7 @@ const char* lmesh_validate_proxy(const std::vector<uint32_t>& p_words)
     if (h.tri_count > LMESH_PROXY_LEAF_MAX_FIRST) return "bad proxy counts";
     for (uint32_t i = 0; i < h.node_count; i++) {
         LMeshProxyNode n;
-        std::memcpy(&n, p_words.data() + h.node_offset + (size_t)i * LMESH_PROXY_NODE_WORDS, sizeof(n));
+        std::memcpy(&n, p_words + h.node_offset + (size_t)i * LMESH_PROXY_NODE_WORDS, sizeof(n));
         for (uint32_t c = 0; c < LMESH_PROXY_WIDTH; c++) {
             const uint32_t child = n.child[c];
             if (child == LMESH_PROXY_CHILD_EMPTY) continue;
@@ -810,6 +809,23 @@ const char* lmesh_validate_proxy(const std::vector<uint32_t>& p_words)
         const uint32_t w1 = p_words[h.tri_offset + (size_t)t * LMESH_PROXY_TRI_WORDS + 1];
         if ((w0 & 0xFFFFu) >= h.vertex_count || (w0 >> 16) >= h.vertex_count || (w1 & 0xFFFFu) >= h.vertex_count) return "proxy index out of range";
     }
+    return nullptr;
+}
+
+const char* lmesh_validate_proxy(const std::vector<uint32_t>& p_words)
+{
+    if (p_words.empty()) return nullptr;
+    const uint64_t total = p_words.size();
+    if (total < LMESH_PROXY_HEADER_WORDS) return "truncated proxy header";
+    const uint32_t lod = p_words[offsetof(LMeshProxyHeader, lod_offset) / sizeof(uint32_t)];
+    if (lod && (lod < LMESH_PROXY_HEADER_WORDS || lod >= total)) return "proxy lod out of bounds";
+    LMeshProxyHeader high;
+    if (const char* why = _validate_proxy_level(p_words.data(), lod ? lod : total, high)) return why;
+    if (!lod) return nullptr;
+    LMeshProxyHeader low;
+    if (const char* why = _validate_proxy_level(p_words.data() + lod, total - lod, low)) return why;
+    if (low.lod_offset) return "nested proxy lod";
+    if ((low.skin_offset != 0) != (high.skin_offset != 0) || (low.refit_offset != 0) != (high.refit_offset != 0)) return "proxy lod skin mismatch";
     return nullptr;
 }
 

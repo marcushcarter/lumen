@@ -21,7 +21,7 @@ enum class MeshFlags : uint32_t { NONE = 0, SKINNED = 1u << 0, WIDE_SLOTS = 1u <
 LUMEN_ENUM_FLAGS(MeshFlags)
 
 static constexpr uint32_t CLUSTER_GROUP_NONE = 0xffffffffu;
-static constexpr uint32_t LMESH_VERSION = 14;
+static constexpr uint32_t LMESH_VERSION = 15;
 
 static constexpr uint32_t LMESH_CLUSTER_MAX_TRIS = 256;
 static constexpr uint32_t LMESH_CLUSTER_MAX_VERTS = 256;
@@ -156,7 +156,7 @@ static_assert(sizeof(LMeshNode) == 48, "LMeshNode layout changed");
 
 enum class LMeshSectionType : uint32_t { RASTER_RESIDENT = 1, RASTER_PAGES = 2, COLLISION = 5, JOINT_BOXES = 6, SKELETON = 8, MATERIALS = 9, PROXY = 10 };
 
-static constexpr uint32_t LMESH_PROXY_HEADER_WORDS = 8;
+static constexpr uint32_t LMESH_PROXY_HEADER_WORDS = 12;
 static constexpr uint32_t LMESH_PROXY_NODE_WORDS = 16;
 static constexpr uint32_t LMESH_PROXY_WIDTH = 4;
 static constexpr uint32_t LMESH_PROXY_CHILD_EMPTY = 0u;
@@ -182,6 +182,8 @@ struct LMeshProxyHeader
     uint32_t vertex_offset;
     uint32_t skin_offset;
     uint32_t refit_offset;
+    uint32_t lod_offset;
+    uint32_t _pad[3];
 };
 
 static_assert(sizeof(LMeshProxyHeader) == LMESH_PROXY_HEADER_WORDS * 4, "LMeshProxyHeader layout changed");

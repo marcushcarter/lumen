@@ -11,7 +11,7 @@
 layout(local_size_x = 64) in;
 
 layout(buffer_reference, scalar) readonly buffer ClusterRefsBuffer { uint count; uint _pad; uvec2 data[]; };
-layout(buffer_reference, scalar) readonly buffer VisibleClusterBuffer { uint count; uint data[]; };
+layout(buffer_reference, scalar) readonly buffer VisibleClusterBuffer { uint count; uint groups_x; uint groups_y; uint groups_z; uint data[]; };
 layout(buffer_reference, scalar) buffer PlayerSkinTable { uint data[]; };
 
 layout(push_constant) uniform Push {

@@ -232,9 +232,8 @@ vec3 proxy_normal_to_world(TraceInstance p_inst, vec3 p_n) {
 
 bool proxy_trace_instance(ProxyScene p_scene, uint p_tlas, uint p_index, vec3 p_origin, vec3 p_dir, bool p_any, inout ProxyHit r_hit) {
     const TraceInstance inst = p_scene.tlas[p_tlas].instances.data[p_index];
-    const uint proxy = p_scene.geometry.meshes.data[inst.mesh_id].proxy;
-    if (proxy == PROXY_NONE) return false;
-    return proxy_trace_mesh(proxy_mesh_view(p_scene, proxy, inst.skinned), proxy_to_local(inst, p_origin), proxy_dir_to_local(inst, p_dir), p_tlas, p_index, inst.mesh_id, p_any, r_hit);
+    if (inst.proxy == PROXY_NONE) return false;
+    return proxy_trace_mesh(proxy_mesh_view(p_scene, inst.proxy, inst.skinned), proxy_to_local(inst, p_origin), proxy_dir_to_local(inst, p_dir), p_tlas, p_index, inst.mesh_id, p_any, r_hit);
 }
 
 bool proxy_trace_tlas(ProxyScene p_scene, uint p_tlas, vec3 p_origin, vec3 p_dir, vec3 p_inv, bool p_any, inout ProxyHit r_hit) {
@@ -306,7 +305,7 @@ ProxySurface proxy_surface(ProxyScene p_scene, vec3 p_origin, vec3 p_dir, ProxyH
     ProxySurface s;
     const TraceInstance inst = p_scene.tlas[p_hit.tlas].instances.data[p_hit.instance];
     const Mesh mesh = p_scene.geometry.meshes.data[p_hit.mesh];
-    ProxyMeshView view = proxy_mesh_view(p_scene, mesh.proxy, inst.skinned);
+    ProxyMeshView view = proxy_mesh_view(p_scene, inst.proxy, inst.skinned);
     UintBuffer shape = view.shape;
     const uvec4 tri = proxy_triangle(view.topology, view.tris, p_hit.tri);
     const vec3 w = vec3(1.0 - p_hit.bary.x - p_hit.bary.y, p_hit.bary.x, p_hit.bary.y);

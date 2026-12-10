@@ -7,25 +7,23 @@ namespace lumen {
 
 enum class DebugViewOp : uint32_t {
     COPY = 0,
-    CLUSTERS,
-    OVERDRAW,
-    WORLD_NORMAL,
-    UV_CHECKER,
-    CLUSTER_STREAMING,
-    TRIANGLES,
-    TERRAIN_STREAMING,
-    TERRAIN_LOD,
-    BASE_COLOR,
-    DEPTH,
-    WATER_CONTEXT,
-    DEPTH_NORMAL,
-    VELOCITY,
-    GI_RADIANCE,
-    GI_HISTORY,
-    AO,
-    ROUGHNESS,
-    METALLIC,
-    PROXY_TRACE,
+    CLUSTERS = 1,
+    OVERDRAW = 2,
+    WORLD_NORMAL = 3,
+    CLUSTER_STREAMING = 5,
+    TRIANGLES = 6,
+    TERRAIN_STREAMING = 7,
+    TERRAIN_LOD = 8,
+    BASE_COLOR = 9,
+    DEPTH = 10,
+    WATER_CONTEXT = 11,
+    VELOCITY = 13,
+    GI_RADIANCE = 14,
+    GI_HISTORY = 15,
+    AO = 16,
+    ROUGHNESS = 17,
+    METALLIC = 18,
+    PROXY_TRACE = 19,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -67,11 +65,10 @@ struct DebugView
     DebugViewInputs inputs;
     uint32_t water = 0;
     bool hidden = false;
+    bool dev = false;
 };
 
-static constexpr DebugViewCategory DV_CAT_CLUSTERS = { ICON_FA_CUBES, "Cluster Visualization" };
-static constexpr DebugViewCategory DV_CAT_GEOMETRY = { ICON_FA_SHAPES, "Geometry Inspection" };
-static constexpr DebugViewCategory DV_CAT_TERRAIN = { ICON_FA_MOUNTAIN, "Terrain" };
+static constexpr DebugViewCategory DV_CAT_GEOMETRY = { ICON_FA_SHAPES, "Geometry" };
 static constexpr DebugViewCategory DV_CAT_BUFFERS = { ICON_FA_LAYER_GROUP, "Buffer Visualization" };
 static constexpr DebugViewCategory DV_CAT_LIGHTING = { ICON_FA_SUN, "Lighting" };
 static constexpr DebugViewCategory DV_CAT_GI = { ICON_FA_LIGHTBULB, "Global Illumination" };
@@ -80,6 +77,7 @@ static constexpr DebugViewCategory DV_CAT_WATER = { ICON_FA_WATER, "Water" };
 
 static constexpr DebugView DEBUG_VIEWS[] = {
     { ICON_FA_EYE, "Lit", nullptr, "DisplayColor", DebugViewOp::COPY, DebugViewInputs::SOURCE },
+    { ICON_FA_CUBE, "Dev", nullptr, "DisplayColor", DebugViewOp::COPY, DebugViewInputs::SOURCE, 0, false, true },
 
     { nullptr, "Base Color", &DV_CAT_BUFFERS, "G_Albedo", DebugViewOp::BASE_COLOR, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH },
     { nullptr, "Roughness", &DV_CAT_BUFFERS, "G_Surface", DebugViewOp::ROUGHNESS, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH },
@@ -105,17 +103,13 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "SSR Filtered", &DV_CAT_REFLECTIONS, "SS_RfFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
     { nullptr, "SSR History Length", &DV_CAT_REFLECTIONS, "SS_RfHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
 
-    { nullptr, "UV Checker", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::UV_CHECKER, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY | DebugViewInputs::TERRAIN },
     { nullptr, "Triangles", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TRIANGLES, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
-    { nullptr, "Depth Normal", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::DEPTH_NORMAL, DebugViewInputs::DEPTH },
-    { nullptr, "Proxy Trace", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::PROXY_TRACE, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN },
-
-    { nullptr, "Clusters", &DV_CAT_CLUSTERS, nullptr, DebugViewOp::CLUSTERS, DebugViewInputs::VISBUF },
-    { nullptr, "Cluster Streaming", &DV_CAT_CLUSTERS, nullptr, DebugViewOp::CLUSTER_STREAMING, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY },
-    { nullptr, "Overdraw", &DV_CAT_CLUSTERS, nullptr, DebugViewOp::OVERDRAW, DebugViewInputs::DEPTH },
-
-    { nullptr, "Terrain Streaming", &DV_CAT_TERRAIN, nullptr, DebugViewOp::TERRAIN_STREAMING, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
-    { nullptr, "Terrain LOD", &DV_CAT_TERRAIN, nullptr, DebugViewOp::TERRAIN_LOD, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
+    { nullptr, "Clusters", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::CLUSTERS, DebugViewInputs::VISBUF },
+    { nullptr, "Cluster Streaming", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::CLUSTER_STREAMING, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY },
+    { nullptr, "Terrain Streaming", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TERRAIN_STREAMING, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
+    { nullptr, "Terrain LOD", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TERRAIN_LOD, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
+    { nullptr, "Proxy BVH", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::PROXY_TRACE, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN },
+    { nullptr, "Overdraw", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::OVERDRAW, DebugViewInputs::DEPTH },
 
     { nullptr, "Caustics", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 1 },
     { nullptr, "Depth", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 2 },

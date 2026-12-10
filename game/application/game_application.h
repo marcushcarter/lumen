@@ -2,7 +2,7 @@
 #include <core/application/application.h>
 #include <core/rendering/render_path/game_render_path.h>
 #include <game/application/boot_splash.h>
-#include <game/application/settings_menu.h>
+#include <game/application/dev_menu.h>
 #include <core/game/game_session.h>
 #include <core/game/physics_system.h>
 #include <core/game/camera_system.h>
@@ -10,6 +10,7 @@
 #include <core/game/look_at_system.h>
 #include <core/game/movement_system.h>
 #include <drivers/windows/cursor_lock_win32.h>
+#include <imgui.h>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -36,8 +37,9 @@ struct GameApplication : Application
     LocomotionSystem locomotion_system;
     LookAtSystem look_at_system;
     drivers::CursorLockWin32 cursor_lock;
+    static constexpr ImGuiKey MENU_KEY = ImGuiKey_Insert;
     bool mouse_captured = false;
-    SettingsMenu settings_menu;
+    DevMenu dev_menu;
     std::vector<drivers::WindowDriverWin32::Monitor> monitors;
 
     void _load_world();
@@ -54,7 +56,7 @@ struct GameApplication : Application
     void on_shutdown() override;
 
     bool wants_docking() const override { return false; }
-    VsyncMode vsync_mode() const override { return settings_menu.applied.vsync ? VsyncMode::ON : VsyncMode::OFF; }
+    VsyncMode vsync_mode() const override { return dev_menu.applied.vsync ? VsyncMode::ON : VsyncMode::OFF; }
     RenderPath* create_render_path() override { return new GameRenderPath(); }
 
     void on_simulate(float p_dt) override;

@@ -46,6 +46,7 @@ struct GpuProfilerPanel : Panel
     void _draw_timeline(EditorContext& ctx);
 
     const char* name() const override { return "GPU Profiler"; }
+    bool closable() const override { return true; }
     ImVec2 window_padding() const override { return ui_style().panel.padding; }
     void draw_contents(EditorContext& ctx) override;
 };

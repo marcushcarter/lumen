@@ -66,8 +66,8 @@ Error GameApplication::on_init()
         display->levels.clear();
         for (const drivers::WindowDriverWin32::Monitor& m : monitors) display->levels.push_back(m.name);
     }
-    settings_menu.load(Paths::local_data(L"games/" + drivers::WindowDriverWin32::utf8_to_wide(project.name)) / UserSettings::FILE_NAME);
-    _apply_settings(settings_menu.applied);
+    dev_menu.load(Paths::local_data(L"games/" + drivers::WindowDriverWin32::utf8_to_wide(project.name)) / UserSettings::FILE_NAME);
+    _apply_settings(dev_menu.applied);
 
     std::error_code ec;
     const std::filesystem::path icon = project.icon_path();
@@ -94,8 +94,13 @@ void GameApplication::_apply_settings(const UserSettings& p_settings)
 
 void GameApplication::_apply_render_settings()
 {
-    settings_apply_view(settings_menu.applied, renderer.main_view);
-    if (auto* path = dynamic_cast<SceneRenderPath*>(render_path)) settings_apply_path(settings_menu.applied, *path);
+    settings_apply_view(dev_menu.applied, renderer.main_view);
+    GameRenderPath* path = dynamic_cast<GameRenderPath*>(render_path);
+    if (path) {
+        settings_apply_path(dev_menu.applied, *path);
+        path->debug.view = (uint32_t)dev_menu.debug_view;
+    }
+    settings_apply_dev(DEBUG_VIEWS[dev_menu.debug_view].dev, renderer.main_view, path);
 }
 
 void GameApplication::_open_splash()
@@ -148,10 +153,10 @@ void GameApplication::on_update(float p_dt)
 {
     (void)p_dt;
     settings_detect_support(dd);
-    const int screen_mode = settings_menu.applied.screen_mode;
-    const int display = settings_menu.applied.display;
-    if (settings_menu.draw()) settings_menu.close();
-    if (settings_menu.applied.screen_mode != screen_mode || settings_menu.applied.display != display) _apply_settings(settings_menu.applied);
+    const int screen_mode = dev_menu.applied.screen_mode;
+    const int display = dev_menu.applied.display;
+    if (dev_menu.draw(frame_stats)) dev_menu.close();
+    if (dev_menu.applied.screen_mode != screen_mode || dev_menu.applied.display != display) _apply_settings(dev_menu.applied);
     _apply_render_settings();
     renderer.request_size(main_window.width, main_window.height);
     if (frame_stats.frame_avg > 0.0f && frame_stats.frame_avg != title_frame_avg) {
@@ -164,18 +169,24 @@ void GameApplication::on_update(float p_dt)
 
 void GameApplication::on_simulate(float p_dt)
 {
+    ImGuiIO& io = ImGui::GetIO();
     const bool focused = win32.window_is_focused(main_window);
-    if (focused && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-        if (!settings_menu.open) settings_menu.show();
-        else settings_menu.close();
+#if LUMEN_DEV_TOOLS
+    if (focused && ImGui::IsKeyPressed(MENU_KEY, false)) {
+        if (!dev_menu.open) dev_menu.show();
+        else dev_menu.close();
     }
-    if (mouse_captured && (!focused || settings_menu.open)) {
+#endif
+    const bool want_capture = focused && !dev_menu.open;
+    if (mouse_captured && !want_capture) {
         cursor_lock.end();
         mouse_captured = false;
+        io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
     }
-    if (!mouse_captured && focused && !settings_menu.open) {
-        cursor_lock.begin_at(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
+    if (!mouse_captured && want_capture) {
+        cursor_lock.begin_at(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
         mouse_captured = true;
+        io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
     }
     float dx = 0.0f;
     float dy = 0.0f;

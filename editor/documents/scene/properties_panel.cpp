@@ -132,14 +132,6 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
         const float ty = ImFloor(o.y + (row - ImGui::GetFontSize()) * 0.5f);
         static constexpr const char* HEADERS[3] = { "Name", "Value", "Live Value" };
         for (int i = 0; i < 3; i++) dl->AddText(ImVec2(ImFloor(grid_x + col_w * (float)i + ImGui::GetStyle().CellPadding.x), ty), ui.color.text, HEADERS[i]);
-        const ImVec2 cog(o.x + w - row, o.y);
-        ImGui::SetCursorScreenPos(cog);
-        if (ImGui::InvisibleButton("##properties_settings", ImVec2(row, row))) ImGui::OpenPopup("##properties_settings_menu");
-        if (ImGui::IsItemHovered()) dl->AddRectFilled(cog, ImVec2(cog.x + row, cog.y + row), ui.color.tool_hover, ui.radius.sm);
-        ui_text_centered(dl, cog, ImVec2(cog.x + row, cog.y + row), ui.color.text, ICON_FA_GEAR);
-        ui_menu_push_style();
-        if (ImGui::BeginPopup("##properties_settings_menu")) ImGui::EndPopup();
-        ui_menu_pop_style();
         ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + row));
         ImGui::Dummy(ImVec2(0.0f, 0.0f));
     }

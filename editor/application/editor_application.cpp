@@ -2,6 +2,7 @@
 #include <editor/application/editor_application.h>
 #include <editor/viewport/viewport_windows.h>
 #include <core/settings/settings_apply.h>
+#include <core/rendering/features/editor/debug_view.h>
 #include <core/io/embedded_resource.h>
 #include <core/io/file_io.h>
 #include <core/base/hash.h>
@@ -40,8 +41,6 @@ namespace lumen {
 static constexpr float SCENE_CAMERA_MIN_DISTANCE = 0.05f;
 static constexpr float SCENE_CAMERA_MAX_DISTANCE = 20000.0f;
 static constexpr float SCENE_CAMERA_DISTANCE = 5.0f;
-static constexpr float DEV_RENDER_SCALE = 0.75f;
-static constexpr float DEV_LOD_BIAS = 0.25f;
 
 Error EditorApplication::on_init()
 {
@@ -320,18 +319,9 @@ void EditorApplication::_apply_game_settings()
 {
     RenderView& view = renderer.main_view;
     settings_apply_view(editor_game_settings(), view);
-    view.dev = viewport_view().dev;
-    if (view.dev) {
-        view.render_scale = DEV_RENDER_SCALE;
-        view.lod_bias = DEV_LOD_BIAS;
-    }
     EditorRenderPath* path = _ctx.render_path;
-    if (!path) return;
-    settings_apply_path(editor_game_settings(), *path);
-    if (!view.dev) return;
-    path->screen_space.rf_enabled = false;
-    path->screen_space.ao_enabled = false;
-    path->screen_space.gi_guide = false;
+    if (path) settings_apply_path(editor_game_settings(), *path);
+    settings_apply_dev(DEBUG_VIEWS[std::clamp(viewport_view().debug_view, 0, DEBUG_VIEW_COUNT - 1)].dev, view, path);
 }
 
 void EditorApplication::_save_focused()

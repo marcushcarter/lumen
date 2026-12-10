@@ -5,6 +5,8 @@ namespace lumen {
 
 struct PresentFeature : Feature
 {
+    const char* source = nullptr;
+    const char* _read = "DisplayColor";
     RenderGraph::Pass present_pass;
     drivers::DeviceDriverVulkan::Pipeline blit_pipe;
 

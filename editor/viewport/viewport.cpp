@@ -11,6 +11,7 @@
 #include <core/rendering/render_graph.h>
 #include <core/rendering/render_path/editor_render_path.h>
 #include <core/rendering/features/editor/debug_view.h>
+#include <core/rendering/features/editor/debug_view_menu.h>
 #include <core/scene/scene.h>
 #include <core/scene/components.h>
 #include <core/scene/template.h>
@@ -316,29 +317,8 @@ void Viewport::draw_bar(ImVec2 p_min, ImVec2 p_max, bool p_overlay)
 
     const int selected_view = std::clamp(view.debug_view, 0, DEBUG_VIEW_COUNT - 1);
     if (bar.combo("##render_view", DEBUG_VIEWS[selected_view].name, combo_w * 1.4f)) {
-        int i = 0;
-        while (i < DEBUG_VIEW_COUNT) {
-            const DebugView& d = DEBUG_VIEWS[i];
-            if (!d.category) {
-                if (ImGui::MenuItem(d.name, nullptr, i == selected_view)) view.debug_view = i;
-                i++;
-                continue;
-            }
-            int j = i;
-            bool any = false;
-            while (j < DEBUG_VIEW_COUNT && DEBUG_VIEWS[j].category == d.category) {
-                if (DEBUG_VIEWS[j].name && !DEBUG_VIEWS[j].hidden) any = true;
-                j++;
-            }
-            if (any && ImGui::BeginMenu(d.category->name)) {
-                for (int k = i; k < j; k++) {
-                    if (!DEBUG_VIEWS[k].name || DEBUG_VIEWS[k].hidden) continue;
-                    if (ImGui::MenuItem(DEBUG_VIEWS[k].name, nullptr, k == selected_view)) view.debug_view = k;
-                }
-                ImGui::EndMenu();
-            }
-            i = j;
-        }
+        view.debug_view = selected_view;
+        debug_view_menu_items(view.debug_view);
         bar.end_combo();
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Render buffer");
@@ -371,7 +351,6 @@ void Viewport::draw_bar(ImVec2 p_min, ImVec2 p_max, bool p_overlay)
         }
     }
 
-    if (bar.toggle("##dev", ICON_FA_CUBE "  Dev", view.dev ? "Dev environment: all white, simplest lighting, cheap shadows, 75% resolution. Overrides Game Settings" : "Dev environment off: Game Settings drive the viewport", view.dev)) view.dev = !view.dev;
     if (bar.toggle("##freeze_culling", ICON_FA_SNOWFLAKE "  Freeze Culling", view.culling_paused ? "Culling is frozen where you paused it" : "Freeze culling", view.culling_paused)) view.culling_paused = !view.culling_paused;
     if (bar.toggle("##stats", "IM", "Frame stats", view.stats)) view.stats = !view.stats;
     ImGui::Dummy(ImVec2(0.0f, 0.0f));

@@ -16,3 +16,6 @@ PUBLIC
     lumen_compiler_options
     lumen_core
 )
+
+option(LUMEN_DEV_TOOLS "In-game Dev Tools menu (Insert)" ON)
+target_compile_definitions(lumen_game_code PUBLIC LUMEN_DEV_TOOLS=$<BOOL:${LUMEN_DEV_TOOLS}>)

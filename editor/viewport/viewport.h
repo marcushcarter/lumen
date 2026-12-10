@@ -25,7 +25,6 @@ struct ViewportView
 {
     ViewOverlay overlay = ViewOverlay::NONE;
     int debug_view = 0;
-    bool dev = false;
     bool culling_paused = false;
     bool stats = false;
     ViewAction action = ViewAction::MOVE;

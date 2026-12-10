@@ -158,7 +158,7 @@ void Paths::rename(const std::filesystem::path& p_path, std::string_view p_new_s
     if (dst == p_path) return;
 
     std::error_code ec;
-    if (std::filesystem::exists(dst, ec)) return;
+    if (std::filesystem::exists(dst, ec) && !std::filesystem::equivalent(p_path, dst, ec)) return;
     std::filesystem::rename(p_path, dst, ec);
 }
 

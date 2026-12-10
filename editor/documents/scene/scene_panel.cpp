@@ -737,6 +737,7 @@ void ScenePanel::_rename_commit(EditorContext& ctx)
     if (!world.valid(rename_entity)) return;
     if (NameComponent* n = world.try_get<NameComponent>(rename_entity)) {
         snprintf(n->name, NameComponent::MAX_LENGTH, "%s", rename_buffer);
+        world.touch(rename_entity);
     } else {
         NameComponent name{};
         snprintf(name.name, NameComponent::MAX_LENGTH, "%s", rename_buffer);

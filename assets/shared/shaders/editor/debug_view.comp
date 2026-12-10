@@ -69,10 +69,6 @@ vec3 pixel_world(ivec2 coord, ivec2 size) {
     return h.xyz / h.w;
 }
 
-vec2 terrain_sample_coord(TerrainPatch tp, ivec2 coord, ivec2 size) {
-    return (pixel_world(coord, size).xz - pc.terrain.origin_spacing.xz) / pc.terrain.origin_spacing.w;
-}
-
 float patch_shade(TerrainPatch tp) {
     return 0.75 + 0.25 * float(hash2(tp.origin_x, tp.origin_z) & 255u) / 255.0;
 }
@@ -103,46 +99,6 @@ vec3 level_color(uint level) {
     return srgb_to_linear(LEVEL_COLORS[min(level, 4u)]);
 }
 
-vec3 checker(vec2 uv) {
-    const vec2 cell = floor(uv * 8.0);
-    const float check = mod(cell.x + cell.y, 2.0) == 0.0 ? 1.0 : 0.35;
-    return srgb_to_linear(vec3(fract(uv), 0.25)) * check;
-}
-
-uvec3 triangle_locals(uint cluster, uint tri) {
-    const uint lt = pc.geometry.local_triangles.data[pc.geometry.clusters.data[cluster].index_base / 3u + tri];
-    return uvec3(lt & 0xFFu, (lt >> 8u) & 0xFFu, (lt >> 16u) & 0xFFu);
-}
-
-vec3 vertex_local(Instance inst, Mesh mesh, ClusterStreams streams, uint local) {
-    vec3 p = stream_position(pc.geometry, streams, local, mesh.pos_min, mesh.pos_extent);
-    if (inst.skin_id != SKIN_NONE) p = skin_point(skin_vertex_rows(pc.camera, pc.geometry, streams, local, skin_view_base(pc.camera.skins.data[inst.skin_id]), SKIN_CURR), p);
-    return p;
-}
-
-bool sample_uv(ivec2 coord, ivec2 size, uvec2 v, uvec2 ref, out vec2 r_uv) {
-    const Instance inst = pc.instances.data[ref.x];
-    const Mesh mesh = pc.geometry.meshes.data[inst.mesh_id];
-    if (mesh.uv_extent.x <= 0.0 && mesh.uv_extent.y <= 0.0) return false;
-
-    const uvec3 lv = triangle_locals(ref.y, v.y);
-    const ClusterStreams streams = cluster_streams(pc.geometry, ref.y);
-
-    const mat4 model = pc.transforms.data[inst.transform_id].curr_mtx;
-    const vec3 cam = pc.camera.position.xyz;
-    const vec3 p0 = (model * vec4(vertex_local(inst, mesh, streams, lv.x), 1.0)).xyz - cam;
-    const vec3 p1 = (model * vec4(vertex_local(inst, mesh, streams, lv.y), 1.0)).xyz - cam;
-    const vec3 p2 = (model * vec4(vertex_local(inst, mesh, streams, lv.z), 1.0)).xyz - cam;
-
-    const vec2 ndc = (vec2(coord) + 0.5) / vec2(size) * 2.0 - 1.0;
-    const vec4 h = pc.camera.inv_view_proj * vec4(ndc, 1.0, 1.0);
-    vec3 b;
-    if (!ray_barycentrics(h.xyz / h.w - cam, p0, p1, p2, b)) return false;
-
-    r_uv = stream_uv(pc.geometry, streams, lv.x, mesh.uv_min, mesh.uv_extent) * b.x + stream_uv(pc.geometry, streams, lv.y, mesh.uv_min, mesh.uv_extent) * b.y + stream_uv(pc.geometry, streams, lv.z, mesh.uv_min, mesh.uv_extent) * b.z;
-    return true;
-}
-
 bool mip_quadrant(ivec2 coord, ivec2 size, out ivec2 r_texel, out int r_mip) {
     const ivec2 half_size = max((size + 1) / 2, ivec2(1));
     const ivec2 quadrant = ivec2(greaterThanEqual(coord, half_size));
@@ -167,18 +123,6 @@ void main() {
         uvec2 v, ref;
         color = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], coord, 0).r != 0.0 ? OTHER_GEOMETRY : vec3(0);
         if (sample_vis(coord, v, ref)) color = hash_color(hash2(pc.instances.data[ref.x].mesh_id, ref.y));
-    } else if (pc.op == OP_UV_CHECKER) {
-        uint raw;
-        color = vec3(0);
-        if (sample_raw(coord, raw)) {
-            if (vis_is_terrain(raw)) {
-                if (terrain_valid()) color = checker(terrain_sample_coord(pc.terrain.patches.data[vis_terrain_patch(raw)], coord, size) / float(TERRAIN_TILE_QUADS));
-            } else {
-                const uvec2 ref = pc.cluster_refs.data[vis_cluster_ref(raw)];
-                vec2 uv;
-                color = sample_uv(coord, size, uvec2(raw, vis_triangle(raw)), ref, uv) ? checker(uv) : DEBUG_ERROR_COLOR;
-            }
-        }
     } else if (pc.op == OP_TRIANGLES) {
         uint raw;
         color = vec3(0);
@@ -251,21 +195,6 @@ void main() {
     } else if (pc.op == OP_DEPTH) {
         color = vec3(0);
         if (texelFetch(u_textures[nonuniformEXT(pc.depth_index)], coord, 0).r != 0.0) color = vec3(exp(-distance(pixel_world(coord, size), pc.camera.position.xyz) / 70.0));
-    } else if (pc.op == OP_DEPTH_NORMAL) {
-        color = vec3(0);
-        if (texelFetch(u_textures[nonuniformEXT(pc.depth_index)], coord, 0).r != 0.0) {
-            const ivec2 hi = size - 1;
-            const vec3 p = pixel_world(coord, size);
-            const vec3 xa = pixel_world(min(coord + ivec2(1, 0), hi), size) - p;
-            const vec3 xb = p - pixel_world(max(coord - ivec2(1, 0), ivec2(0)), size);
-            const vec3 ya = pixel_world(min(coord + ivec2(0, 1), hi), size) - p;
-            const vec3 yb = p - pixel_world(max(coord - ivec2(0, 1), ivec2(0)), size);
-            const vec3 dx = dot(xa, xa) < dot(xb, xb) ? xa : xb;
-            const vec3 dy = dot(ya, ya) < dot(yb, yb) ? ya : yb;
-            vec3 n = normalize(cross(dy, dx));
-            if (dot(n, pc.camera.position.xyz - p) < 0.0) n = -n;
-            color = srgb_to_linear(n * 0.5 + 0.5);
-        }
     } else if (pc.op == OP_VELOCITY) {
         const vec2 motion_px = texelFetch(u_textures[nonuniformEXT(pc.src_index)], coord, 0).rg * vec2(size);
         const float len = length(motion_px);

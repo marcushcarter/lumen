@@ -26,7 +26,8 @@ Entity editor_spawn(EditorContext& ctx, SpawnType p_type, Entity p_parent, Guid 
 
     const Entity e = world.create_persistent(Guid::generate());
     NameComponent name{};
-    snprintf(name.name, NameComponent::MAX_LENGTH, "%s", SPAWN_NAMES[(int)p_type]);
+    const AssetRegistry::Entry* asset = p_type == SpawnType::MESH && ctx.assets ? ctx.assets->find(p_mesh) : nullptr;
+    snprintf(name.name, NameComponent::MAX_LENGTH, "%s", asset ? asset->path.stem().string().c_str() : SPAWN_NAMES[(int)p_type]);
     world.add<NameComponent>(e, name);
 
     if (p_type != SpawnType::FOLDER) {

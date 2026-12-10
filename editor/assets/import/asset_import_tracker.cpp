@@ -220,16 +220,16 @@ void AssetImportTracker::tick()
     }
 }
 
-std::vector<std::filesystem::path> AssetImportTracker::pending_out(const std::filesystem::path& p_folder) const
+float AssetImportTracker::overall(std::filesystem::path& r_first, uint32_t& r_count) const
 {
-    std::vector<std::filesystem::path> out;
-    std::error_code ec;
+    r_count = 0;
+    float sum = 0.0f;
     for (const auto& s : sessions) {
-        if (s->cancel.load(std::memory_order_relaxed) || s->dst.parent_path() != p_folder) continue;
-        if (std::filesystem::exists(s->dst, ec)) continue;
-        out.push_back(s->dst);
+        if (s->cancel.load(std::memory_order_relaxed) || s->state.load(std::memory_order_acquire) != ImportSession::State::RUNNING) continue;
+        if (r_count++ == 0) r_first = s->dst;
+        sum += std::min(s->progress.load(std::memory_order_relaxed), 0.999f);
     }
-    return out;
+    return r_count ? sum / (float)r_count : 0.0f;
 }
 
 void AssetImportTracker::clear_staging(const Project& p_project)

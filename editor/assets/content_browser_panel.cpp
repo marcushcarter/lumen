@@ -157,7 +157,6 @@ void ContentBrowserPanel::_reset(const std::filesystem::path& p_root)
     _result_query.clear();
     _clear_selection();
     rename_target.clear();
-    cancel_request.clear();
     delete_requested = false;
     last_refresh = -1.0e9;
 }
@@ -215,18 +214,12 @@ void ContentBrowserPanel::_toggle(const std::filesystem::path& p_dir)
 void ContentBrowserPanel::_rows_emit(EditorContext& ctx, const std::filesystem::path& p_dir, uint16_t p_depth, uint64_t p_lines)
 {
     const Dir& dir = _cache_get(p_dir);
-    std::vector<std::filesystem::path> pending;
-    if (ctx.imports && ctx.imports->busy()) pending = ctx.imports->pending_out(p_dir);
-    const size_t total = dir.entries.size() + pending.size();
+    const size_t total = dir.entries.size();
     size_t i = 0;
     for (const Entry& e : dir.entries) {
         const bool last = ++i == total;
-        rows.push_back({ &e, {}, p_depth, last, p_lines });
+        rows.push_back({ &e, p_depth, last, p_lines });
         if (e.is_dir && open_folders.contains(e.path)) _rows_emit(ctx, e.path, (uint16_t)(p_depth + 1), last || p_depth > 64 ? p_lines : p_lines | (1ull << (p_depth - 1)));
-    }
-    for (const std::filesystem::path& p : pending) {
-        const bool last = ++i == total;
-        rows.push_back({ nullptr, p, p_depth, last, p_lines });
     }
 }
 
@@ -367,18 +360,15 @@ bool ContentBrowserPanel::_draw_row(EditorContext& ctx, const Entry& p_entry, ui
             if (n > 0) {
                 for (size_t at = p_entry.lower_name.find(_result_query); at != std::string::npos; at = p_entry.lower_name.find(_result_query, at + n)) {
                     const char* s0 = rel.c_str() + name_at + at;
-                    const float hx0 = x + ImGui::CalcTextSize(rel.c_str(), s0).x;
-                    const float hx1 = hx0 + ImGui::CalcTextSize(s0, s0 + n).x;
+                    ImFont* f = ImGui::GetFont();
+                    const float hx0 = x + f->CalcTextSizeA(font, FLT_MAX, 0.0f, rel.c_str(), s0).x;
+                    const float hx1 = x + f->CalcTextSizeA(font, FLT_MAX, 0.0f, rel.c_str(), s0 + n).x;
                     dl->AddRectFilled(ImVec2(hx0, p0.y + 1.0f), ImVec2(hx1, p1.y - 1.0f), ui.color.search_match);
                     dl->AddText(ImVec2(hx0, text_y), IM_COL32(0, 0, 0, 255), s0, s0 + n);
                 }
             }
         } else {
             dl->AddText(ImVec2(x, text_y), ui.color.text, p_entry.name.c_str());
-        }
-        if (ctx.imports && ctx.imports->busy() && !p_entry.is_dir) {
-            const float progress = ctx.imports->progress(p_entry.path);
-            if (progress >= 0.0f && progress < 1.0f) dl->AddRectFilled(ImVec2(p0.x, p1.y - ui.asset_browser.progress_height), ImVec2(p0.x + w * progress, p1.y), ui.color.accent);
         }
         dl->PopClipRect();
     }
@@ -392,33 +382,36 @@ bool ContentBrowserPanel::_draw_row(EditorContext& ctx, const Entry& p_entry, ui
     return activated;
 }
 
-void ContentBrowserPanel::_draw_pending(EditorContext& ctx, const std::filesystem::path& p_path, uint16_t p_depth, float p_row_h, uint64_t p_lines, bool p_last)
+float ContentBrowserPanel::_draw_import_bar(EditorContext& ctx, ImVec2 p_origin)
 {
+    std::filesystem::path first;
+    uint32_t count = 0;
+    const float progress = ctx.imports ? ctx.imports->overall(first, count) : 0.0f;
+    if (count == 0) return 0.0f;
     const UiStyle& ui = ui_style();
-    const float font = ImGui::GetFontSize();
-    ImGui::PushID(p_path.string().c_str());
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const float w = ImGui::GetContentRegionAvail().x;
-    ImGui::InvisibleButton("##pending", ImVec2(ImMax(1.0f, w), p_row_h));
+    const float h = ui.row;
+    const float x0 = ImGui::GetWindowPos().x;
+    const float x1 = x0 + ImGui::GetWindowSize().x;
+    const ImVec2 p0(x0, p_origin.y);
+    const ImVec2 p1(x1, p_origin.y + h);
+    ImGui::SetCursorScreenPos(p0);
+    ImGui::InvisibleButton("##import_bar", ImVec2(ImMax(1.0f, x1 - x0), h));
     ui_context_menu_push_style();
-    if (ImGui::BeginPopupContextItem("##pending_menu")) {
-        if (ImGui::MenuItem("Cancel Import")) cancel_request = p_path;
+    if (ImGui::BeginPopupContextItem("##import_bar_menu")) {
+        if (ImGui::MenuItem(count > 1 ? "Cancel All Imports" : "Cancel Import")) ctx.imports->cancel_all();
         ImGui::EndPopup();
     }
     ui_context_menu_pop_style();
-    const float progress = ImMax(ctx.imports->progress(p_path), 0.0f);
-    char label[320];
-    std::snprintf(label, sizeof(label), "%s  (%d%%)", p_path.filename().string().c_str(), (int)(progress * 100.0f));
-    const float x = p0.x + ui.outliner.pad_x + (float)p_depth * font + font + ui.outliner.box_gap + font * ui.outliner.icon_width_scale + ui.outliner.icon_gap;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float lx = p0.x + ui.outliner.pad_x + (float)p_depth * font;
-    ui_tree_lines(dl, p0.x + ui.outliner.pad_x, font, p0.y, p0.y + p_row_h, p_depth, p_lines, p_last, lx + font + ui.outliner.box_gap);
-    const float icon_w = font * ui.outliner.icon_width_scale;
-    const float icon_px = ImFloor(font * 1.2f);
-    ui_icon_file(dl, ImVec2(lx + font + ui.outliner.box_gap + ImFloor((icon_w - icon_px) * 0.5f), p0.y + ImFloor((p_row_h - icon_px) * 0.5f)), icon_px);
-    dl->AddText(ImVec2(x, ImFloor(p0.y + (p_row_h - font) * 0.5f)), ui.color.text_dim, label);
-    dl->AddRectFilled(ImVec2(p0.x, p0.y + p_row_h - ui.asset_browser.progress_height), ImVec2(p0.x + w * progress, p0.y + p_row_h), ui.color.accent);
-    ImGui::PopID();
+    dl->PushClipRect(p0, p1, false);
+    dl->AddRectFilled(p0, p1, ui.color.field);
+    dl->AddRectFilled(p0, ImVec2(x0 + (x1 - x0) * progress, p1.y), ui.color.accent);
+    char label[320];
+    if (count > 1) std::snprintf(label, sizeof(label), "Importing %u assets  %d%%", count, (int)(progress * 100.0f));
+    else std::snprintf(label, sizeof(label), "Importing %s  %d%%", first.filename().string().c_str(), (int)(progress * 100.0f));
+    ui_text_centered(dl, p0, p1, ui.color.text, label, nullptr);
+    dl->PopClipRect();
+    return h;
 }
 
 void ContentBrowserPanel::_draw_root(float p_row_h)
@@ -488,16 +481,12 @@ void ContentBrowserPanel::_draw_list(EditorContext& ctx, const char* p_id, ImVec
             clipper.Begin((int)rows.size(), row_h);
             if (!_scroll_target.empty()) {
                 for (int i = 0; i < (int)rows.size(); i++) {
-                    if (rows[i].entry && rows[i].entry->path == _scroll_target) clipper.IncludeItemByIndex(i);
+                    if (rows[i].entry->path == _scroll_target) clipper.IncludeItemByIndex(i);
                 }
             }
             while (clipper.Step()) {
                 for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++) {
                     const Row& r = rows[i];
-                    if (!r.entry) {
-                        _draw_pending(ctx, r.pending, r.depth, row_h, r.lines, r.last);
-                        continue;
-                    }
                     if (_draw_row(ctx, *r.entry, r.depth, row_h, false, r.lines, r.last)) activate = r.entry->path;
                 }
             }
@@ -538,7 +527,9 @@ void ContentBrowserPanel::draw_contents(EditorContext& ctx)
     _cache_tick(ImGui::GetTime());
     _order.clear();
 
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImVec2 top = ImGui::GetCursorScreenPos();
+    const float bar_h = _draw_import_bar(ctx, top);
+    const ImVec2 origin(top.x, top.y + bar_h);
     const float bw = ImGui::GetFrameHeight();
     ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + ImFloor((ui.row - bw) * 0.5f)));
     ImGui::SetNextItemWidth(ImMax(1.0f, ImGui::GetContentRegionAvail().x - bw - 1.0f));
@@ -586,10 +577,6 @@ void ContentBrowserPanel::draw_contents(EditorContext& ctx)
     if (_delete_refresh && _deleting->load() == 0u) {
         _delete_refresh = false;
         request_refresh();
-    }
-    if (!cancel_request.empty()) {
-        ctx.imports->cancel(cancel_request);
-        cancel_request.clear();
     }
 }
 

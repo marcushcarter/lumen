@@ -90,7 +90,7 @@ struct AssetImportTracker
     void tick();
     void _commit(ImportSession& r_session);
 
-    std::vector<std::filesystem::path> pending_out(const std::filesystem::path& p_folder) const;
+    float overall(std::filesystem::path& r_first, uint32_t& r_count) const;
 
     static void clear_staging(const Project& p_project);
     static Error resolve_import(const Project& p_project, AssetType p_type, const std::filesystem::path& p_dest, Guid& r_guid, std::filesystem::path& r_content_bin);

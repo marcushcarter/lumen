@@ -541,7 +541,7 @@ Error ModelCooker::reimport(EditorContext& ctx, const std::filesystem::path& p_l
     job.reimport = true;
     if (p_override) job.settings.mesh_settings = p_override->mesh_settings;
 
-    if (_launch(ctx, job, folder) != OK) return FAILED;
+    if (_launch(ctx, job, p_lmesh) != OK) return FAILED;
     log_write("Reimporting '%s' from '%s'.", p_lmesh.filename().string().c_str(), source.string().c_str());
     return OK;
 }

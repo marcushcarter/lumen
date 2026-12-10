@@ -34,6 +34,7 @@ struct MemoryPanel : Panel
     void _draw_transient_buffers(const RenderGraph& graph);
 
     const char* name() const override { return "Memory"; }
+    bool closable() const override { return true; }
     ImVec2 window_padding() const override { return ui_style().panel.padding; }
     void draw_contents(EditorContext& ctx) override;
 };

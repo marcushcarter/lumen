@@ -37,7 +37,6 @@ struct ContentBrowserPanel : Panel
 
     struct Row {
         const Entry* entry = nullptr;
-        std::filesystem::path pending;
         uint16_t depth = 0;
         bool last = false;
         uint64_t lines = 0;
@@ -68,7 +67,6 @@ struct ContentBrowserPanel : Panel
     std::filesystem::path rename_target;
     char rename_buf[256] = {};
     bool rename_focus = false;
-    std::filesystem::path cancel_request;
     std::filesystem::path _scroll_target;
     std::filesystem::path _hover_path;
     AssetInfo _hover_info;
@@ -93,7 +91,7 @@ struct ContentBrowserPanel : Panel
 
     void _draw_list(EditorContext& ctx, const char* p_id, ImVec2 p_size, bool p_results);
     bool _draw_row(EditorContext& ctx, const Entry& p_entry, uint16_t p_depth, float p_row_h, bool p_show_path, uint64_t p_lines = 0, bool p_last = true);
-    void _draw_pending(EditorContext& ctx, const std::filesystem::path& p_path, uint16_t p_depth, float p_row_h, uint64_t p_lines, bool p_last);
+    float _draw_import_bar(EditorContext& ctx, ImVec2 p_origin);
     void _draw_root(float p_row_h);
     void _drag_source(const Entry& p_entry);
     void _list_end(EditorContext& ctx);

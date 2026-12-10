@@ -7,6 +7,8 @@
 
 namespace lumen {
 
+static constexpr float DEV_LOD_BIAS = 0.25f;
+
 void settings_detect_support(const drivers::DeviceDriverVulkan& p_dd)
 {
     const auto& caps = p_dd.capabilities;
@@ -68,6 +70,17 @@ void settings_apply_path(const UserSettings&, SceneRenderPath& r_path)
     r_path.surfels.pixel_stride_y = 2u;
     r_path.surfels.gi_filter_count = 3u;
     r_path.surfels.ray_budget_scale = 0.75f;
+}
+
+void settings_apply_dev(bool p_dev, RenderView& r_view, SceneRenderPath* r_path)
+{
+    r_view.dev = p_dev;
+    if (!p_dev) return;
+    r_view.lod_bias = DEV_LOD_BIAS;
+    if (!r_path) return;
+    r_path->screen_space.rf_enabled = false;
+    r_path->screen_space.ao_enabled = false;
+    r_path->screen_space.gi_guide = false;
 }
 
 }

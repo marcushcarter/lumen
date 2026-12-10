@@ -148,6 +148,7 @@ void TerrainCache::_activate(Guid p_terrain)
     retired.clear();
     height_lo = h.height_min;
     height_hi = h.height_max;
+    _upload_bounds();
     signature = hash_combine(p_terrain.value, ++_activations);
 }
 
@@ -172,6 +173,11 @@ void TerrainCache::_deactivate()
     }
     inflight.clear();
     ready.clear();
+    if (bounds.buffer) {
+        dd->device_wait_idle();
+        dd->buffer_free(bounds);
+        bounds = {};
+    }
     source.close();
     guid = {};
     tiles.clear();
@@ -180,6 +186,29 @@ void TerrainCache::_deactivate()
     retired.clear();
     patch_count = 0;
     signature = 0;
+}
+
+void TerrainCache::_upload_bounds()
+{
+    const uint32_t tiles_n = source.tile_count();
+    const uint32_t leaves = 1u << TRACE_LEAF_LEVEL;
+    std::vector<uint32_t> words((size_t)tiles_n * (1 + leaves * leaves));
+    const uint32_t nodes = source.header.bounds_nodes;
+    const uint32_t leaf_base = source.bounds_level_base[TRACE_LEAF_LEVEL];
+    for (uint32_t t = 0; t < tiles_n; t++) {
+        const uint16_t* tile = source.bounds.data() + 2 * (size_t)t * nodes;
+        words[t] = (uint32_t)tile[0] | ((uint32_t)tile[1] << 16);
+        uint32_t* dst = words.data() + tiles_n + (size_t)t * leaves * leaves;
+        for (uint32_t n = 0; n < leaves * leaves; n++) {
+            const uint16_t* node = tile + 2 * (leaf_base + n);
+            dst[n] = (uint32_t)node[0] | ((uint32_t)node[1] << 16);
+        }
+    }
+    const VkDeviceSize bytes = (VkDeviceSize)words.size() * sizeof(uint32_t);
+    bounds = dd->buffer_create({ .size = bytes, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = true, .name = "terrain_bounds" });
+    if (!bounds.buffer) return;
+    const drivers::DeviceDriverVulkan::BufferUpload up{ &bounds, words.data(), bytes, 0 };
+    dd->buffer_upload_batch(&up, 1);
 }
 
 VkDeviceSize TerrainCache::_slot_word(uint32_t p_slot) const
@@ -441,6 +470,7 @@ void TerrainCache::update(Guid p_terrain, const CameraUniform& p_camera, uint64_
     u.tile_table = tb.device_address;
     u.patches = pb.device_address;
     u.coarse_base = 0;
+    u.bounds = bounds.device_address;
     dd->buffer_update(ub, &u, sizeof(TerrainUniform));
     dd->buffer_flush(ub, 0, sizeof(TerrainUniform));
     frame_active = true;

@@ -48,6 +48,7 @@ Error GeometryPool::initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_fra
     _arena_setup(ArenaKind::PAGE_RESIDENT, sizeof(uint32_t), 16u << 10, MAX_PAGES, 0, "geo_page_resident");
     _arena_setup(ArenaKind::PAGE_STAMP, sizeof(uint32_t), 16u << 10, MAX_PAGES, 0, "geo_page_stamp");
     _arena_setup(ArenaKind::GROUP_REFINED, sizeof(uint32_t), 16u << 10, MAX_GROUPS, 0, "geo_group_refined");
+    _arena_setup(ArenaKind::PROXY, sizeof(uint32_t), 1u << 18, MAX_PROXY_WORDS, 0, "geo_proxies");
 
     address_buffers.resize(frame_count);
     for (Buffer& b : address_buffers) {
@@ -179,6 +180,7 @@ void GeometryPool::begin_frame(uint64_t p_frame_number, uint32_t p_slot, VkDevic
     a.stream_requests = stream_requests.device_address;
     a.stream_frame = (uint32_t)(frame_number + 1);
     a.stream_request_capacity = STREAM_REQUEST_CAPACITY;
+    a.proxies = _arena(ArenaKind::PROXY).buffer.device_address;
 
     Buffer& b = address_buffers[p_slot];
     dd->buffer_update(b, &a, sizeof(a));
@@ -397,6 +399,7 @@ void GeometryPool::_release(const MeshRanges& p_r)
     skin_alloc.free(p_r.skin, p_r.skin_count);
     node_alloc.free(p_r.node, p_r.node_count);
     page_alloc.free(p_r.page, p_r.page_count);
+    proxy_alloc.free(p_r.proxy, p_r.proxy_count);
 }
 
 void GeometryPool::_retire_buffer(Buffer& r_buffer)
@@ -466,6 +469,7 @@ void GeometryPool::clear()
     mesh_guids.clear();
     mesh_joint_boxes.clear();
     mesh_rigs.clear();
+    mesh_proxies.clear();
     free_meshes.clear();
     by_guid.clear();
     _retired_meshes.clear();
@@ -499,9 +503,24 @@ void GeometryPool::clear()
     skin_alloc.reset(_arena(ArenaKind::SKIN).capacity);
     node_alloc.reset(_arena(ArenaKind::NODES).capacity);
     page_alloc.reset(_arena(ArenaKind::PAGE_RESIDENT).capacity);
+    proxy_alloc.reset(_arena(ArenaKind::PROXY).capacity);
     cluster_extent = 0;
     max_cluster_tris = 0;
     max_node_depth = 0;
+}
+
+void GeometryPool::_set_proxy_info(uint32_t p_id, const std::vector<uint32_t>& p_words)
+{
+    if (mesh_proxies.size() <= p_id) mesh_proxies.resize((size_t)p_id + 1);
+    ProxyInfo info;
+    if (p_words.size() >= LMESH_PROXY_HEADER_WORDS) {
+        LMeshProxyHeader h;
+        std::memcpy(&h, p_words.data(), sizeof(h));
+        info.nodes = h.node_count;
+        info.vertices = h.vertex_count;
+        info.skinned = h.skin_offset != 0 && h.refit_offset != 0;
+    }
+    mesh_proxies[p_id] = info;
 }
 
 uint32_t GeometryPool::_claim_id()
@@ -631,6 +650,7 @@ uint32_t GeometryPool::_load_resident(Guid p_guid, const std::string& p_name, LM
     r.skin_count = skinned ? (uint32_t)skin.size() : 0u;
     r.node_count = h.node_count;
     r.page_count = h.page_count;
+    r.proxy_count = (uint32_t)r_data.proxy.size();
 
     auto reserve = [&](uint32_t& r_offset, RangeAllocator& r_alloc, ArenaKind p_kind, uint32_t p_count) {
         if (p_count == 0) return true;
@@ -638,6 +658,7 @@ uint32_t GeometryPool::_load_resident(Guid p_guid, const std::string& p_name, LM
         return r_offset != RangeAllocator::INVALID;
     };
     const bool reserved =
+        reserve(r.proxy, proxy_alloc, ArenaKind::PROXY, r.proxy_count) &&
         reserve(r.position, position_alloc, ArenaKind::POSITIONS, r.position_count) &&
         reserve(r.attribute, attribute_alloc, ArenaKind::ATTRIBUTES, r.attribute_count) &&
         reserve(r.tri, tri_alloc, ArenaKind::LOCAL_TRIANGLES, r.tri_count) &&
@@ -693,11 +714,13 @@ uint32_t GeometryPool::_load_resident(Guid p_guid, const std::string& p_name, LM
     m.uv_min = h.uv_min;
     m.uv_extent = h.uv_extent;
     m.bounds_sphere = h.bounds_sphere;
+    m.proxy = r.proxy_count ? r.proxy : PROXY_NONE;
 
     std::vector<drivers::DeviceDriverVulkan::BufferUpload> uploads;
     auto add = [&](ArenaKind p_kind, uint32_t p_offset, const void* p_data, size_t p_bytes) {
         if (p_bytes) uploads.push_back({ &_arena(p_kind).buffer, p_data, (VkDeviceSize)p_bytes, (VkDeviceSize)p_offset * _arena(p_kind).stride });
     };
+    add(ArenaKind::PROXY, r.proxy, r_data.proxy.data(), r_data.proxy.size() * sizeof(uint32_t));
     add(ArenaKind::POSITIONS, r.position, positions.data(), positions.size() * sizeof(uint32_t));
     add(ArenaKind::ATTRIBUTES, r.attribute, attributes.data(), attributes.size() * sizeof(uint32_t));
     add(ArenaKind::LOCAL_TRIANGLES, r.tri, r_data.local_tris.data(), r_data.local_tris.size() * sizeof(uint32_t));
@@ -721,6 +744,7 @@ uint32_t GeometryPool::_load_resident(Guid p_guid, const std::string& p_name, LM
     }
 
     _commit_id(p_id, p_guid, m, r, std::move(joint_boxes), std::move(r_data.rig));
+    _set_proxy_info(p_id, r_data.proxy);
     streams[p_id] = StreamMesh{};
     max_cluster_tris = std::max(max_cluster_tris, mesh_max_tris);
     max_node_depth = std::max(max_node_depth, mesh_depth);
@@ -741,6 +765,7 @@ uint32_t GeometryPool::_load_streamed(Guid p_guid, const std::filesystem::path& 
     r.group_count = h.group_count;
     r.node_count = h.node_count;
     r.page_count = h.page_count;
+    r.proxy_count = (uint32_t)r_tables.proxy.size();
 
     auto reserve = [&](uint32_t& r_offset, RangeAllocator& r_alloc, ArenaKind p_kind, uint32_t p_count) {
         if (p_count == 0) return true;
@@ -748,6 +773,7 @@ uint32_t GeometryPool::_load_streamed(Guid p_guid, const std::filesystem::path& 
         return r_offset != RangeAllocator::INVALID;
     };
     const bool reserved =
+        reserve(r.proxy, proxy_alloc, ArenaKind::PROXY, r.proxy_count) &&
         reserve(r.group, group_alloc, ArenaKind::GROUPS, r.group_count) &&
         reserve(r.node, node_alloc, ArenaKind::NODES, r.node_count) &&
         reserve(r.page, page_alloc, ArenaKind::PAGE_RESIDENT, r.page_count);
@@ -864,6 +890,7 @@ uint32_t GeometryPool::_load_streamed(Guid p_guid, const std::filesystem::path& 
     m.uv_min = h.uv_min;
     m.uv_extent = h.uv_extent;
     m.bounds_sphere = h.bounds_sphere;
+    m.proxy = r.proxy_count ? r.proxy : PROXY_NONE;
 
     std::vector<drivers::DeviceDriverVulkan::BufferUpload> uploads;
     auto add = [&](ArenaKind p_kind, uint32_t p_offset, const void* p_data, size_t p_bytes) {
@@ -884,6 +911,7 @@ uint32_t GeometryPool::_load_streamed(Guid p_guid, const std::filesystem::path& 
         add(ArenaKind::CLUSTER_SLOTS, sp.cluster, root_cslots[p].data(), root_cslots[p].size() * sizeof(uint32_t));
         add(ArenaKind::CLUSTER_BOUNDS, sp.cluster, root_bounds[p].data(), root_bounds[p].size() * sizeof(uint32_t));
     }
+    add(ArenaKind::PROXY, r.proxy, r_tables.proxy.data(), r_tables.proxy.size() * sizeof(uint32_t));
     add(ArenaKind::GROUPS, r.group, r_tables.groups.data(), r_tables.groups.size() * sizeof(ClusterGroup));
     add(ArenaKind::GROUP_REFINED, r.group, group_refined.data(), group_refined.size() * sizeof(uint32_t));
     add(ArenaKind::NODES, r.node, nodes.data(), nodes.size() * sizeof(LMeshNode));
@@ -908,6 +936,8 @@ uint32_t GeometryPool::_load_streamed(Guid p_guid, const std::filesystem::path& 
     const uint32_t tri_count = h.tri_count;
     const uint32_t cluster_count = h.cluster_count;
     LMeshRig rig = std::move(r_tables.rig);
+    _set_proxy_info(p_id, r_tables.proxy);
+    r_tables.proxy = {};
     std::vector<JointBox> joint_boxes = _joint_boxes(r_tables.joint_boxes);
     source->tables = std::make_shared<const LMeshData>(std::move(r_tables));
     s.source = std::move(source);

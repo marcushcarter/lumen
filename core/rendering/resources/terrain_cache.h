@@ -87,7 +87,10 @@ struct TerrainCache
     vec3 frozen_camera = vec3(0.0f);
     uint32_t frozen_count = 0;
 
+    static constexpr uint32_t TRACE_LEAF_LEVEL = LTERRAIN_LOD_COUNT - 1;
+
     drivers::DeviceDriverVulkan::Buffer heights;
+    drivers::DeviceDriverVulkan::Buffer bounds;
     std::vector<drivers::DeviceDriverVulkan::Buffer> staging;
     std::vector<drivers::DeviceDriverVulkan::Buffer> patch_buffers;
     std::vector<drivers::DeviceDriverVulkan::Buffer> tile_buffers;
@@ -111,6 +114,7 @@ struct TerrainCache
     void _compute_ranges();
     void _activate(Guid p_terrain);
     void _deactivate();
+    void _upload_bounds();
     void _plan_streaming(const vec3& p_camera);
     void _receive(uint64_t p_frame_number);
     bool _alloc_slot(uint32_t p_lod, uint64_t p_frame_number, uint32_t& r_slot);

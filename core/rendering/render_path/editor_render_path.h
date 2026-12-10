@@ -43,6 +43,7 @@ struct EditorRenderPath : SceneRenderPath
         ui.viewport = "Viewport";
         ui.viewport_fallback = "DisplayColor";
         debug.water = &water;
+        debug.trace = &trace;
         features.push_back(&debug);
         features.push_back(&grid);
         features.push_back(&lines);

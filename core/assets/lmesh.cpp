@@ -767,6 +767,52 @@ static bool _decode(const uint8_t* p_src, size_t p_bytes, size_t p_count, std::v
     return p_bytes > 0 && meshopt_decodeVertexBuffer(r_out.data(), p_count, sizeof(T), p_src, p_bytes) == 0;
 }
 
+const char* lmesh_validate_proxy(const std::vector<uint32_t>& p_words)
+{
+    if (p_words.empty()) return nullptr;
+    if (p_words.size() < LMESH_PROXY_HEADER_WORDS) return "truncated proxy header";
+    LMeshProxyHeader h;
+    std::memcpy(&h, p_words.data(), sizeof(h));
+    const uint64_t size = p_words.size();
+    if (h.node_count == 0 || h.tri_count == 0 || h.vertex_count == 0 || h.vertex_count > LMESH_PROXY_MAX_VERTS) return "bad proxy counts";
+    if (h.node_offset < LMESH_PROXY_HEADER_WORDS || (uint64_t)h.node_offset + (uint64_t)h.node_count * LMESH_PROXY_NODE_WORDS > size) return "proxy nodes out of bounds";
+    if ((uint64_t)h.tri_offset + (uint64_t)h.tri_count * LMESH_PROXY_TRI_WORDS > size) return "proxy triangles out of bounds";
+    if ((uint64_t)h.vertex_offset + (uint64_t)h.vertex_count * LMESH_PROXY_VERTEX_WORDS > size) return "proxy vertices out of bounds";
+    if (h.tri_count > LMESH_PROXY_LEAF_MAX_FIRST) return "bad proxy counts";
+    for (uint32_t i = 0; i < h.node_count; i++) {
+        LMeshProxyNode n;
+        std::memcpy(&n, p_words.data() + h.node_offset + (size_t)i * LMESH_PROXY_NODE_WORDS, sizeof(n));
+        for (uint32_t c = 0; c < LMESH_PROXY_WIDTH; c++) {
+            const uint32_t child = n.child[c];
+            if (child == LMESH_PROXY_CHILD_EMPTY) continue;
+            if (lmesh_proxy_is_leaf(child)) {
+                if (lmesh_proxy_leaf_count(child) == 0 || (uint64_t)lmesh_proxy_leaf_first(child) + lmesh_proxy_leaf_count(child) > h.tri_count) return "proxy leaf out of range";
+            } else if (child <= i || child >= h.node_count) {
+                return "proxy node child out of range";
+            }
+        }
+    }
+    if (h.skin_offset && (uint64_t)h.skin_offset + (uint64_t)h.vertex_count * LMESH_PROXY_SKIN_WORDS > size) return "proxy skin out of bounds";
+    if (h.refit_offset) {
+        if ((uint64_t)h.refit_offset + 1 > size) return "proxy refit out of bounds";
+        const uint32_t levels = p_words[h.refit_offset];
+        const uint64_t list = (uint64_t)h.refit_offset + 2 + levels;
+        if (list > size) return "proxy refit out of bounds";
+        const uint32_t total = p_words[h.refit_offset + 1 + levels];
+        if (list + total > size || total != h.node_count) return "proxy refit out of bounds";
+        for (uint32_t l = 0; l < levels; l++) if (p_words[h.refit_offset + 1 + l] > p_words[h.refit_offset + 2 + l]) return "bad proxy refit levels";
+        for (uint32_t k = 0; k < total; k++) {
+            if (p_words[list + k] >= h.node_count) return "bad proxy refit node";
+        }
+    }
+    for (uint32_t t = 0; t < h.tri_count; t++) {
+        const uint32_t w0 = p_words[h.tri_offset + (size_t)t * LMESH_PROXY_TRI_WORDS];
+        const uint32_t w1 = p_words[h.tri_offset + (size_t)t * LMESH_PROXY_TRI_WORDS + 1];
+        if ((w0 & 0xFFFFu) >= h.vertex_count || (w0 >> 16) >= h.vertex_count || (w1 & 0xFFFFu) >= h.vertex_count) return "proxy index out of range";
+    }
+    return nullptr;
+}
+
 std::vector<LMeshJointBox> lmesh_joint_boxes(const LMeshData& p_data)
 {
     std::vector<LMeshJointBox> boxes;
@@ -844,7 +890,7 @@ bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshDat
     const size_t joint_box_bytes = joint_boxes.size() * sizeof(LMeshJointBox);
 
     LMeshPayloadHeader header = p_data.header;
-    header.section_count = 6;
+    header.section_count = 7;
     header.group_child_page_count = (uint32_t)p_data.group_child_pages.size();
 
     const uint64_t sections_at = sizeof(LAssetHeader) + sizeof(LMeshPayloadHeader) + rig_bytes;
@@ -852,7 +898,9 @@ bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshDat
     const uint64_t blobs_at = resident_at + resident.size();
     const uint64_t joint_boxes_at = blobs_at + blobs.size();
     const uint64_t skeleton_at = joint_boxes_at + joint_box_bytes;
-    const uint64_t materials_at = skeleton_at + p_data.skeleton.size();
+    const uint64_t proxy_at = skeleton_at + p_data.skeleton.size();
+    const uint64_t proxy_bytes = p_data.proxy.size() * sizeof(uint32_t);
+    const uint64_t materials_at = proxy_at + proxy_bytes;
     const uint64_t collision_at = materials_at;
     const uint64_t total = collision_at + p_data.collision.size();
     if (total > UINT32_MAX) {
@@ -862,11 +910,12 @@ bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshDat
     for (LMeshPage& page : pages) page.offset += blobs_at;
     std::memcpy(resident.data() + pages_at, pages.data(), pages.size() * sizeof(LMeshPage));
 
-    const LMeshSection sections[6] = {
+    const LMeshSection sections[7] = {
         { LMeshSectionType::RASTER_RESIDENT, 0, resident_at, resident.size() },
         { LMeshSectionType::RASTER_PAGES, 0, blobs_at, blobs.size() },
         { LMeshSectionType::JOINT_BOXES, 0, joint_boxes_at, joint_box_bytes },
         { LMeshSectionType::SKELETON, 0, skeleton_at, p_data.skeleton.size() },
+        { LMeshSectionType::PROXY, 0, proxy_at, proxy_bytes },
         { LMeshSectionType::MATERIALS, 0, materials_at, 0 },
         { LMeshSectionType::COLLISION, 0, collision_at, p_data.collision.size() },
     };
@@ -887,11 +936,12 @@ bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshDat
         _append(out, p_data.rig.inverse_binds.data(), p_data.rig.inverse_binds.size());
         _append(out, rig_names.data(), rig_names.size());
     }
-    _append(out, sections, 6);
+    _append(out, sections, 7);
     _append(out, resident.data(), resident.size());
     _append(out, blobs.data(), blobs.size());
     _append(out, joint_boxes.data(), joint_boxes.size());
     _append(out, p_data.skeleton.data(), p_data.skeleton.size());
+    _append(out, p_data.proxy.data(), p_data.proxy.size());
     _append(out, p_data.collision.data(), p_data.collision.size());
     if (out.size() != total) return false;
 
@@ -947,12 +997,22 @@ static const char* _open_streamed(std::ifstream& r_file, uint64_t p_file_size, L
 
     const LMeshSection* resident = nullptr;
     const LMeshSection* joint_boxes = nullptr;
+    const LMeshSection* proxy = nullptr;
     for (const LMeshSection& s : r_data.sections) {
         if (s.offset + s.size > p_file_size || s.offset + s.size < s.offset) return "section out of bounds";
         if (s.type == LMeshSectionType::RASTER_RESIDENT) resident = &s;
         if (s.type == LMeshSectionType::JOINT_BOXES) joint_boxes = &s;
+        if (s.type == LMeshSectionType::PROXY) proxy = &s;
     }
     if (!resident) return "no raster section";
+    if (proxy && proxy->size) {
+        if (proxy->size % sizeof(uint32_t)) return "bad proxy";
+        const std::vector<uint8_t> words = _read_range(r_file, proxy->offset, proxy->size);
+        if (words.size() != proxy->size) return "truncated proxy";
+        r_data.proxy.resize(words.size() / sizeof(uint32_t));
+        std::memcpy(r_data.proxy.data(), words.data(), words.size());
+        if (const char* why = lmesh_validate_proxy(r_data.proxy)) return why;
+    }
     if (joint_boxes && joint_boxes->size) {
         if (joint_boxes->size % sizeof(LMeshJointBox) || joint_boxes->size / sizeof(LMeshJointBox) > MESH_MAX_JOINTS) return "bad joint boxes";
         const std::vector<uint8_t> boxes = _read_range(r_file, joint_boxes->offset, joint_boxes->size);

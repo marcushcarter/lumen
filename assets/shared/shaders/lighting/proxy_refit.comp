@@ -1,0 +1,178 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+
+#include "common/geometry.glsl"
+#include "common/camera.glsl"
+#include "common/instances.glsl"
+#include "common/skinning.glsl"
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, scalar) readonly buffer RefitJobBuffer { uvec2 data[]; };
+layout(buffer_reference, scalar) coherent buffer SkinnedProxyBuffer { uint data[]; };
+
+layout(push_constant) uniform Push {
+    CameraBuffer camera;
+    GeometryBuffer geometry;
+    InstanceBuffer instances;
+    RefitJobBuffer jobs;
+    SkinnedProxyBuffer skinned;
+    uint job_count;
+} pc;
+
+const uint GROUP = 256u;
+const uint NODE_WORDS = 16u;
+const uint BOX_WORDS = 6u;
+const uint WIDTH = 4u;
+const uint CHILD_EMPTY = 0u;
+const uint CHILD_LEAF = 0x80000000u;
+const uint LEAF_SHIFT = 24u;
+const uint LEAF_COUNT = 0x7Fu;
+const uint LEAF_FIRST = 0xFFFFFFu;
+const int EXPONENT_BIAS = 127;
+const uint TRI_WORDS = 2u;
+const uint VERTEX_WORDS = 4u;
+const uint SKIN_WORDS = 2u;
+
+uint oct_pack(vec3 p_n) {
+    vec3 n = p_n / max(abs(p_n.x) + abs(p_n.y) + abs(p_n.z), 1e-8);
+    vec2 e = n.xy;
+    if (n.z < 0.0) e = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    return packSnorm2x16(clamp(e, -1.0, 1.0));
+}
+
+vec3 oct_unpack(uint p_w) {
+    const vec2 e = unpackSnorm2x16(p_w);
+    vec3 v = vec3(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    if (v.z < 0.0) v.xy = (1.0 - abs(v.yx)) * vec2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0);
+    return normalize(v);
+}
+
+vec3 out_vec3(uint p_at) {
+    return uintBitsToFloat(uvec3(pc.skinned.data[p_at], pc.skinned.data[p_at + 1u], pc.skinned.data[p_at + 2u]));
+}
+
+void out_store_vec3(uint p_at, vec3 p_v) {
+    pc.skinned.data[p_at] = floatBitsToUint(p_v.x);
+    pc.skinned.data[p_at + 1u] = floatBitsToUint(p_v.y);
+    pc.skinned.data[p_at + 2u] = floatBitsToUint(p_v.z);
+}
+
+void sync() {
+    memoryBarrierBuffer();
+    barrier();
+}
+
+void main() {
+    const uint job_index = gl_WorkGroupID.x;
+    if (job_index >= pc.job_count) return;
+    const uint lid = gl_LocalInvocationIndex;
+    const uvec2 job = pc.jobs.data[job_index];
+    const Instance inst = pc.instances.data[job.x];
+    const uint base = pc.geometry.meshes.data[inst.mesh_id].proxy;
+    UintBuffer words = pc.geometry.proxies;
+    const uint node_count = words.data[base];
+    const uint vertex_count = words.data[base + 2u];
+    const uint src_nodes = base + words.data[base + 3u];
+    const uint src_tris = base + words.data[base + 4u];
+    const uint src_vertices = base + words.data[base + 5u];
+    const uint src_skin = base + words.data[base + 6u];
+    const uint refit = base + words.data[base + 7u];
+    const uint joint_base = pc.camera.skins.data[inst.skin_id].joint_base;
+    const uint dst_nodes = job.y;
+    const uint dst_vertices = job.y + node_count * NODE_WORDS;
+    const uint dst_boxes = dst_vertices + vertex_count * VERTEX_WORDS;
+
+    for (uint v = lid; v < vertex_count; v += GROUP) {
+        const uint at = src_vertices + v * VERTEX_WORDS;
+        const vec3 p = uintBitsToFloat(uvec3(words.data[at], words.data[at + 1u], words.data[at + 2u]));
+        const vec3 n = oct_unpack(words.data[at + 3u]);
+        const uint jw = words.data[src_skin + v * SKIN_WORDS];
+        const uint ww = words.data[src_skin + v * SKIN_WORDS + 1u];
+        const uvec4 joints = uvec4(jw & 0xFFu, (jw >> 8u) & 0xFFu, (jw >> 16u) & 0xFFu, jw >> 24u);
+        const SkinRows rows = skin_blend(pc.camera, joint_base, joints, unpackUnorm4x8(ww), SKIN_CURR);
+        const uint dst = dst_vertices + v * VERTEX_WORDS;
+        out_store_vec3(dst, skin_point(rows, p));
+        pc.skinned.data[dst + 3u] = oct_pack(skin_direction(rows, n));
+    }
+    sync();
+
+    const uint levels = words.data[refit];
+    const uint list = refit + 2u + levels;
+    for (uint l = 0u; l < levels; l++) {
+        const uint begin = words.data[refit + 1u + l];
+        const uint end = words.data[refit + 2u + l];
+        for (uint k = begin + lid; k < end; k += GROUP) {
+            const uint node = words.data[list + k];
+            const uint src = src_nodes + node * NODE_WORDS;
+            const uint dst = dst_nodes + node * NODE_WORDS;
+            vec3 c_lo[WIDTH];
+            vec3 c_hi[WIDTH];
+            uint children[WIDTH];
+            vec3 lo = vec3(3.0e38);
+            vec3 hi = vec3(-3.0e38);
+            for (uint c = 0u; c < WIDTH; c++) {
+                const uint child = words.data[src + 10u + c];
+                children[c] = child;
+                c_lo[c] = vec3(3.0e38);
+                c_hi[c] = vec3(-3.0e38);
+                if (child == CHILD_EMPTY) continue;
+                if ((child & CHILD_LEAF) != 0u) {
+                    const uint first = child & LEAF_FIRST;
+                    const uint count = (child >> LEAF_SHIFT) & LEAF_COUNT;
+                    for (uint t = first; t < first + count; t++) {
+                        const uint w0 = words.data[src_tris + t * TRI_WORDS];
+                        const uint w1 = words.data[src_tris + t * TRI_WORDS + 1u];
+                        const vec3 p0 = out_vec3(dst_vertices + (w0 & 0xFFFFu) * VERTEX_WORDS);
+                        const vec3 p1 = out_vec3(dst_vertices + (w0 >> 16u) * VERTEX_WORDS);
+                        const vec3 p2 = out_vec3(dst_vertices + (w1 & 0xFFFFu) * VERTEX_WORDS);
+                        c_lo[c] = min(c_lo[c], min(p0, min(p1, p2)));
+                        c_hi[c] = max(c_hi[c], max(p0, max(p1, p2)));
+                    }
+                } else {
+                    const uint box = dst_boxes + child * BOX_WORDS;
+                    c_lo[c] = out_vec3(box);
+                    c_hi[c] = out_vec3(box + 3u);
+                }
+                lo = min(lo, c_lo[c]);
+                hi = max(hi, c_hi[c]);
+            }
+            out_store_vec3(dst_boxes + node * BOX_WORDS, lo);
+            out_store_vec3(dst_boxes + node * BOX_WORDS + 3u, hi);
+
+            const vec3 extent = max(hi - lo, vec3(0.0));
+            uvec3 biased;
+            vec3 scale;
+            for (uint axis = 0u; axis < 3u; axis++) {
+                int e = extent[axis] > 0.0 ? int(ceil(log2(extent[axis] / 255.0))) : 1 - EXPONENT_BIAS;
+                e = clamp(e, 1 - EXPONENT_BIAS, EXPONENT_BIAS);
+                if (e < EXPONENT_BIAS && extent[axis] / exp2(float(e)) > 255.0) e++;
+                biased[axis] = uint(e + EXPONENT_BIAS);
+                scale[axis] = uintBitsToFloat(biased[axis] << 23u);
+            }
+            uvec3 q_lo = uvec3(0u);
+            uvec3 q_hi = uvec3(0u);
+            for (uint c = 0u; c < WIDTH; c++) {
+                uvec3 ql = uvec3(255u);
+                uvec3 qh = uvec3(0u);
+                if (children[c] != CHILD_EMPTY) {
+                    ql = uvec3(clamp(floor((c_lo[c] - lo) / scale), vec3(0.0), vec3(255.0)));
+                    qh = uvec3(clamp(ceil((c_hi[c] - lo) / scale), vec3(0.0), vec3(255.0)));
+                }
+                q_lo |= ql << (8u * c);
+                q_hi |= qh << (8u * c);
+            }
+            out_store_vec3(dst, lo);
+            pc.skinned.data[dst + 3u] = biased.x | (biased.y << 8u) | (biased.z << 16u);
+            pc.skinned.data[dst + 4u] = q_lo.x;
+            pc.skinned.data[dst + 5u] = q_lo.y;
+            pc.skinned.data[dst + 6u] = q_lo.z;
+            pc.skinned.data[dst + 7u] = q_hi.x;
+            pc.skinned.data[dst + 8u] = q_hi.y;
+            pc.skinned.data[dst + 9u] = q_hi.z;
+            for (uint c = 0u; c < WIDTH; c++) pc.skinned.data[dst + 10u + c] = children[c];
+        }
+        sync();
+    }
+}

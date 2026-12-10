@@ -7,6 +7,7 @@
 #include <core/rendering/resources/geometry_pool.h>
 #include <core/io/embedded_resource.h>
 #include <core/rendering/features/water/water_feature.h>
+#include <core/rendering/features/lighting/trace_scene_feature.h>
 
 namespace lumen {
 
@@ -135,6 +136,14 @@ void DebugViewFeature::_create_viewport_resolve_pass()
             b.read_buffer("TerrainHeights", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         }
 
+        if (d.inputs & DebugViewInputs::TRACE) {
+            b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
+            b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+            for (const char* name : { "TraceStaticNodes", "TraceStaticInstances", "TraceDynamicNodes", "TraceDynamicInstances", "ProxySkinned", "ProxyMaterials" }) {
+                if (b.graph->buffer_resource(name)) b.read_buffer(name, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+            }
+        }
+
         VkAccessFlags2 vp_access = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
         if (overdraw_active) vp_access |= VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
         b.write_image("Viewport", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, vp_access);
@@ -189,6 +198,55 @@ void DebugViewFeature::_create_viewport_resolve_pass()
         uint32_t gx = (out->extent.width + 7) / 8;
         uint32_t gy = (out->extent.height + 7) / 8;
 
+        if (pc.op == (uint32_t)DebugViewOp::PROXY_TRACE) {
+            auto* s_nodes = cl.graph->buffer("TraceStaticNodes");
+            auto* s_instances = cl.graph->buffer("TraceStaticInstances");
+            auto* d_nodes = cl.graph->buffer("TraceDynamicNodes");
+            auto* d_instances = cl.graph->buffer("TraceDynamicInstances");
+            struct {
+                VkDeviceAddress camera_addr;
+                VkDeviceAddress geometry_addr;
+                VkDeviceAddress static_nodes;
+                VkDeviceAddress static_instances;
+                VkDeviceAddress dynamic_nodes;
+                VkDeviceAddress dynamic_instances;
+                VkDeviceAddress skinned;
+                VkDeviceAddress materials;
+                VkDeviceAddress light_addr;
+                VkDeviceAddress terrain;
+                uint32_t static_count;
+                uint32_t dynamic_count;
+                uint32_t out_slot;
+                uint32_t width;
+                uint32_t height;
+            } trace_pc{};
+            trace_pc.camera_addr = pc.camera_addr;
+            trace_pc.geometry_addr = cl.graph->buffer("Geometry")->device_address;
+            trace_pc.light_addr = cl.graph->buffer("DirectLight")->device_address;
+            if (cl.graph->buffer_resource("TerrainHeights")) trace_pc.terrain = cl.graph->buffer("Terrain")->device_address;
+            if (trace && s_nodes && s_instances) {
+                trace_pc.static_nodes = s_nodes->device_address;
+                trace_pc.static_instances = s_instances->device_address;
+                trace_pc.static_count = trace->static_count;
+            }
+            if (trace && d_nodes && d_instances) {
+                trace_pc.dynamic_nodes = d_nodes->device_address;
+                trace_pc.dynamic_instances = d_instances->device_address;
+                trace_pc.dynamic_count = trace->dynamic_count;
+                if (auto* skinned = cl.graph->buffer("ProxySkinned")) trace_pc.skinned = skinned->device_address;
+            }
+            if (auto* materials = cl.graph->buffer("ProxyMaterials")) {
+                trace_pc.materials = materials->device_address;
+            }
+            trace_pc.out_slot = pc.out_slot;
+            trace_pc.width = pc.width;
+            trace_pc.height = pc.height;
+            cl.dd->command_bind_pipeline(cl.cmd, proxy_trace_pipe);
+            cl.dd->command_bind_push_constants(cl.cmd, sizeof(trace_pc), &trace_pc);
+            cl.dispatch("Proxy trace", gx, gy);
+            return;
+        }
+
         if (pc.op == (uint32_t)DebugViewOp::COPY) {
             struct {
                 uint32_t src_index;
@@ -219,6 +277,7 @@ Error DebugViewFeature::create_pipelines()
 {
     viewport_resolve_pipe = _compute_pipeline(L"SHADERS_EDITOR_DEBUG_VIEW_COMP", "editor/debug_view.comp");
     viewport_copy_pipe = _compute_pipeline(L"SHADERS_EDITOR_VIEWPORT_COPY_COMP", "editor/viewport_copy.comp");
+    proxy_trace_pipe = _compute_pipeline(L"SHADERS_EDITOR_PROXY_TRACE_COMP", "editor/proxy_trace.comp");
 
     {
     VkRenderPass rp = ctx->graph->acquire_render_pass(overdraw_raster_pass);
@@ -252,6 +311,7 @@ void DebugViewFeature::destroy_resources()
     ctx->dd->pipeline_free(overdraw_two_sided_pipe);
     ctx->dd->pipeline_free(viewport_resolve_pipe);
     ctx->dd->pipeline_free(viewport_copy_pipe);
+    ctx->dd->pipeline_free(proxy_trace_pipe);
 }
 
 void DebugViewFeature::build(RenderGraph& g)

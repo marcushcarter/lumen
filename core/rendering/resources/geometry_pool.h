@@ -40,6 +40,7 @@ struct GeometryAddresses
     VkDeviceAddress stream_requests;
     uint32_t stream_frame;
     uint32_t stream_request_capacity;
+    VkDeviceAddress proxies;
 };
 
 struct LMesh
@@ -55,6 +56,7 @@ struct LMesh
     vec3 pos_min, pos_extent;
     vec2 uv_min, uv_extent;
     vec4 bounds_sphere;
+    uint32_t proxy;
 };
 
 struct GeometryPool
@@ -70,6 +72,8 @@ struct GeometryPool
     static constexpr uint32_t MAX_MESHES = 64u * 1024;
     static constexpr uint32_t MAX_NODES = 8u * 1024 * 1024;
     static constexpr uint32_t MAX_PAGES = 4u * 1024 * 1024;
+    static constexpr uint32_t MAX_PROXY_WORDS = 64u * 1024 * 1024;
+    static constexpr uint32_t PROXY_NONE = UINT32_MAX;
     static constexpr uint32_t MAX_NODE_DEPTH = 16;
     static constexpr uint32_t LOCAL_TRI_SLOT_OVERFLOW = LMESH_LOCAL_SLOT_OVERFLOW;
     static constexpr uint32_t CLUSTER_SLOT_MIXED = LMESH_CLUSTER_SLOT_MIXED;
@@ -113,6 +117,7 @@ struct GeometryPool
         GROUP_REFINED,
         ATTRIBUTES,
         CLUSTER_CONES,
+        PROXY,
         COUNT,
     };
 
@@ -137,6 +142,13 @@ struct GeometryPool
         uint32_t skin = RangeAllocator::INVALID, skin_count = 0;
         uint32_t node = RangeAllocator::INVALID, node_count = 0;
         uint32_t page = RangeAllocator::INVALID, page_count = 0;
+        uint32_t proxy = RangeAllocator::INVALID, proxy_count = 0;
+    };
+
+    struct ProxyInfo {
+        uint32_t nodes = 0;
+        uint32_t vertices = 0;
+        bool skinned = false;
     };
 
     struct JointBox {
@@ -262,6 +274,7 @@ struct GeometryPool
     RangeAllocator skin_alloc;
     RangeAllocator node_alloc;
     RangeAllocator page_alloc;
+    RangeAllocator proxy_alloc;
     uint32_t cluster_extent = 0;
     uint32_t max_cluster_tris = 0;
     uint32_t max_node_depth = 0;
@@ -271,6 +284,7 @@ struct GeometryPool
     std::vector<Guid> mesh_guids;
     std::vector<std::vector<JointBox>> mesh_joint_boxes;
     std::vector<LMeshRig> mesh_rigs;
+    std::vector<ProxyInfo> mesh_proxies;
 
     std::vector<uint32_t> free_meshes;
     std::vector<RetiredMesh> _retired_meshes;
@@ -326,6 +340,7 @@ struct GeometryPool
     uint32_t _load_resident(Guid p_guid, const std::string& p_name, LMeshData& r_data, uint32_t p_id);
     uint32_t _load_streamed(Guid p_guid, const std::filesystem::path& p_path, LMeshData& r_tables, uint32_t p_id);
     uint32_t _claim_id();
+    void _set_proxy_info(uint32_t p_id, const std::vector<uint32_t>& p_words);
     uint32_t _commit_id(uint32_t p_id, Guid p_guid, const LMesh& p_mesh, const MeshRanges& p_ranges, std::vector<JointBox>&& r_boxes, LMeshRig&& r_rig);
     bool _hierarchy_depth(std::vector<LMeshNode>& r_nodes, const MeshRanges& p_ranges, uint32_t& r_depth) const;
 
@@ -375,6 +390,10 @@ struct GeometryPool
     }
 
     void posed_box(uint32_t p_id, const mat4* p_skin, uint32_t p_count, vec3& r_min, vec3& r_max) const;
+
+    const ProxyInfo* proxy_info(uint32_t p_id) const {
+        return get(p_id) && p_id < mesh_proxies.size() && mesh_proxies[p_id].nodes ? &mesh_proxies[p_id] : nullptr;
+    }
 
     const std::vector<JointBox>* joint_boxes(uint32_t p_id) const {
         return get(p_id) && !mesh_joint_boxes[p_id].empty() ? &mesh_joint_boxes[p_id] : nullptr;

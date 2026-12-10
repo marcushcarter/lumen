@@ -28,6 +28,7 @@ struct TerrainTile {
 layout(buffer_reference, scalar) buffer TerrainHeightBuffer { uint data[]; };
 layout(buffer_reference, scalar) buffer TerrainTileBuffer { TerrainTile data[]; };
 layout(buffer_reference, scalar) buffer TerrainPatchBuffer { TerrainPatch data[]; };
+layout(buffer_reference, scalar) readonly buffer TerrainBoundsBuffer { uint data[]; };
 
 layout(buffer_reference, scalar) buffer TerrainBuffer {
     vec4 origin_spacing;
@@ -46,6 +47,7 @@ layout(buffer_reference, scalar) buffer TerrainBuffer {
     TerrainPatchBuffer patches;
     uint coarse_base;
     uint _pad;
+    TerrainBoundsBuffer bounds;
 };
 
 float terrain_u16(TerrainHeightBuffer p_heights, uint p_word_base, uint p_index) {

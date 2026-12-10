@@ -1,0 +1,79 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+#include "common/camera.glsl"
+#include "common/direct_light.glsl"
+#include "lighting/proxy_trace.glsl"
+#include "lighting/terrain_trace.glsl"
+
+layout(push_constant) uniform Push {
+    CameraBuffer camera;
+    GeometryBuffer geometry;
+    TlasNodeBuffer static_nodes;
+    TraceInstanceBuffer static_instances;
+    TlasNodeBuffer dynamic_nodes;
+    TraceInstanceBuffer dynamic_instances;
+    UintBuffer skinned;
+    UintBuffer materials;
+    DirectLightBuffer light;
+    TerrainBuffer terrain;
+    uint static_count;
+    uint dynamic_count;
+    uint out_slot;
+    uint width;
+    uint height;
+} pc;
+
+const float TRACE_MAX = 10000.0;
+const float AMBIENT = 0.25;
+const vec3 SKY_ZENITH = vec3(0.25, 0.45, 0.85);
+const vec3 SKY_HORIZON = vec3(0.7, 0.8, 0.95);
+const vec3 GROUND = vec3(0.12);
+const vec3 TERRAIN_BASE = vec3(1.0);
+
+vec3 shade(vec3 p_base, vec3 p_normal, vec3 p_emissive) {
+    const float sun = max(dot(p_normal, -pc.light.direction), 0.0);
+    return p_base * (AMBIENT + (1.0 - AMBIENT) * sun) + p_emissive;
+}
+
+vec3 sky(vec3 p_dir) {
+    if (p_dir.y < 0.0) return GROUND;
+    return mix(SKY_HORIZON, SKY_ZENITH, sqrt(clamp(p_dir.y, 0.0, 1.0)));
+}
+
+void main() {
+    const ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= int(pc.width) || coord.y >= int(pc.height)) return;
+
+    const vec2 ndc = (vec2(coord) + 0.5) / vec2(pc.width, pc.height) * 2.0 - 1.0;
+    const vec4 h = pc.camera.inv_view_proj * vec4(ndc, 1.0, 1.0);
+    const vec3 origin = pc.camera.position.xyz;
+    const vec3 dir = normalize(h.xyz / h.w - origin);
+
+    ProxyScene scene;
+    scene.geometry = pc.geometry;
+    scene.skinned = pc.skinned;
+    scene.materials = pc.materials;
+    scene.tlas[0] = ProxyTlas(pc.static_nodes, pc.static_instances, pc.static_count);
+    scene.tlas[1] = ProxyTlas(pc.dynamic_nodes, pc.dynamic_instances, pc.dynamic_count);
+    ProxyHit hit;
+    vec3 color = sky(dir);
+    const bool proxy = proxy_trace(scene, origin, dir, TRACE_MAX, false, hit);
+    const float limit = proxy ? hit.t : TRACE_MAX;
+    float terrain_t;
+    if (any(notEqual(uvec2(pc.terrain), uvec2(0u))) && terrain_trace(pc.terrain, origin, dir, limit, terrain_t)) {
+        color = shade(TERRAIN_BASE, terrain_normal(pc.terrain, origin + dir * terrain_t), vec3(0.0));
+    } else if (proxy) {
+        const ProxySurface s = proxy_surface(scene, origin, dir, hit);
+        color = shade(s.base, s.normal, s.emissive);
+    }
+    imageStore(u_storage_rgba16f[nonuniformEXT(pc.out_slot)], coord, vec4(color, 1.0));
+}

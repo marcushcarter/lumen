@@ -1,0 +1,296 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+
+#include "common/geometry.glsl"
+#include "common/camera.glsl"
+#include "common/instances.glsl"
+#include "common/tlas.glsl"
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, scalar) coherent buffer TlasScratch { uint data[]; };
+layout(buffer_reference, scalar) coherent buffer TlasNodeWords { uint data[]; };
+layout(buffer_reference, scalar) writeonly buffer TraceInstanceOut { TraceInstance data[]; };
+
+layout(push_constant) uniform Push {
+    CameraBuffer camera;
+    InstanceBuffer instances;
+    TransformBuffer transforms;
+    GeometryBuffer geometry;
+    TlasScratch scratch;
+    TlasNodeWords nodes;
+    TraceInstanceOut out_instances;
+    UintBuffer skin_map;
+    UintBuffer remap;
+    uint first;
+    uint count;
+    uint mode;
+    uint shift;
+} pc;
+
+const uint MODE_BOUNDS = 0u;
+const uint MODE_MORTON = 1u;
+const uint MODE_HISTOGRAM = 2u;
+const uint MODE_SCAN = 3u;
+const uint MODE_SCATTER = 4u;
+const uint MODE_HIERARCHY = 5u;
+const uint MODE_FIT = 6u;
+
+const uint NODE_WORDS = 16u;
+const uint SCAN_PER_THREAD = 16u;
+
+shared uint s_hist[TLAS_RADIX_BINS];
+shared uint s_digit[TLAS_GROUP_SIZE];
+shared uint s_scan[TLAS_GROUP_SIZE];
+
+uint float_order(float p_f) {
+    const uint u = floatBitsToUint(p_f);
+    return (u & 0x80000000u) != 0u ? ~u : (u | 0x80000000u);
+}
+
+float order_float(uint p_u) {
+    return uintBitsToFloat((p_u & 0x80000000u) != 0u ? (p_u & 0x7FFFFFFFu) : ~p_u);
+}
+
+uint expand_bits10(uint p_v) {
+    uint v = p_v & 0x3FFu;
+    v = (v * 0x00010001u) & 0xFF0000FFu;
+    v = (v * 0x00000101u) & 0x0F00F00Fu;
+    v = (v * 0x00000011u) & 0xC30C30C3u;
+    v = (v * 0x00000005u) & 0x49249249u;
+    return v;
+}
+
+void store_box(uint p_at, vec3 p_lo, vec3 p_hi) {
+    pc.scratch.data[p_at + 0u] = floatBitsToUint(p_lo.x);
+    pc.scratch.data[p_at + 1u] = floatBitsToUint(p_lo.y);
+    pc.scratch.data[p_at + 2u] = floatBitsToUint(p_lo.z);
+    pc.scratch.data[p_at + 4u] = floatBitsToUint(p_hi.x);
+    pc.scratch.data[p_at + 5u] = floatBitsToUint(p_hi.y);
+    pc.scratch.data[p_at + 6u] = floatBitsToUint(p_hi.z);
+}
+
+void load_box(uint p_at, out vec3 r_lo, out vec3 r_hi) {
+    r_lo = uintBitsToFloat(uvec3(pc.scratch.data[p_at], pc.scratch.data[p_at + 1u], pc.scratch.data[p_at + 2u]));
+    r_hi = uintBitsToFloat(uvec3(pc.scratch.data[p_at + 4u], pc.scratch.data[p_at + 5u], pc.scratch.data[p_at + 6u]));
+}
+
+uint instance_index(uint p_index) {
+    return any(notEqual(uvec2(pc.remap), uvec2(0u))) ? pc.remap.data[p_index] : pc.first + p_index;
+}
+
+void instance_box(uint p_index, out vec3 r_lo, out vec3 r_hi) {
+    const Instance inst = pc.instances.data[instance_index(p_index)];
+    const Mesh mesh = pc.geometry.meshes.data[inst.mesh_id];
+    vec3 lo = mesh.pos_min;
+    vec3 hi = mesh.pos_min + mesh.pos_extent;
+    if (inst.skin_id != SKIN_NONE) {
+        const SkinInstance skin = pc.camera.skins.data[inst.skin_id];
+        lo = min(lo, skin.box_min);
+        hi = max(hi, skin.box_min + skin.box_extent);
+    }
+    const mat4 m = pc.transforms.data[inst.transform_id].curr_mtx;
+    const vec3 c = (m * vec4((lo + hi) * 0.5, 1.0)).xyz;
+    const vec3 e = (hi - lo) * 0.5;
+    const vec3 w = abs(m[0].xyz) * e.x + abs(m[1].xyz) * e.y + abs(m[2].xyz) * e.z;
+    r_lo = c - w;
+    r_hi = c + w;
+}
+
+void node_store_slot(uint p_node, uint p_side, vec3 p_lo, vec3 p_hi) {
+    const uint at = p_node * NODE_WORDS + p_side * 8u;
+    pc.nodes.data[at + 0u] = floatBitsToUint(p_lo.x);
+    pc.nodes.data[at + 1u] = floatBitsToUint(p_lo.y);
+    pc.nodes.data[at + 2u] = floatBitsToUint(p_lo.z);
+    pc.nodes.data[at + 4u] = floatBitsToUint(p_hi.x);
+    pc.nodes.data[at + 5u] = floatBitsToUint(p_hi.y);
+    pc.nodes.data[at + 6u] = floatBitsToUint(p_hi.z);
+}
+
+void node_load_slot(uint p_node, uint p_side, out vec3 r_lo, out vec3 r_hi) {
+    const uint at = p_node * NODE_WORDS + p_side * 8u;
+    r_lo = uintBitsToFloat(uvec3(pc.nodes.data[at], pc.nodes.data[at + 1u], pc.nodes.data[at + 2u]));
+    r_hi = uintBitsToFloat(uvec3(pc.nodes.data[at + 4u], pc.nodes.data[at + 5u], pc.nodes.data[at + 6u]));
+}
+
+int key_delta(int p_i, int p_j) {
+    if (p_j < 0 || p_j >= int(pc.count)) return -1;
+    const uint ki = pc.scratch.data[tlas_keys_a(pc.count) + uint(p_i)];
+    const uint kj = pc.scratch.data[tlas_keys_a(pc.count) + uint(p_j)];
+    if (ki == kj) return 32 + 31 - findMSB(uint(p_i ^ p_j));
+    return 31 - findMSB(ki ^ kj);
+}
+
+void build_bounds(uint p_i) {
+    if (p_i >= pc.count) return;
+    vec3 lo, hi;
+    instance_box(p_i, lo, hi);
+    store_box(tlas_boxes(pc.count) + p_i * TLAS_BOX_WORDS, lo, hi);
+    const vec3 c = (lo + hi) * 0.5;
+    atomicMin(pc.scratch.data[0], float_order(c.x));
+    atomicMin(pc.scratch.data[1], float_order(c.y));
+    atomicMin(pc.scratch.data[2], float_order(c.z));
+    atomicMax(pc.scratch.data[3], float_order(c.x));
+    atomicMax(pc.scratch.data[4], float_order(c.y));
+    atomicMax(pc.scratch.data[5], float_order(c.z));
+}
+
+void build_morton(uint p_i) {
+    if (p_i >= pc.count) return;
+    const vec3 lo = vec3(order_float(pc.scratch.data[0]), order_float(pc.scratch.data[1]), order_float(pc.scratch.data[2]));
+    const vec3 hi = vec3(order_float(pc.scratch.data[3]), order_float(pc.scratch.data[4]), order_float(pc.scratch.data[5]));
+    vec3 blo, bhi;
+    load_box(tlas_boxes(pc.count) + p_i * TLAS_BOX_WORDS, blo, bhi);
+    const vec3 extent = max(hi - lo, vec3(1e-6));
+    const uvec3 q = uvec3(clamp((blo + bhi) * 0.5 - lo, vec3(0.0), extent) / extent * 1023.0);
+    pc.scratch.data[tlas_keys_a(pc.count) + p_i] = (expand_bits10(q.x) << 2u) | (expand_bits10(q.y) << 1u) | expand_bits10(q.z);
+    pc.scratch.data[tlas_vals_a(pc.count) + p_i] = p_i;
+}
+
+bool sort_from_a() { return ((pc.shift / TLAS_RADIX_BITS) & 1u) == 0u; }
+
+void build_histogram(uint p_lid, uint p_group) {
+    if (p_lid < TLAS_RADIX_BINS) s_hist[p_lid] = 0u;
+    barrier();
+    const uint i = p_group * TLAS_GROUP_SIZE + p_lid;
+    if (i < pc.count) {
+        const uint keys = sort_from_a() ? tlas_keys_a(pc.count) : tlas_keys_b(pc.count);
+        atomicAdd(s_hist[(pc.scratch.data[keys + i] >> pc.shift) & (TLAS_RADIX_BINS - 1u)], 1u);
+    }
+    barrier();
+    if (p_lid < TLAS_RADIX_BINS) pc.scratch.data[tlas_hist(pc.count) + p_lid * tlas_groups(pc.count) + p_group] = s_hist[p_lid];
+}
+
+void build_scan(uint p_lid) {
+    const uint total = TLAS_RADIX_BINS * tlas_groups(pc.count);
+    const uint base = tlas_hist(pc.count);
+    const uint begin = p_lid * SCAN_PER_THREAD;
+    uint sum = 0u;
+    for (uint k = 0u; k < SCAN_PER_THREAD; k++) if (begin + k < total) sum += pc.scratch.data[base + begin + k];
+    s_scan[p_lid] = sum;
+    barrier();
+    for (uint offset = 1u; offset < TLAS_GROUP_SIZE; offset <<= 1u) {
+        const uint add = p_lid >= offset ? s_scan[p_lid - offset] : 0u;
+        barrier();
+        s_scan[p_lid] += add;
+        barrier();
+    }
+    uint running = s_scan[p_lid] - sum;
+    for (uint k = 0u; k < SCAN_PER_THREAD; k++) {
+        if (begin + k >= total) break;
+        const uint v = pc.scratch.data[base + begin + k];
+        pc.scratch.data[base + begin + k] = running;
+        running += v;
+    }
+}
+
+void build_scatter(uint p_lid, uint p_group) {
+    const uint i = p_group * TLAS_GROUP_SIZE + p_lid;
+    const bool from_a = sort_from_a();
+    const uint src_keys = from_a ? tlas_keys_a(pc.count) : tlas_keys_b(pc.count);
+    const uint src_vals = from_a ? tlas_vals_a(pc.count) : tlas_vals_b(pc.count);
+    const uint dst_keys = from_a ? tlas_keys_b(pc.count) : tlas_keys_a(pc.count);
+    const uint dst_vals = from_a ? tlas_vals_b(pc.count) : tlas_vals_a(pc.count);
+    uint key = 0u;
+    uint digit = TLAS_RADIX_BINS;
+    if (i < pc.count) {
+        key = pc.scratch.data[src_keys + i];
+        digit = (key >> pc.shift) & (TLAS_RADIX_BINS - 1u);
+    }
+    s_digit[p_lid] = digit;
+    barrier();
+    if (i >= pc.count) return;
+    uint rank = 0u;
+    for (uint j = 0u; j < p_lid; j++) rank += s_digit[j] == digit ? 1u : 0u;
+    const uint dst = pc.scratch.data[tlas_hist(pc.count) + digit * tlas_groups(pc.count) + p_group] + rank;
+    pc.scratch.data[dst_keys + dst] = key;
+    pc.scratch.data[dst_vals + dst] = pc.scratch.data[src_vals + i];
+}
+
+void build_hierarchy(uint p_i) {
+    const uint n = pc.count;
+    if (p_i < n) {
+        const uint src = pc.scratch.data[tlas_vals_a(n) + p_i];
+        const Instance inst = pc.instances.data[instance_index(src)];
+        const mat4 inv = inverse(pc.transforms.data[inst.transform_id].curr_mtx);
+        TraceInstance t;
+        t.rows[0] = vec4(inv[0][0], inv[1][0], inv[2][0], inv[3][0]);
+        t.rows[1] = vec4(inv[0][1], inv[1][1], inv[2][1], inv[3][1]);
+        t.rows[2] = vec4(inv[0][2], inv[1][2], inv[2][2], inv[3][2]);
+        t.mesh_id = inst.mesh_id;
+        t.slot_base = inst.slot_base;
+        t.tint = inst.tint;
+        t.skinned = any(notEqual(uvec2(pc.skin_map), uvec2(0u))) ? pc.skin_map.data[src] : TRACE_SKINNED_NONE;
+        pc.out_instances.data[p_i] = t;
+    }
+    if (n < 2u || p_i >= n - 1u) return;
+
+    const int i = int(p_i);
+    const int d = key_delta(i, i + 1) - key_delta(i, i - 1) >= 0 ? 1 : -1;
+    const int dmin = key_delta(i, i - d);
+    int lmax = 2;
+    while (key_delta(i, i + lmax * d) > dmin) lmax *= 2;
+    int l = 0;
+    for (int t = lmax / 2; t >= 1; t /= 2) {
+        if (key_delta(i, i + (l + t) * d) > dmin) l += t;
+    }
+    const int j = i + l * d;
+    const int dnode = key_delta(i, j);
+    int s = 0;
+    int div = 2;
+    int t = (l + div - 1) / div;
+    while (true) {
+        if (key_delta(i, i + (s + t) * d) > dnode) s += t;
+        if (t <= 1) break;
+        div *= 2;
+        t = (l + div - 1) / div;
+    }
+    const int gamma = i + s * d + min(d, 0);
+    const uint lo_end = uint(min(i, j));
+    const uint hi_end = uint(max(i, j));
+    const uint left = lo_end == uint(gamma) ? (TLAS_LEAF_BIT | uint(gamma)) : uint(gamma);
+    const uint right = hi_end == uint(gamma + 1) ? (TLAS_LEAF_BIT | uint(gamma + 1)) : uint(gamma + 1);
+    pc.nodes.data[p_i * NODE_WORDS + 3u] = left;
+    pc.nodes.data[p_i * NODE_WORDS + 7u] = right;
+    const uint parents = tlas_parents(n);
+    pc.scratch.data[parents + ((left & TLAS_LEAF_BIT) != 0u ? n + (left & ~TLAS_LEAF_BIT) : left)] = p_i;
+    pc.scratch.data[parents + ((right & TLAS_LEAF_BIT) != 0u ? n + (right & ~TLAS_LEAF_BIT) : right)] = p_i | TLAS_LEAF_BIT;
+}
+
+void build_fit(uint p_i) {
+    const uint n = pc.count;
+    if (n < 2u || p_i >= n) return;
+    vec3 lo, hi;
+    load_box(tlas_boxes(n) + pc.scratch.data[tlas_vals_a(n) + p_i] * TLAS_BOX_WORDS, lo, hi);
+    uint link = pc.scratch.data[tlas_parents(n) + n + p_i];
+    while (true) {
+        const uint node = link & ~TLAS_LEAF_BIT;
+        const uint side = (link & TLAS_LEAF_BIT) != 0u ? 1u : 0u;
+        node_store_slot(node, side, lo, hi);
+        memoryBarrierBuffer();
+        if (atomicAdd(pc.scratch.data[tlas_flags(n) + node], 1u) == 0u) return;
+        memoryBarrierBuffer();
+        vec3 lo0, hi0, lo1, hi1;
+        node_load_slot(node, 0u, lo0, hi0);
+        node_load_slot(node, 1u, lo1, hi1);
+        lo = min(lo0, lo1);
+        hi = max(hi0, hi1);
+        if (node == 0u) return;
+        link = pc.scratch.data[tlas_parents(n) + node];
+    }
+}
+
+void main() {
+    const uint lid = gl_LocalInvocationIndex;
+    const uint group = gl_WorkGroupID.x;
+    const uint i = gl_GlobalInvocationID.x;
+    if (pc.mode == MODE_BOUNDS) build_bounds(i);
+    else if (pc.mode == MODE_MORTON) build_morton(i);
+    else if (pc.mode == MODE_HISTOGRAM) build_histogram(lid, group);
+    else if (pc.mode == MODE_SCAN) build_scan(lid);
+    else if (pc.mode == MODE_SCATTER) build_scatter(lid, group);
+    else if (pc.mode == MODE_HIERARCHY) build_hierarchy(i);
+    else if (pc.mode == MODE_FIT) build_fit(i);
+}

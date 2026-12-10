@@ -21,7 +21,7 @@ enum class MeshFlags : uint32_t { NONE = 0, SKINNED = 1u << 0, WIDE_SLOTS = 1u <
 LUMEN_ENUM_FLAGS(MeshFlags)
 
 static constexpr uint32_t CLUSTER_GROUP_NONE = 0xffffffffu;
-static constexpr uint32_t LMESH_VERSION = 12;
+static constexpr uint32_t LMESH_VERSION = 14;
 
 static constexpr uint32_t LMESH_CLUSTER_MAX_TRIS = 256;
 static constexpr uint32_t LMESH_CLUSTER_MAX_VERTS = 256;
@@ -154,7 +154,66 @@ struct LMeshNode
 
 static_assert(sizeof(LMeshNode) == 48, "LMeshNode layout changed");
 
-enum class LMeshSectionType : uint32_t { RASTER_RESIDENT = 1, RASTER_PAGES = 2, COLLISION = 5, JOINT_BOXES = 6, SKELETON = 8, MATERIALS = 9 };
+enum class LMeshSectionType : uint32_t { RASTER_RESIDENT = 1, RASTER_PAGES = 2, COLLISION = 5, JOINT_BOXES = 6, SKELETON = 8, MATERIALS = 9, PROXY = 10 };
+
+static constexpr uint32_t LMESH_PROXY_HEADER_WORDS = 8;
+static constexpr uint32_t LMESH_PROXY_NODE_WORDS = 16;
+static constexpr uint32_t LMESH_PROXY_WIDTH = 4;
+static constexpr uint32_t LMESH_PROXY_CHILD_EMPTY = 0u;
+static constexpr uint32_t LMESH_PROXY_CHILD_LEAF = 0x80000000u;
+static constexpr uint32_t LMESH_PROXY_LEAF_SHIFT = 24;
+static constexpr uint32_t LMESH_PROXY_LEAF_MAX_TRIS = 0x7Fu;
+static constexpr uint32_t LMESH_PROXY_LEAF_MAX_FIRST = 0xFFFFFFu;
+static constexpr uint32_t LMESH_PROXY_BOX_WORDS = 6;
+static constexpr int32_t LMESH_PROXY_EXPONENT_BIAS = 127;
+static constexpr uint32_t LMESH_PROXY_TRI_WORDS = 2;
+static constexpr uint32_t LMESH_PROXY_VERTEX_WORDS = 4;
+static constexpr uint32_t LMESH_PROXY_SKIN_WORDS = 2;
+static constexpr uint32_t LMESH_PROXY_MAX_VERTS = 0xFFFFu;
+static constexpr uint32_t LMESH_PROXY_MAX_SLOTS = 0xFFFFu;
+
+struct LMeshProxyHeader
+{
+    uint32_t node_count;
+    uint32_t tri_count;
+    uint32_t vertex_count;
+    uint32_t node_offset;
+    uint32_t tri_offset;
+    uint32_t vertex_offset;
+    uint32_t skin_offset;
+    uint32_t refit_offset;
+};
+
+static_assert(sizeof(LMeshProxyHeader) == LMESH_PROXY_HEADER_WORDS * 4, "LMeshProxyHeader layout changed");
+
+struct LMeshProxyNode
+{
+    vec3 origin;
+    uint32_t exponents;
+    uint32_t lo_x;
+    uint32_t lo_y;
+    uint32_t lo_z;
+    uint32_t hi_x;
+    uint32_t hi_y;
+    uint32_t hi_z;
+    uint32_t child[LMESH_PROXY_WIDTH];
+    uint32_t _pad[2];
+};
+
+constexpr uint32_t lmesh_proxy_leaf(uint32_t p_first, uint32_t p_count) { return LMESH_PROXY_CHILD_LEAF | (p_count << LMESH_PROXY_LEAF_SHIFT) | p_first; }
+constexpr bool lmesh_proxy_is_leaf(uint32_t p_child) { return (p_child & LMESH_PROXY_CHILD_LEAF) != 0; }
+constexpr uint32_t lmesh_proxy_leaf_first(uint32_t p_child) { return p_child & LMESH_PROXY_LEAF_MAX_FIRST; }
+constexpr uint32_t lmesh_proxy_leaf_count(uint32_t p_child) { return (p_child >> LMESH_PROXY_LEAF_SHIFT) & LMESH_PROXY_LEAF_MAX_TRIS; }
+
+static_assert(sizeof(LMeshProxyNode) == LMESH_PROXY_NODE_WORDS * 4, "LMeshProxyNode must match the GPU proxy node");
+
+struct LMeshProxyVertex
+{
+    vec3 position;
+    uint32_t normal;
+};
+
+static_assert(sizeof(LMeshProxyVertex) == LMESH_PROXY_VERTEX_WORDS * 4, "LMeshProxyVertex must match the GPU proxy vertex");
 
 struct LMeshJointBox
 {
@@ -227,6 +286,7 @@ struct LMeshData
     std::vector<uint8_t> skeleton;
     std::vector<uint8_t> collision;
     std::vector<LMeshJointBox> joint_boxes;
+    std::vector<uint32_t> proxy;
 
     bool skinned() const { return (header.flags & (uint32_t)MeshFlags::SKINNED) != 0; }
     bool wide_slots() const { return (header.flags & (uint32_t)MeshFlags::WIDE_SLOTS) != 0; }
@@ -288,6 +348,7 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data);
 const char* lmesh_validate_tables(const LMeshData& p_data);
 const char* lmesh_validate_page(const LMeshData& p_tables, uint32_t p_page, const LMeshPageData& p_data);
 const char* lmesh_validate(const LMeshData& p_data);
+const char* lmesh_validate_proxy(const std::vector<uint32_t>& p_words);
 std::vector<LMeshJointBox> lmesh_joint_boxes(const LMeshData& p_data);
 bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshData& p_data);
 bool lmesh_open(const std::filesystem::path& p_bin, LMeshData& r_tables, uint32_t& r_version, std::string& r_error);

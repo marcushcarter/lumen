@@ -25,6 +25,7 @@ enum class DebugViewOp : uint32_t {
     AO,
     ROUGHNESS,
     METALLIC,
+    PROXY_TRACE,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -35,6 +36,7 @@ enum class DebugViewInputs : uint32_t {
     GEOMETRY = 1u << 3,
     TERRAIN = 1u << 4,
     LIT = 1u << 5,
+    TRACE = 1u << 6,
     SURFELS = 1u << 9,
     SURFEL_IRRADIANCE = 1u << 10,
     SURFEL_SAMPLES = 1u << 11,
@@ -106,6 +108,7 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "UV Checker", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::UV_CHECKER, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY | DebugViewInputs::TERRAIN },
     { nullptr, "Triangles", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TRIANGLES, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
     { nullptr, "Depth Normal", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::DEPTH_NORMAL, DebugViewInputs::DEPTH },
+    { nullptr, "Proxy Trace", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::PROXY_TRACE, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN },
 
     { nullptr, "Clusters", &DV_CAT_CLUSTERS, nullptr, DebugViewOp::CLUSTERS, DebugViewInputs::VISBUF },
     { nullptr, "Cluster Streaming", &DV_CAT_CLUSTERS, nullptr, DebugViewOp::CLUSTER_STREAMING, DebugViewInputs::VISBUF | DebugViewInputs::GEOMETRY },

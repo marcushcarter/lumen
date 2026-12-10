@@ -1,0 +1,50 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+
+#include "common/geometry.glsl"
+#include "common/color.glsl"
+
+layout(buffer_reference, scalar) writeonly buffer ProxyMaterialOut { uvec4 data[]; };
+
+layout(push_constant) uniform Push {
+    GeometryBuffer geometry;
+    ProxyMaterialOut out_materials;
+    uint count;
+} pc;
+
+const float HALF_MAX = 65000.0;
+
+vec4 average(uint p_tex) {
+    const int last = textureQueryLevels(u_textures[nonuniformEXT(p_tex)]) - 1;
+    return texelFetch(u_textures[nonuniformEXT(p_tex)], ivec2(0), max(last, 0));
+}
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.count) return;
+    const Material m = pc.geometry.materials.data[i];
+    vec3 base = srgb_to_linear(unpackUnorm4x8(m.color).rgb);
+    float roughness = material_roughness(m);
+    float metallic = material_metallic(m);
+    vec3 emissive = vec3(0.0);
+    if (material_has(m, MATERIAL_FLAG_EMISSIVE)) emissive = srgb_to_linear(unpackUnorm4x8(m.emissive_color).rgb) * m.emissive_intensity;
+    if (material_has(m, MATERIAL_FLAG_UV)) {
+        if (m.base_tex != TEXTURE_NONE) base *= average(m.base_tex).rgb;
+        if (m.roughness_tex != TEXTURE_NONE) roughness *= average(m.roughness_tex)[material_roughness_channel(m)];
+        if (m.metallic_tex != TEXTURE_NONE) metallic *= average(m.metallic_tex)[material_metallic_channel(m)];
+        if (m.emissive_tex != TEXTURE_NONE) emissive *= average(m.emissive_tex).rgb;
+    }
+    if (material_model(m) == MODEL_UNLIT) {
+        emissive += base;
+        base = vec3(0.0);
+    }
+    emissive = min(emissive, vec3(HALF_MAX));
+    pc.out_materials.data[i] = uvec4(packHalf2x16(base.rg), packHalf2x16(vec2(base.b, roughness)), packHalf2x16(emissive.rg), packHalf2x16(vec2(emissive.b, metallic)));
+}

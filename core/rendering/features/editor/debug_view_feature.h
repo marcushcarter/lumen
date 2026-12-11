@@ -23,6 +23,7 @@ struct DebugViewFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline viewport_resolve_pipe;
     drivers::DeviceDriverVulkan::Pipeline viewport_copy_pipe;
     drivers::DeviceDriverVulkan::Pipeline proxy_trace_pipe;
+    uint32_t proxy_seed = 0;
 
     void _create_viewport(RenderGraph::Builder& b, const char* p_size_from);
     void _overdraw_raster_setup(RenderGraph::Builder& b, uint32_t phase);

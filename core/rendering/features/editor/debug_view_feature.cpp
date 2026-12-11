@@ -144,6 +144,12 @@ void DebugViewFeature::_create_viewport_resolve_pass()
             }
         }
 
+        if (d.inputs & DebugViewInputs::GBUFFER) {
+            for (const char* name : { "G_Normal", "G_Albedo", "G_Surface", "G_Emissive" }) {
+                if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            }
+        }
+
         VkAccessFlags2 vp_access = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
         if (overdraw_active) vp_access |= VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
         b.write_image("Viewport", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, vp_access);
@@ -198,7 +204,7 @@ void DebugViewFeature::_create_viewport_resolve_pass()
         uint32_t gx = (out->extent.width + 7) / 8;
         uint32_t gy = (out->extent.height + 7) / 8;
 
-        if (pc.op == (uint32_t)DebugViewOp::PROXY_TRACE) {
+        if (pc.op == (uint32_t)DebugViewOp::PROXY_TRACE || pc.op == (uint32_t)DebugViewOp::PROXY_LIT) {
             auto* s_nodes = cl.graph->buffer("TraceStaticNodes");
             auto* s_instances = cl.graph->buffer("TraceStaticInstances");
             auto* d_nodes = cl.graph->buffer("TraceDynamicNodes");
@@ -219,7 +225,15 @@ void DebugViewFeature::_create_viewport_resolve_pass()
                 uint32_t out_slot;
                 uint32_t width;
                 uint32_t height;
+                uint32_t mode;
+                uint32_t seed;
+                uint32_t depth_index;
+                uint32_t normal_index;
+                uint32_t albedo_index;
+                uint32_t surface_index;
+                uint32_t emissive_index;
             } trace_pc{};
+            static_assert(sizeof(trace_pc) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
             trace_pc.camera_addr = pc.camera_addr;
             trace_pc.geometry_addr = cl.graph->buffer("Geometry")->device_address;
             trace_pc.light_addr = cl.graph->buffer("DirectLight")->device_address;
@@ -241,6 +255,20 @@ void DebugViewFeature::_create_viewport_resolve_pass()
             trace_pc.out_slot = pc.out_slot;
             trace_pc.width = pc.width;
             trace_pc.height = pc.height;
+            trace_pc.seed = proxy_seed++;
+            if (pc.op == (uint32_t)DebugViewOp::PROXY_LIT) {
+                auto* normal = cl.graph->image("G_Normal");
+                auto* albedo = cl.graph->image("G_Albedo");
+                auto* surface = cl.graph->image("G_Surface");
+                auto* emissive = cl.graph->image("G_Emissive");
+                if (!normal || !albedo || !surface) return;
+                trace_pc.mode = 1u;
+                trace_pc.depth_index = pc.depth_index;
+                trace_pc.normal_index = normal->bindless_sampled;
+                trace_pc.albedo_index = albedo->bindless_sampled;
+                trace_pc.surface_index = surface->bindless_sampled;
+                trace_pc.emissive_index = emissive ? emissive->bindless_sampled : UINT32_MAX;
+            }
             cl.dd->command_bind_pipeline(cl.cmd, proxy_trace_pipe);
             cl.dd->command_bind_push_constants(cl.cmd, sizeof(trace_pc), &trace_pc);
             cl.dispatch("Proxy trace", gx, gy);

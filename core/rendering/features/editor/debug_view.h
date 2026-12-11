@@ -24,6 +24,7 @@ enum class DebugViewOp : uint32_t {
     ROUGHNESS = 17,
     METALLIC = 18,
     PROXY_TRACE = 19,
+    PROXY_LIT = 20,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -35,6 +36,7 @@ enum class DebugViewInputs : uint32_t {
     TERRAIN = 1u << 4,
     LIT = 1u << 5,
     TRACE = 1u << 6,
+    GBUFFER = 1u << 7,
     SURFELS = 1u << 9,
     SURFEL_IRRADIANCE = 1u << 10,
     SURFEL_SAMPLES = 1u << 11,
@@ -109,6 +111,7 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Terrain Streaming", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TERRAIN_STREAMING, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
     { nullptr, "Terrain LOD", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TERRAIN_LOD, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
     { nullptr, "Proxy BVH", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::PROXY_TRACE, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN },
+    { nullptr, "Proxy Lit", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::PROXY_LIT, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH },
     { nullptr, "Overdraw", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::OVERDRAW, DebugViewInputs::DEPTH },
 
     { nullptr, "Caustics", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 1 },

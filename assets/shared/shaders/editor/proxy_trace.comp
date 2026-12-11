@@ -7,9 +7,11 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
 layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
 
 #include "common/camera.glsl"
+#include "common/gbuffer.glsl"
 #include "common/direct_light.glsl"
 #include "lighting/proxy_trace.glsl"
 #include "lighting/terrain_trace.glsl"
@@ -30,6 +32,13 @@ layout(push_constant) uniform Push {
     uint out_slot;
     uint width;
     uint height;
+    uint mode;
+    uint seed;
+    uint depth_index;
+    uint normal_index;
+    uint albedo_index;
+    uint surface_index;
+    uint emissive_index;
 } pc;
 
 const float TRACE_MAX = 10000.0;
@@ -49,6 +58,154 @@ vec3 sky(vec3 p_dir) {
     return mix(SKY_HORIZON, SKY_ZENITH, sqrt(clamp(p_dir.y, 0.0, 1.0)));
 }
 
+const uint MODE_FLAT = 0u;
+const uint MODE_LIT = 1u;
+const float SKY_STRENGTH = 0.35;
+const float TERRAIN_ALBEDO = 0.4;
+const float BIAS_BASE = 0.05;
+const float BIAS_DISTANCE = 0.003;
+const float PI = 3.14159265;
+const float SPEC_MIN = 0.02;
+
+struct LitSurface {
+    vec3 position;
+    vec3 normal;
+    vec3 base;
+    vec3 emissive;
+    float roughness;
+    float metallic;
+};
+
+bool terrain_on() {
+    return any(notEqual(uvec2(pc.terrain), uvec2(0u)));
+}
+
+uint hash_u(uint p_x) {
+    p_x ^= p_x >> 16u;
+    p_x *= 0x7feb352du;
+    p_x ^= p_x >> 15u;
+    p_x *= 0x846ca68bu;
+    p_x ^= p_x >> 16u;
+    return p_x;
+}
+
+vec2 random2(uvec2 p_coord) {
+    const uint a = hash_u(p_coord.x * 1973u + p_coord.y * 9277u + pc.seed * 26699u);
+    const uint b = hash_u(a ^ 0x9e3779b9u);
+    return vec2(a, b) * (1.0 / 4294967296.0);
+}
+
+vec3 cosine_dir(vec3 p_n, vec2 p_u) {
+    const float r = sqrt(p_u.x);
+    const float phi = 2.0 * PI * p_u.y;
+    const vec3 t = normalize(abs(p_n.y) < 0.999 ? cross(p_n, vec3(0.0, 1.0, 0.0)) : cross(p_n, vec3(1.0, 0.0, 0.0)));
+    const vec3 b = cross(p_n, t);
+    return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + p_n * sqrt(max(1.0 - p_u.x, 0.0)));
+}
+
+vec3 sun_color() {
+    const vec3 e = pc.light.illuminance;
+    return e / max(max(e.r, max(e.g, e.b)), 1e-6);
+}
+
+float sun_scale() {
+    const vec3 e = pc.light.illuminance;
+    return 1.0 / max(max(e.r, max(e.g, e.b)), 1e-6);
+}
+
+bool trace_hit(ProxyScene p_scene, vec3 p_o, vec3 p_d, float p_max, out LitSurface r_s) {
+    ProxyHit hit;
+    const bool proxy = proxy_trace(p_scene, p_o, p_d, p_max, false, hit);
+    const float limit = proxy ? hit.t : p_max;
+    float terrain_t;
+    if (terrain_on() && terrain_trace(pc.terrain, p_o, p_d, limit, terrain_t)) {
+        r_s.position = p_o + p_d * terrain_t;
+        r_s.normal = terrain_normal(pc.terrain, r_s.position);
+        r_s.base = vec3(TERRAIN_ALBEDO);
+        r_s.emissive = vec3(0.0);
+        r_s.roughness = 1.0;
+        r_s.metallic = 0.0;
+        return true;
+    }
+    if (!proxy) return false;
+    const ProxySurface ps = proxy_surface(p_scene, p_o, p_d, hit);
+    r_s.position = ps.position;
+    r_s.normal = ps.normal;
+    r_s.base = ps.base;
+    r_s.emissive = ps.emissive * sun_scale();
+    r_s.roughness = ps.roughness;
+    r_s.metallic = ps.metallic;
+    return true;
+}
+
+bool occluded(ProxyScene p_scene, vec3 p_o, vec3 p_d) {
+    ProxyHit hit;
+    if (proxy_trace(p_scene, p_o, p_d, TRACE_MAX, true, hit)) return true;
+    float terrain_t;
+    return terrain_on() && terrain_trace(pc.terrain, p_o, p_d, TRACE_MAX, terrain_t);
+}
+
+vec3 offset_origin(vec3 p_p, vec3 p_n) {
+    return p_p + p_n * (BIAS_BASE + BIAS_DISTANCE * distance(p_p, pc.camera.position.xyz));
+}
+
+vec3 direct_sun(ProxyScene p_scene, vec3 p_p, vec3 p_n) {
+    const vec3 l = -pc.light.direction;
+    const float n_dot_l = dot(p_n, l);
+    if (n_dot_l <= 0.0) return vec3(0.0);
+    if (occluded(p_scene, offset_origin(p_p, p_n), l)) return vec3(0.0);
+    return sun_color() * n_dot_l;
+}
+
+vec3 hit_light(ProxyScene p_scene, vec3 p_o, vec3 p_d) {
+    LitSurface b;
+    if (!trace_hit(p_scene, p_o, p_d, TRACE_MAX, b)) return sky(p_d) * SKY_STRENGTH;
+    return b.base * direct_sun(p_scene, b.position, b.normal) + b.emissive;
+}
+
+vec3 lit_pixel(ProxyScene p_scene, ivec2 p_coord, vec3 p_eye, LitSurface p_s) {
+    const vec3 origin = offset_origin(p_s.position, p_s.normal);
+    const vec2 u = random2(uvec2(p_coord));
+    const vec3 v = normalize(p_eye - p_s.position);
+    const float n_dot_v = max(dot(p_s.normal, v), 0.0);
+    const vec3 f0 = mix(vec3(0.04), p_s.base, p_s.metallic);
+    const float gloss = 1.0 - p_s.roughness;
+    const vec3 fresnel = f0 + (max(vec3(gloss), f0) - f0) * pow(1.0 - n_dot_v, 5.0);
+    const float diffuse_w = (1.0 - p_s.metallic) * (1.0 - max(fresnel.r, max(fresnel.g, fresnel.b)));
+
+    vec3 color = p_s.emissive;
+    if (diffuse_w > 0.0) {
+        const vec3 direct = direct_sun(p_scene, p_s.position, p_s.normal);
+        const vec3 incoming = hit_light(p_scene, origin, cosine_dir(p_s.normal, u));
+        color += p_s.base * diffuse_w * (direct + incoming);
+    }
+    if (max(fresnel.r, max(fresnel.g, fresnel.b)) > SPEC_MIN) {
+        const float a = p_s.roughness * p_s.roughness;
+        vec3 r = normalize(mix(reflect(-v, p_s.normal), cosine_dir(p_s.normal, u.yx), a));
+        if (dot(r, p_s.normal) <= 0.0) r = reflect(-v, p_s.normal);
+        color += fresnel * hit_light(p_scene, origin, r);
+    }
+    return color;
+}
+
+bool gbuffer_surface(ivec2 p_coord, vec3 p_origin, out LitSurface r_s) {
+    const float depth = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], p_coord, 0).r;
+    if (depth == 0.0) return false;
+    const vec2 ndc = (vec2(p_coord) + 0.5) / vec2(pc.width, pc.height) * 2.0 - 1.0;
+    const vec4 h = pc.camera.inv_view_proj * vec4(ndc, depth, 1.0);
+    r_s.position = h.xyz / h.w;
+    r_s.normal = gbuffer_decode_normal(texelFetch(u_textures[nonuniformEXT(pc.normal_index)], p_coord, 0).rg);
+    if (dot(r_s.normal, p_origin - r_s.position) < 0.0) r_s.normal = -r_s.normal;
+    r_s.base = srgb_to_linear(texelFetch(u_textures[nonuniformEXT(pc.albedo_index)], p_coord, 0).rgb);
+    r_s.emissive = vec3(0.0);
+    const vec4 surface = texelFetch(u_textures[nonuniformEXT(pc.surface_index)], p_coord, 0);
+    r_s.roughness = surface.r;
+    r_s.metallic = surface.g;
+    const uint bits = gbuffer_unpack_bits(surface.w);
+    if ((bits & GB_FLAG_EMISSIVE) != 0u && pc.emissive_index != 0xFFFFFFFFu) r_s.emissive = gbuffer_unpack_rgb9e5(texelFetch(u_utextures[nonuniformEXT(pc.emissive_index)], p_coord, 0).x) * sun_scale();
+    return true;
+}
+
 void main() {
     const ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
     if (coord.x >= int(pc.width) || coord.y >= int(pc.height)) return;
@@ -64,6 +221,14 @@ void main() {
     scene.materials = pc.materials;
     scene.tlas[0] = ProxyTlas(pc.static_nodes, pc.static_instances, pc.static_count);
     scene.tlas[1] = ProxyTlas(pc.dynamic_nodes, pc.dynamic_instances, pc.dynamic_count);
+    if (pc.mode == MODE_LIT) {
+        vec3 lit = sky(dir);
+        LitSurface surface;
+        if (gbuffer_surface(coord, origin, surface)) lit = lit_pixel(scene, coord, origin, surface);
+        imageStore(u_storage_rgba16f[nonuniformEXT(pc.out_slot)], coord, vec4(lit, 1.0));
+        return;
+    }
+
     ProxyHit hit;
     vec3 color = sky(dir);
     const bool proxy = proxy_trace(scene, origin, dir, TRACE_MAX, false, hit);

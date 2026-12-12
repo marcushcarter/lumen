@@ -21,10 +21,11 @@ struct EnvironmentSettings
 
 struct ShadowSettings
 {
-    bool player_shadow = true;
-    bool cascade0_shadow = true;
-    bool cascade1_shadow = true;
-    bool heightfield_shadow = true;
+    bool near_field = true;
+    bool dynamic_cascades = true;
+    bool static_cascades = true;
+    bool terrain_cascade = true;
+    bool contact_shadows = true;
 
     bool operator==(const ShadowSettings&) const = default;
 };

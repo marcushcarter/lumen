@@ -6,13 +6,11 @@
 #include "common/camera.glsl"
 #include "common/instances.glsl"
 #include "common/skinning.glsl"
-#include "lighting/player_shadow_common.glsl"
 
 layout(local_size_x = 64) in;
 
 layout(buffer_reference, scalar) readonly buffer ClusterRefsBuffer { uint count; uint _pad; uvec2 data[]; };
 layout(buffer_reference, scalar) readonly buffer VisibleClusterBuffer { uint count; uint groups_x; uint groups_y; uint groups_z; uint data[]; };
-layout(buffer_reference, scalar) buffer PlayerSkinTable { uint data[]; };
 
 layout(push_constant) uniform Push {
     CameraBuffer camera;
@@ -21,17 +19,10 @@ layout(push_constant) uniform Push {
     ClusterRefsBuffer cluster_refs;
     VisibleClusterBuffer visible;
     SkinCacheBuffer skin_cache;
-    PlayerSkinTable player_table;
-    PlayerShadowListBuffer shadow_list;
     uint write_prev;
-    uint mode;
-    uint player_instance;
-    uint shadow_capacity;
 } pc;
 
 const uint GROUP_SIZE = 64u;
-const uint MODE_VISIBLE = 0u;
-const uint MODE_SHADOW = 1u;
 
 shared uint s_offset[GROUP_SIZE + 1u];
 shared ClusterStreams s_streams[GROUP_SIZE];
@@ -42,35 +33,22 @@ shared vec3 s_quant_lo[GROUP_SIZE];
 shared vec3 s_quant_extent[GROUP_SIZE];
 shared uint s_base;
 
-bool has_table() {
-    return !all(equal(uvec2(pc.player_table), uvec2(0u)));
-}
-
 void main() {
     const uint lid = gl_LocalInvocationIndex;
     const uint group = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
     const uint slot = group * GROUP_SIZE + lid;
-    const uint total_items = pc.mode == MODE_SHADOW ? min(pc.shadow_list.cluster_count, pc.shadow_capacity) : pc.visible.count;
+    const uint total_items = pc.visible.count;
     if (group * GROUP_SIZE >= total_items) return;
 
     uint count = 0u;
     uint ref_index = 0u;
-    uint cluster = 0u;
-    uint instance = 0u;
     if (slot < total_items) {
-        bool wanted = true;
-        if (pc.mode == MODE_SHADOW) {
-            cluster = pc.shadow_list.clusters[slot];
-            instance = pc.player_instance;
-            wanted = pc.player_table.data[cluster] == SKIN_CACHE_NONE;
-        } else {
-            ref_index = pc.visible.data[slot];
-            const uvec2 ref = pc.cluster_refs.data[ref_index];
-            cluster = ref.y;
-            instance = ref.x;
-        }
+        ref_index = pc.visible.data[slot];
+        const uvec2 ref = pc.cluster_refs.data[ref_index];
+        const uint cluster = ref.y;
+        const uint instance = ref.x;
         const uint skin_id = pc.instances.data[instance].skin_id;
-        if (wanted && skin_id != SKIN_NONE) {
+        if (skin_id != SKIN_NONE) {
             const ClusterStreams streams = cluster_streams(pc.geometry, cluster);
             const Mesh mesh = pc.geometry.meshes.data[pc.instances.data[instance].mesh_id];
             count = cluster_vertex_count(streams);
@@ -102,10 +80,7 @@ void main() {
 
     const uint base = s_base;
     const uint cache_slot = base == SKIN_CACHE_NONE ? SKIN_CACHE_NONE : base + s_offset[lid];
-    if (count > 0u) {
-        if (pc.mode == MODE_VISIBLE) pc.skin_cache.refs.data[ref_index] = cache_slot;
-        if (has_table() && instance == pc.player_instance) pc.player_table.data[cluster] = cache_slot;
-    }
+    if (count > 0u) pc.skin_cache.refs.data[ref_index] = cache_slot;
     if (base == SKIN_CACHE_NONE) return;
 
     StreamBuffer positions = pc.geometry.positions;

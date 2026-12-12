@@ -369,77 +369,8 @@ static void _world_box(const LMesh& p_mesh, const mat4& p_model, vec3& r_min, ve
     _box_transform(p_mesh.pos_min, p_mesh.pos_extent, p_model, r_min, r_max);
 }
 
-static constexpr float PLAYER_SHADOW_RADIUS_STEP = 0.125f;
-static constexpr float PLAYER_SHADOW_MARGIN = 0.5f;
-static constexpr float PLAYER_SHADOW_RECEIVER_RANGE = 16.0f;
-static constexpr float PLAYER_SHADOW_DEPTH_BIAS = 0.01f;
-static constexpr float PLAYER_SHADOW_NORMAL_OFFSET_TEXELS = 1.5f;
 static constexpr float PLAYER_LOD_STEPS = 4.0f;
 static constexpr float PLAYER_LOD_MIN_DISTANCE = 0.1f;
-
-static uvec4 _player_shadow_rect(const mat4& p_shadow_view_proj, const mat4& p_view_proj, uint32_t p_width, uint32_t p_height)
-{
-    const uvec4 full(0u, 0u, p_width, p_height);
-    const mat4 to_world = inverse(p_shadow_view_proj);
-    vec2 lo(FLT_MAX);
-    vec2 hi(-FLT_MAX);
-    uint32_t behind = 0;
-    for (uint32_t i = 0; i < 8; i++) {
-        const vec4 corner((i & 1) ? 1.0f : -1.0f, (i & 2) ? 1.0f : -1.0f, (i & 4) ? 1.0f : 0.0f, 1.0f);
-        const vec4 world = to_world * corner;
-        const vec4 clip = p_view_proj * vec4(vec3(world) / world.w, 1.0f);
-        if (clip.w <= 1e-4f) {
-            behind++;
-            continue;
-        }
-        const vec2 ndc = vec2(clip) / clip.w;
-        lo = glm::min(lo, ndc);
-        hi = glm::max(hi, ndc);
-    }
-    if (behind == 8) return uvec4(0u);
-    if (behind != 0) return full;
-    const vec2 size((float)p_width, (float)p_height);
-    const vec2 px_lo = glm::floor((lo * 0.5f + 0.5f) * size - 0.5f);
-    const vec2 px_hi = glm::ceil((hi * 0.5f + 0.5f) * size - 0.5f) + 1.0f;
-    const vec2 c_lo = glm::clamp(px_lo, vec2(0.0f), size);
-    const vec2 c_hi = glm::clamp(px_hi, vec2(0.0f), size);
-    return uvec4((uint32_t)c_lo.x, (uint32_t)c_lo.y, (uint32_t)c_hi.x, (uint32_t)c_hi.y);
-}
-
-static void _player_shadow_fit(FrameData& r_frame, uint32_t p_width, uint32_t p_height, bool p_enabled)
-{
-    DirectLight& light = r_frame.direct_light;
-    light.player_shadow_params = vec4(0.0f);
-    light.player_shadow_rect = uvec4(0u);
-    if (!p_enabled || r_frame.player_instance == UINT32_MAX) return;
-
-    const vec3 center = (r_frame.player_box_min + r_frame.player_box_max) * 0.5f;
-    const float radius = std::ceil(length(r_frame.player_box_max - r_frame.player_box_min) * 0.5f / PLAYER_SHADOW_RADIUS_STEP) * PLAYER_SHADOW_RADIUS_STEP;
-    if (!std::isfinite(radius) || radius <= 0.0f || !std::isfinite(center.x + center.y + center.z)) return;
-
-    const vec3 dir = normalize(light.direction);
-    const vec3 up = std::abs(dir.y) > 0.99f ? vec3(1.0f, 0.0f, 0.0f) : vec3(0.0f, 1.0f, 0.0f);
-    const mat4 rotation = lookAt(vec3(0.0f), dir, up);
-    const float texel = 2.0f * radius / (float)r_frame.shadow.player_size;
-    vec3 aligned = vec3(rotation * vec4(center, 1.0f));
-    aligned.x = std::floor(aligned.x / texel) * texel;
-    aligned.y = std::floor(aligned.y / texel) * texel;
-    const vec3 snapped = vec3(transpose(rotation) * vec4(aligned, 1.0f));
-
-    const float back = radius + PLAYER_SHADOW_MARGIN;
-    const float depth_range = back + radius + PLAYER_SHADOW_RECEIVER_RANGE;
-    const mat4 view = lookAt(snapped - dir * back, snapped, up);
-    mat4 proj(1.0f);
-    proj[0][0] = 1.0f / radius;
-    proj[1][1] = 1.0f / radius;
-    proj[2][2] = -1.0f / depth_range;
-    proj[3][2] = 0.0f;
-
-    light.player_shadow_view_proj = proj * view;
-    light.player_shadow_screen = light.player_shadow_view_proj * r_frame.camera.inv_view_proj;
-    light.player_shadow_rect = _player_shadow_rect(light.player_shadow_view_proj, r_frame.camera.curr_view_proj, p_width, p_height);
-    light.player_shadow_params = vec4(texel * PLAYER_SHADOW_NORMAL_OFFSET_TEXELS, PLAYER_SHADOW_DEPTH_BIAS / depth_range, 1.0f, 1.0f / texel);
-}
 
 static constexpr float SUN_CASCADE_RADIUS_STEP = 0.5f;
 static constexpr float SUN_CASCADE_BACK_SCALE = 2.0f;
@@ -447,41 +378,72 @@ static constexpr float SUN_CASCADE_BIAS_TEXELS = 1.5f;
 static constexpr float SUN_CASCADE_NORMAL_OFFSET_TEXELS = 1.5f;
 static constexpr float SUN_CASCADE_FRONT_SCALE = 4.0f;
 static constexpr float SUN_CASCADE_RECEIVER_REACH = 4.25f;
+static constexpr float SUN_NEAR_FIELD_STEP = 0.25f;
+static constexpr float SUN_NEAR_FIELD_MARGIN = 1.0f;
+static constexpr float SUN_NEAR_FIELD_RECEIVER = 8.0f;
+static constexpr float SUN_NEAR_FIELD_MIN_RADIUS = 1.0f;
+static constexpr float SUN_FIT_MARGIN = 1.15f;
+static constexpr float SUN_FIT_PAD = 2.0f;
+static constexpr float SUN_FIT_MIN = 8.0f;
+static constexpr float SUN_FIT_STEPS_PER_OCTAVE = 4.0f;
+static constexpr uint32_t SUN_FIT_SHRINK_FRAMES = 30;
+static constexpr float SUN_STATIC_RECENTER = 0.2f;
+static constexpr float SUN_STATIC_BACK = 600.0f;
+static constexpr float SUN_STATIC_SUN_COS[3] = { 0.99999391f, 0.99996192f, 0.99996192f };
+static constexpr uint64_t SUN_STATIC_REFRESH_FRAMES[3] = { 240, 480, 960 };
 
-static void _sun_cascade_ortho(FrameData& r_frame, uint32_t p_cascade, const vec3& p_center, float p_radius, float p_back, uint32_t p_size)
+struct SunOrtho {
+    mat4 view_proj;
+    vec4 params;
+    vec4 planes[5];
+    vec3 center;
+};
+
+static SunOrtho _sun_ortho(const vec3& p_dir_in, const vec3& p_center, float p_radius, float p_back, float p_front, uint32_t p_size)
 {
-    DirectLight& light = r_frame.direct_light;
-    const vec3 dir = normalize(light.direction);
+    SunOrtho o{};
+    const vec3 dir = normalize(p_dir_in);
     const vec3 up = std::abs(dir.y) > 0.99f ? vec3(1.0f, 0.0f, 0.0f) : vec3(0.0f, 1.0f, 0.0f);
     const mat4 rotation = lookAt(vec3(0.0f), dir, up);
-    const float texel = 2.0f * p_radius / (float)p_size;
+    const float texel = 2.0f * p_radius / (float)std::max(p_size, 1u);
     vec3 aligned = vec3(rotation * vec4(p_center, 1.0f));
     aligned.x = std::floor(aligned.x / texel) * texel;
     aligned.y = std::floor(aligned.y / texel) * texel;
     const vec3 snapped = vec3(transpose(rotation) * vec4(aligned, 1.0f));
-
-    const float front = p_radius * SUN_CASCADE_FRONT_SCALE;
-    const float depth_range = p_back + front;
+    const float depth_range = p_back + p_front;
     const mat4 view = lookAt(snapped - dir * p_back, snapped, up);
     mat4 proj(1.0f);
     proj[0][0] = 1.0f / p_radius;
     proj[1][1] = 1.0f / p_radius;
     proj[2][2] = -1.0f / depth_range;
     proj[3][2] = 0.0f;
-
-    light.cascade_view_proj[p_cascade] = proj * view;
-    light.cascade_params[p_cascade] = vec4(texel * SUN_CASCADE_NORMAL_OFFSET_TEXELS, texel * SUN_CASCADE_BIAS_TEXELS / depth_range, 1.0f / p_radius, 1.0f / depth_range);
-
+    o.view_proj = proj * view;
+    o.params = vec4(texel * SUN_CASCADE_NORMAL_OFFSET_TEXELS, texel * SUN_CASCADE_BIAS_TEXELS / depth_range, 1.0f / p_radius, 1.0f / depth_range);
     const vec3 right(rotation[0][0], rotation[1][0], rotation[2][0]);
     const vec3 top(rotation[0][1], rotation[1][1], rotation[2][1]);
-    vec4* planes = light.cascade_planes[p_cascade];
-    planes[0] = vec4(right, -dot(right, snapped) + p_radius);
-    planes[1] = vec4(-right, dot(right, snapped) + p_radius);
-    planes[2] = vec4(top, -dot(top, snapped) + p_radius);
-    planes[3] = vec4(-top, dot(top, snapped) + p_radius);
-    planes[4] = vec4(-dir, dot(dir, snapped) + front);
-    light.cascade_plane_count[p_cascade] = 5;
-    r_frame.sun_cascade_sphere[p_cascade] = vec4(snapped, p_radius);
+    o.planes[0] = vec4(right, -dot(right, snapped) + p_radius);
+    o.planes[1] = vec4(-right, dot(right, snapped) + p_radius);
+    o.planes[2] = vec4(top, -dot(top, snapped) + p_radius);
+    o.planes[3] = vec4(-top, dot(top, snapped) + p_radius);
+    o.planes[4] = vec4(-dir, dot(dir, snapped) + p_front);
+    o.center = snapped;
+    return o;
+}
+
+static void _sun_cascade_set(FrameData& r_frame, uint32_t p_cascade, const mat4& p_view_proj, const vec4& p_params, const vec4* p_planes, uint32_t p_plane_count, const vec4& p_sphere)
+{
+    DirectLight& light = r_frame.direct_light;
+    light.cascade_view_proj[p_cascade] = p_view_proj;
+    light.cascade_params[p_cascade] = p_params;
+    for (uint32_t i = 0; i < p_plane_count; i++) light.cascade_planes[p_cascade][i] = p_planes[i];
+    light.cascade_plane_count[p_cascade] = p_plane_count;
+    r_frame.sun_cascade_sphere[p_cascade] = p_sphere;
+}
+
+static void _sun_cascade_ortho(FrameData& r_frame, uint32_t p_cascade, const vec3& p_center, float p_radius, float p_back, float p_front)
+{
+    const SunOrtho o = _sun_ortho(r_frame.direct_light.direction, p_center, p_radius, p_back, p_front, r_frame.shadow.cascade_size[p_cascade]);
+    _sun_cascade_set(r_frame, p_cascade, o.view_proj, o.params, o.planes, 5, vec4(o.center, p_radius));
 }
 
 static void _sun_cascade_volume(DirectLight& r_light, uint32_t p_cascade, const Camera& p_camera, float p_aspect, float p_near, float p_far)
@@ -538,39 +500,140 @@ static void _sun_cascade_volume(DirectLight& r_light, uint32_t p_cascade, const 
     r_light.cascade_plane_count[p_cascade] = count;
 }
 
+static void _sun_near_field(FrameData& r_frame)
+{
+    if (r_frame.player_instance == UINT32_MAX) return;
+    const vec3 lo = r_frame.player_box_min;
+    const vec3 hi = r_frame.player_box_max;
+    const vec3 center = (lo + hi) * 0.5f;
+    float radius = std::ceil(length(hi - lo) * 0.5f / SUN_NEAR_FIELD_STEP) * SUN_NEAR_FIELD_STEP;
+    radius = std::clamp(radius, SUN_NEAR_FIELD_MIN_RADIUS, r_frame.shadow.near_field_radius_max);
+    if (!std::isfinite(radius) || !std::isfinite(center.x + center.y + center.z)) return;
+    _sun_cascade_ortho(r_frame, SUN_NEAR_FIELD, center, radius, radius + SUN_NEAR_FIELD_MARGIN, radius + SUN_NEAR_FIELD_RECEIVER);
+}
+
+static float _sun_depth_fit(FrameData& r_frame)
+{
+    if (r_frame.sun_depth_max <= 0.0f || !std::isfinite(r_frame.sun_depth_max)) {
+        r_frame.sun_fit_far = 0.0f;
+        r_frame.sun_fit_shrink_frames = 0;
+        return 0.0f;
+    }
+    const float want = std::max(r_frame.sun_depth_max * SUN_FIT_MARGIN + SUN_FIT_PAD, SUN_FIT_MIN);
+    const float target = std::exp2(std::ceil(std::log2(want) * SUN_FIT_STEPS_PER_OCTAVE) / SUN_FIT_STEPS_PER_OCTAVE);
+    if (r_frame.sun_fit_far <= 0.0f || target > r_frame.sun_fit_far) {
+        r_frame.sun_fit_far = target;
+        r_frame.sun_fit_shrink_frames = 0;
+    } else if (target < r_frame.sun_fit_far) {
+        if (++r_frame.sun_fit_shrink_frames >= SUN_FIT_SHRINK_FRAMES) {
+            r_frame.sun_fit_far = target;
+            r_frame.sun_fit_shrink_frames = 0;
+        }
+    } else {
+        r_frame.sun_fit_shrink_frames = 0;
+    }
+    return r_frame.sun_fit_far;
+}
+
+static bool _sun_static_dirty(const FrameData& p_frame, uint32_t p_cascade, uint32_t p_slot, const vec3& p_camera, float p_radius)
+{
+    const SunCascadeCache& c = p_frame.sun_cache[p_cascade];
+    if (!c.valid || c.size != p_frame.shadow.cascade_size[p_cascade] || std::abs(c.sphere.w - p_radius) > 1e-3f) return true;
+    if (length(p_camera - vec3(c.sphere)) > p_radius * SUN_STATIC_RECENTER) return true;
+    if (dot(normalize(c.sun), normalize(p_frame.direct_light.direction)) < SUN_STATIC_SUN_COS[p_slot]) return true;
+    return p_frame.sun_frame >= c.frame + SUN_STATIC_REFRESH_FRAMES[p_slot];
+}
+
+static void _sun_static_cascades(FrameData& r_frame, const Camera& p_camera, const bool* p_enabled)
+{
+    const ShadowTuning& t = r_frame.shadow;
+    const uint32_t cascades[3] = { SUN_STATIC0, SUN_STATIC1, SUN_TERRAIN };
+    const float radii[3] = { t.static_radius[0], t.static_radius[1], t.terrain_radius };
+    uint32_t pick = UINT32_MAX;
+    uint64_t oldest = UINT64_MAX;
+    for (uint32_t i = 0; i < 3; i++) {
+        const uint32_t c = cascades[i];
+        if (!p_enabled[c]) {
+            r_frame.sun_cache[c].valid = false;
+            continue;
+        }
+        if (!_sun_static_dirty(r_frame, c, i, p_camera.position, radii[i])) continue;
+        const uint64_t age = r_frame.sun_cache[c].valid ? r_frame.sun_cache[c].frame : 0;
+        if (pick == UINT32_MAX || age < oldest) {
+            pick = i;
+            oldest = age;
+        }
+    }
+    if (pick != UINT32_MAX) {
+        const uint32_t c = cascades[pick];
+        const float radius = radii[pick];
+        const SunOrtho o = _sun_ortho(r_frame.direct_light.direction, p_camera.position, radius, std::max(radius, SUN_STATIC_BACK), radius, t.cascade_size[c]);
+        SunCascadeCache& cache = r_frame.sun_cache[c];
+        cache.view_proj = o.view_proj;
+        cache.params = o.params;
+        for (uint32_t i = 0; i < 5; i++) cache.planes[i] = o.planes[i];
+        cache.plane_count = 5;
+        cache.sphere = vec4(p_camera.position, radius);
+        cache.sun = r_frame.direct_light.direction;
+        cache.frame = r_frame.sun_frame;
+        cache.size = t.cascade_size[c];
+        cache.valid = true;
+        r_frame.sun_cascade_render[c] = true;
+    }
+    for (uint32_t i = 0; i < 3; i++) {
+        const uint32_t c = cascades[i];
+        const SunCascadeCache& cache = r_frame.sun_cache[c];
+        if (!p_enabled[c] || !cache.valid) continue;
+        _sun_cascade_set(r_frame, c, cache.view_proj, cache.params, cache.planes, cache.plane_count, vec4(vec3(cache.sphere), radii[i]));
+    }
+}
+
 static void _sun_cascade_fit(FrameData& r_frame, const Camera& p_camera, const ShadowSettings& p_settings)
 {
     DirectLight& light = r_frame.direct_light;
+    r_frame.sun_frame++;
     bool enabled[SUN_CASCADE_COUNT];
-    for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) enabled[c] = r_frame.shadow.cascade_size[c] != 0 && (c == 0 ? p_settings.cascade0_shadow : p_settings.cascade1_shadow);
-    light.cascade_splits = vec4(0.0f);
     for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
-        if (!enabled[c]) r_frame.sun_cascade_history[c] = false;
+        bool on = r_frame.shadow.cascade_size[c] != 0;
+        if (c == SUN_NEAR_FIELD) on = on && p_settings.near_field;
+        else if (c == SUN_DYNAMIC0 || c == SUN_DYNAMIC1) on = on && p_settings.dynamic_cascades;
+        else if (c == SUN_STATIC0 || c == SUN_STATIC1) on = on && p_settings.static_cascades;
+        else on = on && p_settings.terrain_cascade;
+        enabled[c] = on;
+        if (!on) r_frame.sun_cascade_history[c] = false;
+        r_frame.sun_cascade_render[c] = false;
         light.cascade_params[c] = vec4(0.0f);
         light.cascade_plane_count[c] = 0;
         r_frame.sun_cascade_sphere[c] = vec4(0.0f);
     }
-    r_frame.sun_heightfield = p_settings.heightfield_shadow;
+    r_frame.sun_contact = p_settings.contact_shadows && !r_frame.dev;
     if (!std::isfinite(p_camera.position.x + p_camera.position.y + p_camera.position.z)) return;
 
-    const float t = std::tan(p_camera.fov_y * 0.5f);
-    const float k2 = t * t * (1.0f + r_frame.aspect * r_frame.aspect);
+    if (enabled[SUN_NEAR_FIELD]) {
+        _sun_near_field(r_frame);
+        r_frame.sun_cascade_render[SUN_NEAR_FIELD] = light.cascade_params[SUN_NEAR_FIELD].z != 0.0f;
+    }
+
+    const float tan_y = std::tan(p_camera.fov_y * 0.5f);
+    const float k2 = tan_y * tan_y * (1.0f + r_frame.aspect * r_frame.aspect);
     const vec3 forward = p_camera.forward();
-    for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
+    const float fit = _sun_depth_fit(r_frame);
+    const float fit_scale = fit > 0.0f ? std::min(1.0f, fit / r_frame.shadow.dynamic_splits[SUN_DYNAMIC_COUNT - 1]) : 1.0f;
+    for (uint32_t d = 0; d < SUN_DYNAMIC_COUNT; d++) {
+        const uint32_t c = SUN_DYNAMIC0 + d;
         if (!enabled[c]) continue;
-        light.cascade_splits[c] = r_frame.shadow.splits[c];
         const float n = p_camera.near_z;
-        const float f = std::max(r_frame.shadow.splits[c], n + 1.0f);
+        const float f = std::max(r_frame.shadow.dynamic_splits[d] * fit_scale, n + 1.0f);
         const float z = std::min(0.5f * (n + f) * (1.0f + k2), f);
         float radius = std::sqrt(std::max((f - z) * (f - z) + f * f * k2, (z - n) * (z - n) + n * n * k2));
         radius = std::ceil(radius / SUN_CASCADE_RADIUS_STEP) * SUN_CASCADE_RADIUS_STEP;
-        if (!std::isfinite(radius) || radius <= 0.0f) {
-            light.cascade_splits[c] = 0.0f;
-            continue;
-        }
-        _sun_cascade_ortho(r_frame, c, p_camera.position + forward * z, radius, radius * SUN_CASCADE_BACK_SCALE, r_frame.shadow.cascade_size[c]);
+        if (!std::isfinite(radius) || radius <= 0.0f) continue;
+        _sun_cascade_ortho(r_frame, c, p_camera.position + forward * z, radius, radius * SUN_CASCADE_BACK_SCALE, radius * SUN_CASCADE_FRONT_SCALE);
         _sun_cascade_volume(light, c, p_camera, r_frame.aspect, n, z + radius * SUN_CASCADE_RECEIVER_REACH);
+        r_frame.sun_cascade_render[c] = true;
     }
+
+    _sun_static_cascades(r_frame, p_camera, enabled);
 }
 
 static void _player_lod_fit(FrameData& r_frame)
@@ -757,9 +820,6 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
             instance.flags |= INSTANCE_FLAG_PLAYER;
             if (frame.player_instance == UINT32_MAX) {
                 frame.player_instance = base + (uint32_t)frame.instances_scratch.size();
-                frame.player_node_count = mesh->node_count;
-                frame.player_mesh = cache.mesh_index;
-                frame.player_slot_base = cache.slot_base;
                 frame.player_lod_density = std::max(length(vec3(model[0])), std::max(length(vec3(model[1])), length(vec3(model[2]))));
                 player_skin = instance.skin_id;
                 player_model = model;
@@ -824,15 +884,12 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
     ShadowSettings shadows = p_world.shadows;
     frame.dev = r_view.dev;
     if (frame.dev) {
-        frame.shadow.player_size = DEV_PLAYER_SHADOW_SIZE;
-        shadows.heightfield_shadow = false;
         for (uint32_t& size : frame.shadow.cascade_size) size = 0;
-        frame.shadow.cascade_size[0] = DEV_CASCADE_SIZE;
-        frame.shadow.splits[0] = DEV_CASCADE_SPLIT;
-        frame.shadow.caster_lod_distance[0] = DEV_CASTER_LOD_DISTANCE;
+        frame.shadow.cascade_size[SUN_DYNAMIC0] = DEV_CASCADE_SIZE;
+        frame.shadow.dynamic_splits[0] = DEV_CASCADE_SPLIT;
+        frame.shadow.caster_lod_distance[SUN_DYNAMIC0] = DEV_CASTER_LOD_DISTANCE;
     }
     _player_lod_fit(frame);
-    _player_shadow_fit(frame, width, height, shadows.player_shadow);
     _sun_cascade_fit(frame, camera, shadows);
     if (&r_view == &main_view) {
         terrain.update(p_world.terrain.terrain, frame.camera, frame_number, current_frame);

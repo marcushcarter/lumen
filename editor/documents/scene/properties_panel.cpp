@@ -163,18 +163,21 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
             _live("%s", live ? (live->environment.plain_materials ? "On" : "Off") : "-");
         }
         if (_section("Shadows")) {
-            _name("Player Shadow");
-            ImGui::Checkbox("##player_shadow", &world.shadows.player_shadow);
-            _live("%s", live ? (live->shadows.player_shadow ? "On" : "Off") : "-");
-            _name("Near Cascade (8m)");
-            ImGui::Checkbox("##cascade0_shadow", &world.shadows.cascade0_shadow);
-            _live("%s", live ? (live->shadows.cascade0_shadow ? "On" : "Off") : "-");
-            _name("Far Cascades (80-250m)");
-            ImGui::Checkbox("##cascade1_shadow", &world.shadows.cascade1_shadow);
-            _live("%s", live ? (live->shadows.cascade1_shadow ? "On" : "Off") : "-");
-            _name("Heightfield (1.5km)");
-            ImGui::Checkbox("##heightfield_shadow", &world.shadows.heightfield_shadow);
-            _live("%s", live ? (live->shadows.heightfield_shadow ? "On" : "Off") : "-");
+            _name("Near Field (characters)");
+            ImGui::Checkbox("##near_field", &world.shadows.near_field);
+            _live("%s", live ? (live->shadows.near_field ? "On" : "Off") : "-");
+            _name("Dynamic Cascades (16-64m)");
+            ImGui::Checkbox("##dynamic_cascades", &world.shadows.dynamic_cascades);
+            _live("%s", live ? (live->shadows.dynamic_cascades ? "On" : "Off") : "-");
+            _name("Static Cascades (160-640m)");
+            ImGui::Checkbox("##static_cascades", &world.shadows.static_cascades);
+            _live("%s", live ? (live->shadows.static_cascades ? "On" : "Off") : "-");
+            _name("Terrain Cascade (2km)");
+            ImGui::Checkbox("##terrain_cascade", &world.shadows.terrain_cascade);
+            _live("%s", live ? (live->shadows.terrain_cascade ? "On" : "Off") : "-");
+            _name("Contact Shadows");
+            ImGui::Checkbox("##contact_shadows", &world.shadows.contact_shadows);
+            _live("%s", live ? (live->shadows.contact_shadows ? "On" : "Off") : "-");
         }
         if (_section("Physics")) {
             _name("Gravity");

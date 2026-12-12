@@ -1,0 +1,72 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
+
+#include "common/camera.glsl"
+#include "common/direct_light.glsl"
+#include "common/color.glsl"
+#include "common/gbuffer.glsl"
+#include "lighting/sun_shadow.glsl"
+#include "editor/debug_op.glsl"
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer light;
+    SunShadowBuffer shadows;
+    uint depth_index;
+    uint normal_index;
+    uint out_slot;
+    uint op;
+    uint width;
+    uint height;
+} pc;
+
+const vec3 MISSING = vec3(0.25, 0.0, 0.25);
+
+const vec3 CASCADE_COLORS[6] = vec3[6](
+    vec3(1.0, 0.3, 0.85),
+    vec3(0.95, 0.25, 0.2),
+    vec3(1.0, 0.65, 0.15),
+    vec3(0.3, 0.8, 0.35),
+    vec3(0.25, 0.55, 1.0),
+    vec3(0.6, 0.4, 0.95)
+);
+
+vec3 shadow_view(ivec2 p_coord) {
+    const float depth = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], p_coord, 0).r;
+    if (depth == 0.0) return vec3(0.0);
+    if (uint64_t(pc.shadows) == 0ul) return MISSING;
+    const vec2 ndc = (vec2(p_coord) + 0.5) / vec2(pc.width, pc.height) * 2.0 - 1.0;
+    const vec4 hp = pc.camera.inv_view_proj * vec4(ndc, depth, 1.0);
+    const vec3 p = hp.xyz / hp.w;
+    const vec3 n = gbuffer_decode_normal(texelFetch(u_textures[nonuniformEXT(pc.normal_index)], p_coord, 0).rg);
+    const float vis = sun_visibility(pc.shadows, pc.light, p, n, 1u);
+    if (pc.op == OP_SUN_SHADOW) return vec3(vis);
+    uint cascade = SUN_SHADOW_NONE;
+    for (uint c = SUN_DYNAMIC0; c < SUN_CASCADE_COUNT; c++) {
+        float lit, edge;
+        if (sun_map(pc.shadows, pc.light, c, p, n, 0u, lit, edge)) {
+            cascade = c;
+            break;
+        }
+    }
+    vec3 color = cascade == SUN_SHADOW_NONE ? vec3(0.15) : srgb_to_linear(CASCADE_COLORS[cascade]);
+    float near_lit, near_edge;
+    if (sun_map(pc.shadows, pc.light, SUN_NEAR_FIELD, p, n, 0u, near_lit, near_edge)) color = mix(color, srgb_to_linear(CASCADE_COLORS[SUN_NEAR_FIELD]), 0.5);
+    return color * (0.25 + 0.75 * vis);
+}
+
+void main() {
+    if (gl_GlobalInvocationID.x >= pc.width || gl_GlobalInvocationID.y >= pc.height) return;
+    const ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    imageStore(u_storage_rgba16f[nonuniformEXT(pc.out_slot)], coord, vec4(shadow_view(coord), 1.0));
+}

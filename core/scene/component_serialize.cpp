@@ -171,10 +171,11 @@ void serialize(Archive& a, EnvironmentSettings& r_c)
 
 void serialize(Archive& a, ShadowSettings& r_c)
 {
-    a.field("player_shadow", r_c.player_shadow);
-    a.field("cascade0_shadow", r_c.cascade0_shadow);
-    a.field("cascade1_shadow", r_c.cascade1_shadow);
-    a.field("heightfield_shadow", r_c.heightfield_shadow);
+    a.field("near_field", r_c.near_field);
+    a.field("dynamic_cascades", r_c.dynamic_cascades);
+    a.field("static_cascades", r_c.static_cascades);
+    a.field("terrain_cascade", r_c.terrain_cascade);
+    a.field("contact_shadows", r_c.contact_shadows);
 }
 
 void serialize(Archive& a, PhysicsSettings& r_c)

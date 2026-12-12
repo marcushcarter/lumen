@@ -9,212 +9,46 @@
 
 namespace lumen {
 
-void SunShadowFeature::_create_reset_pass()
+static constexpr const char* MAPS_NAME = "SunShadowMaps";
+static constexpr const char* CASCADE_IMAGE_NAMES[SUN_CASCADE_COUNT] = { "SunCascade0", "SunCascade1", "SunCascade2", "SunCascade3", "SunCascade4", "SunCascade5" };
+
+void SunShadowFeature::read(RenderGraph::Builder& b, VkPipelineStageFlags2 p_stage)
 {
-    reset_pass.name = "PlayerShadowReset";
-    reset_pass.category = PASS_CATEGORY_SHADOWS;
-    reset_pass.setup = [](RenderGraph::Builder& b) {
-        b.write_buffer("PlayerShadowList", VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    };
-    reset_pass.execute = [](RenderGraph::CommandList& cl) {
-        auto* list = cl.graph->buffer("PlayerShadowList");
-        if (!list) return;
-        const uint32_t header[LIST_HEADER_WORDS] = {};
-        cl.update_buffer("Player shadow reset", *list, header, sizeof(header));
-    };
+    if (!b.graph->buffer_resource(MAPS_NAME)) return;
+    b.read_buffer(MAPS_NAME, p_stage, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    for (const char* name : CASCADE_IMAGE_NAMES) {
+        if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, p_stage, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    }
 }
 
-void SunShadowFeature::_create_select_pass()
+VkDeviceAddress SunShadowFeature::address(RenderGraph::CommandList& cl)
 {
-    select_pass.name = "PlayerShadowSelect";
-    select_pass.category = PASS_CATEGORY_SHADOWS;
-    select_pass.setup = [](RenderGraph::Builder& b) {
-        b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
-        b.write_buffer("PlayerShadowList", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        b.write_buffer("PlayerShadowIndices", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        b.write_buffer("PlayerShadowMaterials", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-    };
-    select_pass.execute = [this](RenderGraph::CommandList& cl) {
-        auto* geometry = cl.graph->buffer("Geometry");
-        auto* list = cl.graph->buffer("PlayerShadowList");
-        auto* indices = cl.graph->buffer("PlayerShadowIndices");
-        auto* materials = cl.graph->buffer("PlayerShadowMaterials");
-        if (!geometry || !list || !indices || !materials) return;
-
-        struct Push {
-            VkDeviceAddress geometry_addr;
-            VkDeviceAddress list_addr;
-            VkDeviceAddress indices_addr;
-            VkDeviceAddress materials_addr;
-            uint32_t mesh;
-            uint32_t cluster_capacity;
-            uint32_t index_capacity;
-            float lod_density;
-            uint32_t slot_base;
-        } pc{};
-        static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
-        pc.geometry_addr = geometry->device_address;
-        pc.list_addr = list->device_address;
-        pc.indices_addr = indices->device_address;
-        pc.materials_addr = materials->device_address;
-        pc.mesh = ctx->frame->player_mesh;
-        pc.cluster_capacity = PLAYER_SHADOW_MAX_CLUSTERS;
-        pc.index_capacity = PLAYER_SHADOW_MAX_INDICES;
-        pc.lod_density = ctx->frame->player_lod_density;
-        pc.slot_base = ctx->frame->player_slot_base;
-
-        cl.dd->command_bind_pipeline(cl.cmd, select_pipe);
-        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch("Player shadow select", std::max(1u, (ctx->frame->player_node_count + GROUP_SIZE - 1) / GROUP_SIZE));
-    };
+    auto* maps = cl.graph->buffer(MAPS_NAME);
+    return maps ? maps->device_address : 0;
 }
 
-void SunShadowFeature::_create_finalize_pass()
+void SunShadowFeature::_create_maps_pass()
 {
-    finalize_pass.name = "PlayerShadowFinalize";
-    finalize_pass.category = PASS_CATEGORY_SHADOWS;
-    finalize_pass.setup = [](RenderGraph::Builder& b) {
-        b.write_buffer("PlayerShadowList", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    maps_pass.name = "SunShadowMaps";
+    maps_pass.category = PASS_CATEGORY_SHADOWS;
+    maps_pass.setup = [](RenderGraph::Builder& b) {
+        drivers::DeviceDriverVulkan::BufferCreateInfo ci{};
+        ci.size = sizeof(SunShadowMapsGpu);
+        ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        ci.device_local = true;
+        b.create_buffer(MAPS_NAME, ci);
+        b.write_buffer(MAPS_NAME, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     };
-    finalize_pass.execute = [this](RenderGraph::CommandList& cl) {
-        auto* list = cl.graph->buffer("PlayerShadowList");
-        if (!list) return;
-        struct Push {
-            VkDeviceAddress list_addr;
-            uint32_t triangle_capacity;
-            uint32_t cluster_capacity;
-        } pc{ list->device_address, PLAYER_SHADOW_MAX_TRIANGLES, PLAYER_SHADOW_MAX_CLUSTERS };
-        cl.dd->command_bind_pipeline(cl.cmd, finalize_pipe);
-        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch("Player shadow finalize", 1);
-    };
-}
-
-void SunShadowFeature::_create_skin_pass()
-{
-    skin_pass.name = "PlayerShadowSkin";
-    skin_pass.category = PASS_CATEGORY_SHADOWS;
-    skin_pass.setup = [](RenderGraph::Builder& b) {
-        b.read_buffer("Camera", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
-        b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
-        b.read_buffer("Instances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer("PlayerShadowList", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.write_buffer("SkinCache", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        b.write_buffer("PlayerSkinTable", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-    };
-    skin_pass.execute = [this](RenderGraph::CommandList& cl) {
-        auto* list = cl.graph->buffer("PlayerShadowList");
-        auto* table = cl.graph->buffer("PlayerSkinTable");
-        if (!list || !table || !ctx->frame->skin_cache_header) return;
-
-        struct Push {
-            VkDeviceAddress camera_addr;
-            VkDeviceAddress geometry_addr;
-            VkDeviceAddress instances_addr;
-            VkDeviceAddress cluster_refs_addr;
-            VkDeviceAddress visible_addr;
-            VkDeviceAddress skin_cache_addr;
-            VkDeviceAddress player_table_addr;
-            VkDeviceAddress shadow_list_addr;
-            uint32_t write_prev;
-            uint32_t mode;
-            uint32_t player_instance;
-            uint32_t shadow_capacity;
-        } pc{};
-        static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
-        pc.camera_addr = cl.graph->buffer("Camera")->device_address;
-        pc.geometry_addr = cl.graph->buffer("Geometry")->device_address;
-        pc.instances_addr = cl.graph->buffer("Instances")->device_address;
-        pc.skin_cache_addr = ctx->frame->skin_cache_header;
-        pc.player_table_addr = table->device_address;
-        pc.shadow_list_addr = list->device_address;
-        pc.mode = 1u;
-        pc.player_instance = ctx->frame->player_instance;
-        pc.shadow_capacity = PLAYER_SHADOW_MAX_CLUSTERS;
-
-        cl.dd->command_bind_pipeline(cl.cmd, skin_pipe);
-        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch_indirect("Player shadow skin", *list, LIST_SKIN_DISPATCH_OFFSET);
-    };
-}
-
-void SunShadowFeature::_create_draw_pass()
-{
-    draw_pass.name = "PlayerShadow";
-    draw_pass.category = PASS_CATEGORY_SHADOWS;
-    draw_pass.setup = [this](RenderGraph::Builder& b) {
-        drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
-        ci.name = "PlayerShadow";
-        ci.format = VK_FORMAT_D16_UNORM;
-        ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        ci.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
-        ci.sizing = drivers::DeviceDriverVulkan::ImageCreateInfo::Sizing::FIXED;
-        ci.fixed_width = ctx->frame->shadow.player_size;
-        ci.fixed_height = ctx->frame->shadow.player_size;
-        b.create_image("PlayerShadow", ci);
-        b.depth_attachment("PlayerShadow", VK_ATTACHMENT_LOAD_OP_CLEAR, [] { VkClearValue v{}; v.depthStencil = { 1.0f, 0 }; return v; }());
-        b.read_buffer("PlayerShadowList", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer("PlayerShadowIndices", VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
-        b.read_buffer("PlayerShadowMaterials", VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer("Camera", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
-        b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
-        b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
-        b.read_buffer("Instances", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer("Transforms", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        if (b.graph->buffer_resource("PlayerSkinTable") && b.graph->buffer_resource("SkinCache")) {
-            b.read_buffer("PlayerSkinTable", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-            b.read_buffer("SkinCache", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    maps_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* maps = cl.graph->buffer(MAPS_NAME);
+        if (!maps) return;
+        SunShadowMapsGpu m{};
+        for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
+            auto* image = cl.graph->image(CASCADE_IMAGE_NAMES[c]);
+            m.index[c] = image && ctx->frame->sun_cascade_history[c] ? image->bindless_sampled : SUN_SHADOW_NONE;
         }
-    };
-    draw_pass.execute = [this](RenderGraph::CommandList& cl) {
-        auto* shadow = cl.graph->image("PlayerShadow");
-        auto* list = cl.graph->buffer("PlayerShadowList");
-        auto* indices = cl.graph->buffer("PlayerShadowIndices");
-        auto* camera = cl.graph->buffer("Camera");
-        auto* light = cl.graph->buffer("DirectLight");
-        auto* geometry = cl.graph->buffer("Geometry");
-        auto* instances = cl.graph->buffer("Instances");
-        auto* transforms = cl.graph->buffer("Transforms");
-        auto* materials = cl.graph->buffer("PlayerShadowMaterials");
-        if (!shadow || !list || !indices || !camera || !light || !geometry || !instances || !transforms || !materials) return;
-
-        struct Push {
-            VkDeviceAddress camera_addr;
-            VkDeviceAddress geometry_addr;
-            VkDeviceAddress instances_addr;
-            VkDeviceAddress transforms_addr;
-            VkDeviceAddress list_addr;
-            VkDeviceAddress direct_light_addr;
-            VkDeviceAddress materials_addr;
-            VkDeviceAddress player_table_addr;
-            VkDeviceAddress skin_cache_addr;
-            uint32_t instance;
-            uint32_t sampler_index;
-        } pc{};
-        const auto* table = cl.graph->buffer("PlayerSkinTable");
-        const bool cached = table && cl.graph->buffer("SkinCache") && ctx->frame->skin_cache_header;
-        pc.player_table_addr = cached ? table->device_address : 0;
-        pc.skin_cache_addr = cached ? ctx->frame->skin_cache_header : 0;
-        static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
-        pc.camera_addr = camera->device_address;
-        pc.geometry_addr = geometry->device_address;
-        pc.instances_addr = instances->device_address;
-        pc.transforms_addr = transforms->device_address;
-        pc.list_addr = list->device_address;
-        pc.direct_light_addr = light->device_address;
-        pc.materials_addr = materials->device_address;
-        pc.instance = ctx->frame->player_instance;
-        pc.sampler_index = material_sampler.bindless_sampler;
-
-        cl.dd->command_render_set_viewport(cl.cmd, {{ {0, 0}, shadow->extent }});
-        cl.dd->command_render_set_scissor(cl.cmd, {{ {0, 0}, shadow->extent }});
-        cl.dd->command_bind_index_buffer(cl.cmd, indices->buffer, 0, VK_INDEX_TYPE_UINT32);
-        cl.dd->command_bind_pipeline(cl.cmd, draw_pipe);
-        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.draw_indexed_indirect("Player shadow opaque", *list, 0, 1, DRAW_STRIDE);
-        cl.dd->command_bind_pipeline(cl.cmd, masked_pipe);
-        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.draw_indexed_indirect("Player shadow masked", *list, DRAW_STRIDE, 1, DRAW_STRIDE);
+        m.sampler_index = shadow_sampler.bindless_sampler;
+        cl.update_buffer("Sun shadow maps", *maps, &m, sizeof(m));
     };
 }
 
@@ -228,10 +62,6 @@ void SunShadowFeature::_create_cascade_passes(uint32_t p_cascade)
     cascade_names[c][NAME_INDICES] = "SunCascadeIndices" + index;
     cascade_names[c][NAME_MATERIALS] = "SunCascadeMaterials" + index;
     cascade_names[c][NAME_SPILL] = "SunCascadeSpill" + index;
-    cascade_names[c][NAME_FROZEN_LIST] = "SunCascadeFrozenList" + index;
-    cascade_names[c][NAME_FROZEN_INDICES] = "SunCascadeFrozenIndices" + index;
-    cascade_names[c][NAME_FROZEN_MATERIALS] = "SunCascadeFrozenMaterials" + index;
-    cascade_names[c][NAME_FROZEN_SPILL] = "SunCascadeFrozenSpill" + index;
     cascade_names[c][NAME_FEEDBACK] = "SunCascadeFeedback" + index;
 
     RenderGraph::Pass& reset = cascade_reset_pass[c];
@@ -307,7 +137,7 @@ void SunShadowFeature::_create_cascade_passes(uint32_t p_cascade)
         pc.light_addr = cl.graph->buffer("DirectLight")->device_address;
         pc.work_addr = work->device_address;
         pc.list_addr = list->device_address;
-        pc.receivers_addr = receivers ? receivers->device_address : 0;
+        pc.receivers_addr = receivers && (c == SUN_DYNAMIC0 || c == SUN_DYNAMIC1) ? receivers->device_address : 0;
         pc.cascade = c;
         pc.work_count = cascade_work_count[c];
         pc.density = ctx->frame->px_per_unit / ctx->frame->shadow.caster_lod_distance[c];
@@ -414,57 +244,57 @@ void SunShadowFeature::_create_cascade_passes(uint32_t p_cascade)
         vkCmdPipelineBarrier2(cl.cmd, &dep);
     };
 
-    RenderGraph::Pass& capture = cascade_capture_pass[c];
-    capture.name = "SunCascadeCapture" + index;
-    capture.category = PASS_CATEGORY_SHADOWS;
-    capture.never_cull = true;
-    capture.setup = [this, c](RenderGraph::Builder& b) {
-        for (uint32_t i = 0; i < 4; i++) {
-            b.read_buffer(cascade_names[c][NAME_LIST + (i == 0 ? 0 : i + 2)], VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-            b.write_buffer(cascade_names[c][NAME_FROZEN_LIST + i], VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        }
-    };
-    capture.execute = [this, c](RenderGraph::CommandList& cl) {
-        const VkDeviceSize sizes[4] = { CASCADE_LIST_SIZE, _cascade_index_size(c), _cascade_material_size(c), CASCADE_SPILL_SIZE };
-        for (uint32_t i = 0; i < 4; i++) {
-            auto* s = cl.graph->buffer(cascade_names[c][NAME_LIST + (i == 0 ? 0 : i + 2)]);
-            auto* d = cl.graph->buffer(cascade_names[c][NAME_FROZEN_LIST + i]);
-            if (s && d) cl.dd->command_copy_buffer(cl.cmd, *s, *d, sizes[i], 0, 0);
-        }
-    };
-
     RenderGraph::Pass& draw = cascade_draw_pass[c];
     draw.name = "SunCascade" + index;
     draw.category = PASS_CATEGORY_SHADOWS;
     draw.setup = [this, c](RenderGraph::Builder& b) {
-        const bool replay = cascade_replay[c];
         b.depth_attachment(cascade_names[c][NAME_IMAGE], VK_ATTACHMENT_LOAD_OP_CLEAR, [] { VkClearValue v{}; v.depthStencil = { 1.0f, 0 }; return v; }());
-        b.read_buffer(cascade_names[c][replay ? NAME_FROZEN_LIST : NAME_LIST], VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer(cascade_names[c][replay ? NAME_FROZEN_INDICES : NAME_INDICES], VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
-        b.read_buffer(cascade_names[c][replay ? NAME_FROZEN_MATERIALS : NAME_MATERIALS], VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer(cascade_names[c][replay ? NAME_FROZEN_SPILL : NAME_SPILL], VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        if (cascade_terrain[c]) {
+            b.read_buffer("Terrain", VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+            b.read_buffer("TerrainHeights", VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        }
+        b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
+        if (!cascade_clusters[c]) return;
+        b.read_buffer(cascade_names[c][NAME_LIST], VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer(cascade_names[c][NAME_INDICES], VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
+        b.read_buffer(cascade_names[c][NAME_MATERIALS], VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer(cascade_names[c][NAME_SPILL], VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Camera", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
-        b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Instances", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Transforms", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
     };
     draw.execute = [this, c](RenderGraph::CommandList& cl) {
-        const bool replay = cascade_replay[c];
         auto* image = cl.graph->image(cascade_names[c][NAME_IMAGE]);
-        auto* list = cl.graph->buffer(cascade_names[c][replay ? NAME_FROZEN_LIST : NAME_LIST]);
-        auto* indices = cl.graph->buffer(cascade_names[c][replay ? NAME_FROZEN_INDICES : NAME_INDICES]);
-        auto* materials = cl.graph->buffer(cascade_names[c][replay ? NAME_FROZEN_MATERIALS : NAME_MATERIALS]);
-        auto* spill = cl.graph->buffer(cascade_names[c][replay ? NAME_FROZEN_SPILL : NAME_SPILL]);
-        auto* camera = cl.graph->buffer("Camera");
         auto* light = cl.graph->buffer("DirectLight");
+        if (!image || !light) return;
+        cl.dd->command_render_set_viewport(cl.cmd, {{ {0, 0}, image->extent }});
+        cl.dd->command_render_set_scissor(cl.cmd, {{ {0, 0}, image->extent }});
+
+        auto* terrain = cascade_terrain[c] ? cl.graph->buffer("Terrain") : nullptr;
+        if (terrain && cl.graph->buffer("TerrainHeights") && cascade_terrain_pipe.pipeline) {
+            struct TerrainPush {
+                mat4 inv_view_proj;
+                VkDeviceAddress light_addr;
+                VkDeviceAddress terrain_addr;
+                uint32_t cascade;
+                uint32_t size;
+            } tp{ inverse(ctx->frame->direct_light.cascade_view_proj[c]), light->device_address, terrain->device_address, c, image->extent.width };
+            static_assert(sizeof(TerrainPush) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
+            cl.dd->command_bind_pipeline(cl.cmd, cascade_terrain_pipe);
+            cl.dd->command_bind_push_constants(cl.cmd, sizeof(tp), &tp);
+            cl.draw("Sun cascade terrain", 3);
+        }
+        if (!cascade_clusters[c]) return;
+        auto* list = cl.graph->buffer(cascade_names[c][NAME_LIST]);
+        auto* indices = cl.graph->buffer(cascade_names[c][NAME_INDICES]);
+        auto* materials = cl.graph->buffer(cascade_names[c][NAME_MATERIALS]);
+        auto* spill = cl.graph->buffer(cascade_names[c][NAME_SPILL]);
+        auto* camera = cl.graph->buffer("Camera");
         auto* geometry = cl.graph->buffer("Geometry");
         auto* instances = cl.graph->buffer("Instances");
         auto* transforms = cl.graph->buffer("Transforms");
-        if (!image || !list || !indices || !materials || !spill || !camera || !light || !geometry || !instances || !transforms) return;
-
-        cl.dd->command_render_set_viewport(cl.cmd, {{ {0, 0}, image->extent }});
-        cl.dd->command_render_set_scissor(cl.cmd, {{ {0, 0}, image->extent }});
+        if (!list || !indices || !materials || !spill || !camera || !geometry || !instances || !transforms) return;
 
         struct Push {
             VkDeviceAddress camera_addr;
@@ -520,7 +350,7 @@ void SunShadowFeature::_create_receiver_passes()
     receiver_clear_pass.category = PASS_CATEGORY_SHADOWS;
     receiver_clear_pass.setup = [](RenderGraph::Builder& b) {
         drivers::DeviceDriverVulkan::BufferCreateInfo ci{};
-        ci.size = (VkDeviceSize)SUN_CASCADE_COUNT * SUN_RECEIVER_CELLS * sizeof(uint32_t);
+        ci.size = ((VkDeviceSize)SUN_CASCADE_COUNT * SUN_RECEIVER_CELLS + 4) * sizeof(uint32_t);
         ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         ci.device_local = true;
         b.create_buffer("SunReceivers", ci);
@@ -567,6 +397,29 @@ void SunShadowFeature::_create_receiver_passes()
         cl.dd->command_bind_pipeline(cl.cmd, receiver_pyramid_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(addr), &addr);
         cl.dispatch("Sun receiver pyramid", SUN_CASCADE_COUNT);
+    };
+
+    depth_feedback_pass.name = "SunDepthFeedback";
+    depth_feedback_pass.category = PASS_CATEGORY_SHADOWS;
+    depth_feedback_pass.never_cull = true;
+    depth_feedback_pass.setup = [](RenderGraph::Builder& b) {
+        b.read_buffer("SunReceivers", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        b.write_buffer("SunDepthFeedback", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    };
+    depth_feedback_pass.execute = [](RenderGraph::CommandList& cl) {
+        auto* receivers = cl.graph->buffer("SunReceivers");
+        auto* dst = cl.graph->buffer("SunDepthFeedback");
+        if (!receivers || !dst) return;
+        cl.dd->command_copy_buffer(cl.cmd, *receivers, *dst, sizeof(uint32_t), (VkDeviceSize)SUN_CASCADE_COUNT * SUN_RECEIVER_CELLS * sizeof(uint32_t), 0);
+        VkMemoryBarrier2 mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
+        mb.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+        mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+        VkDependencyInfo dep{ VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
+        dep.memoryBarrierCount = 1;
+        dep.pMemoryBarriers = &mb;
+        vkCmdPipelineBarrier2(cl.cmd, &dep);
     };
 }
 
@@ -623,79 +476,33 @@ void SunShadowFeature::_cascade_capacity_update(uint32_t p_cascade)
     }
 }
 
-bool SunShadowFeature::_cascade_frozen_alloc(uint32_t p_cascade)
-{
-    CascadeFrozen& f = cascade_frozen[p_cascade];
-    const VkDeviceSize index_size = _cascade_index_size(p_cascade);
-    const VkDeviceSize material_size = _cascade_material_size(p_cascade);
-    if (f.indices.buffer && f.index_size < index_size) ctx->dd->buffer_free(f.indices);
-    if (f.materials.buffer && f.material_size < material_size) ctx->dd->buffer_free(f.materials);
-    const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    if (!f.list.buffer) f.list = ctx->dd->buffer_create({ .size = CASCADE_LIST_SIZE, .usage = usage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, .device_local = true, .name = "sun_cascade_frozen_list" });
-    if (!f.spill.buffer) f.spill = ctx->dd->buffer_create({ .size = CASCADE_SPILL_SIZE, .usage = usage, .device_local = true, .name = "sun_cascade_frozen_spill" });
-    if (!f.indices.buffer) {
-        f.indices = ctx->dd->buffer_create({ .size = index_size, .usage = usage | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, .device_local = true, .name = "sun_cascade_frozen_indices" });
-        f.index_size = index_size;
-    }
-    if (!f.materials.buffer) {
-        f.materials = ctx->dd->buffer_create({ .size = material_size, .usage = usage, .device_local = true, .name = "sun_cascade_frozen_materials" });
-        f.material_size = material_size;
-    }
-    return f.list.buffer && f.indices.buffer && f.materials.buffer && f.spill.buffer;
-}
-
-void SunShadowFeature::_cascade_frozen_free()
-{
-    for (CascadeFrozen& f : cascade_frozen) {
-        if (f.list.buffer) ctx->dd->buffer_free(f.list);
-        if (f.indices.buffer) ctx->dd->buffer_free(f.indices);
-        if (f.materials.buffer) ctx->dd->buffer_free(f.materials);
-        if (f.spill.buffer) ctx->dd->buffer_free(f.spill);
-        f = {};
-    }
-}
-
-bool SunShadowFeature::_slot_stale(const Slot& p_slot) const
-{
-    const FrameData& f = *ctx->frame;
-    return p_slot.mesh != f.player_mesh || p_slot.slot_base != f.player_slot_base || p_slot.lod_density != f.player_lod_density || p_slot.geometry_version != ctx->geometry->version || p_slot.residency_version != ctx->geometry->residency_version;
-}
-
-void SunShadowFeature::_slot_mark(Slot& r_slot) const
-{
-    const FrameData& f = *ctx->frame;
-    r_slot.mesh = f.player_mesh;
-    r_slot.slot_base = f.player_slot_base;
-    r_slot.lod_density = f.player_lod_density;
-    r_slot.geometry_version = ctx->geometry->version;
-    r_slot.residency_version = ctx->geometry->residency_version;
-}
-
 Error SunShadowFeature::create_resources()
 {
-    slots.resize(ctx->graph->frame_count);
-    for (Slot& s : slots) {
-        s = {};
-        s.list = ctx->dd->buffer_create({ .size = LIST_HEADER_SIZE + (VkDeviceSize)PLAYER_SHADOW_MAX_CLUSTERS * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = true, .name = "player_shadow_list" });
-        s.indices = ctx->dd->buffer_create({ .size = (VkDeviceSize)PLAYER_SHADOW_MAX_INDICES * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, .device_local = true, .name = "player_shadow_indices" });
-        s.materials = ctx->dd->buffer_create({ .size = (VkDeviceSize)PLAYER_SHADOW_MAX_TRIANGLES * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = true, .name = "player_shadow_materials" });
-        LUMEN_ERR_FAIL_COND_V(!s.list.buffer || !s.indices.buffer || !s.materials.buffer, Error::FAILED);
-    }
     drivers::DeviceDriverVulkan::SamplerCreateInfo sampler_ci{};
     sampler_ci.filter = VK_FILTER_LINEAR;
     sampler_ci.mipmap_mode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
     sampler_ci.address_mode = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    sampler_ci.name = "player_shadow_material";
+    sampler_ci.name = "sun_cascade_material";
     material_sampler = ctx->dd->sampler_create(sampler_ci);
     LUMEN_ERR_FAIL_COND_V(!material_sampler.sampler, Error::FAILED);
-    _create_reset_pass();
-    _create_select_pass();
-    _create_finalize_pass();
-    _create_draw_pass();
-    _create_skin_pass();
+    drivers::DeviceDriverVulkan::SamplerCreateInfo compare_ci{};
+    compare_ci.filter = VK_FILTER_LINEAR;
+    compare_ci.mipmap_mode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    compare_ci.address_mode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    compare_ci.compare = true;
+    compare_ci.compare_op = VK_COMPARE_OP_LESS_OR_EQUAL;
+    compare_ci.name = "sun_shadow_compare";
+    shadow_sampler = ctx->dd->sampler_create(compare_ci);
+    LUMEN_ERR_FAIL_COND_V(!shadow_sampler.sampler, Error::FAILED);
 
     cascade_work.resize(ctx->graph->frame_count);
     cascade_feedback.resize(ctx->graph->frame_count);
+    depth_feedback.resize(ctx->graph->frame_count);
+    for (CascadeFeedback& fb : depth_feedback) {
+        fb = {};
+        fb.buffer = ctx->dd->buffer_create({ .size = sizeof(uint32_t), .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = false, .host_visible = true, .cpu_read = true, .pool = ctx->dd->readback_pool, .name = "sun_depth_feedback" });
+        LUMEN_ERR_FAIL_COND_V(!fb.buffer.buffer, Error::FAILED);
+    }
     for (auto& frame : cascade_feedback) {
         for (CascadeFeedback& fb : frame) {
             fb = {};
@@ -711,58 +518,23 @@ Error SunShadowFeature::create_resources()
     }
     for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
         _create_cascade_passes(c);
-        if (c == 0) _create_receiver_passes();
         const uint32_t size = ShadowTuning{}.cascade_size[c];
         if (!size) continue;
         const Error err = _create_cascade_image(c, size);
         LUMEN_ERR_FAIL_COND_V(err != Error::OK, err);
     }
-    const Error hf_err = _create_heightfield_images(ShadowTuning{}.heightfield_size);
-    LUMEN_ERR_FAIL_COND_V(hf_err != Error::OK, hf_err);
-    heightfield_info.resize(ctx->graph->frame_count);
-    for (drivers::DeviceDriverVulkan::Buffer& b : heightfield_info) {
-        b = ctx->dd->buffer_create({ .size = sizeof(HeightfieldInfo), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .pool = ctx->dd->bar_pool(), .name = "sun_heightfield_info" });
-        LUMEN_ERR_FAIL_COND_V(!b.buffer, Error::FAILED);
-    }
-    _create_heightfield_pass();
+    _create_receiver_passes();
+    _create_maps_pass();
     return Error::OK;
 }
 
 Error SunShadowFeature::create_pipelines()
 {
-    select_pipe = _compute_pipeline(L"SHADERS_LIGHTING_PLAYER_SHADOW_SELECT_COMP", "lighting/player_shadow_select.comp");
-    finalize_pipe = _compute_pipeline(L"SHADERS_LIGHTING_PLAYER_SHADOW_FINALIZE_COMP", "lighting/player_shadow_finalize.comp");
-    skin_pipe = _compute_pipeline(L"SHADERS_RASTER_SKIN_CLUSTERS_COMP", "raster/skin_clusters.comp");
-
     using Stage = drivers::DeviceDriverVulkan::ShaderStage;
     auto shader = [&](const wchar_t* p_resource, Stage p_stage, const char* p_name) {
         EmbeddedResource::Blob blob = EmbeddedResource::load(p_resource);
         return ctx->dd->shader_create({ .stage = p_stage, .glsl = (const char*)blob.data, .glsl_size = blob.size, .name = p_name });
     };
-    VkShaderModule vs = shader(L"SHADERS_LIGHTING_PLAYER_SHADOW_VERT", Stage::VERTEX, "lighting/player_shadow.vert");
-    VkShaderModule masked_vs = shader(L"SHADERS_LIGHTING_PLAYER_SHADOW_MASKED_VERT", Stage::VERTEX, "lighting/player_shadow_masked.vert");
-    VkShaderModule fs = shader(L"SHADERS_LIGHTING_PLAYER_SHADOW_FRAG", Stage::FRAGMENT, "lighting/player_shadow.frag");
-    drivers::DeviceDriverVulkan::GraphicsPipelineCreateInfo ci{};
-    ci.render_pass = ctx->graph->acquire_render_pass(draw_pass);
-    ci.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    ci.front_face = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-    ci.depth_test = true;
-    ci.depth_write = true;
-    ci.depth_compare = VK_COMPARE_OP_LESS_OR_EQUAL;
-    ci.vertex_shader = vs;
-    ci.cull_mode = VK_CULL_MODE_FRONT_BIT;
-    ci.name = "lighting/player_shadow";
-    draw_pipe = ctx->dd->graphics_pipeline_create(ci);
-    ci.vertex_shader = masked_vs;
-    ci.fragment_shader = fs;
-    ci.cull_mode = VK_CULL_MODE_NONE;
-    ci.name = "lighting/player_shadow_masked";
-    masked_pipe = ctx->dd->graphics_pipeline_create(ci);
-    ctx->dd->shader_free(vs);
-    ctx->dd->shader_free(masked_vs);
-    ctx->dd->shader_free(fs);
-    for (Slot& s : slots) s.mesh = UINT32_MAX;
-
     cascade_select_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SUN_CASCADE_SELECT_COMP", "lighting/sun_cascade_select.comp");
     cascade_args_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SUN_CASCADE_ARGS_COMP", "lighting/sun_cascade_args.comp");
     cascade_compact_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SUN_CASCADE_COMPACT_COMP", "lighting/sun_cascade_compact.comp");
@@ -814,57 +586,34 @@ Error SunShadowFeature::create_pipelines()
     ctx->dd->shader_free(cascade_masked_vs);
     ctx->dd->shader_free(cascade_fs);
     ctx->dd->shader_free(cascade_mixed_fs);
-    heightfield_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SUN_HEIGHTFIELD_COMP", "lighting/sun_heightfield.comp");
-    for (HeightfieldLevel& level : heightfield) {
-        for (HeightfieldMap& m : level.maps) m.valid = false;
-        level.building = false;
-        level.blending = false;
-    }
+    VkShaderModule terrain_vs = shader(L"SHADERS_LIGHTING_SUN_CASCADE_TERRAIN_VERT", Stage::VERTEX, "lighting/sun_cascade_terrain.vert");
+    VkShaderModule terrain_fs = shader(L"SHADERS_LIGHTING_SUN_CASCADE_TERRAIN_FRAG", Stage::FRAGMENT, "lighting/sun_cascade_terrain.frag");
+    drivers::DeviceDriverVulkan::GraphicsPipelineCreateInfo tci{};
+    tci.render_pass = cci.render_pass;
+    tci.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    tci.depth_test = true;
+    tci.depth_write = true;
+    tci.depth_compare = VK_COMPARE_OP_LESS_OR_EQUAL;
+    tci.cull_mode = VK_CULL_MODE_NONE;
+    tci.vertex_shader = terrain_vs;
+    tci.fragment_shader = terrain_fs;
+    tci.name = "lighting/sun_cascade_terrain";
+    cascade_terrain_pipe = ctx->dd->graphics_pipeline_create(tci);
+    ctx->dd->shader_free(terrain_vs);
+    ctx->dd->shader_free(terrain_fs);
     return Error::OK;
 }
 
 void SunShadowFeature::destroy_resources()
 {
-    ctx->dd->pipeline_free(select_pipe);
-    ctx->dd->pipeline_free(finalize_pipe);
-    ctx->dd->pipeline_free(draw_pipe);
-    ctx->dd->pipeline_free(masked_pipe);
-    ctx->dd->pipeline_free(skin_pipe);
-    skin_pipe = {};
-    select_pipe = {};
-    finalize_pipe = {};
-    draw_pipe = {};
-    masked_pipe = {};
-    for (Slot& s : slots) {
-        ctx->dd->buffer_free(s.list);
-        ctx->dd->buffer_free(s.indices);
-        ctx->dd->buffer_free(s.materials);
-    }
-    slots.clear();
     ctx->dd->sampler_free(material_sampler);
     material_sampler = {};
-
-    ctx->dd->pipeline_free(cascade_select_pipe);
-    ctx->dd->pipeline_free(cascade_args_pipe);
-    ctx->dd->pipeline_free(cascade_compact_pipe);
-    cascade_args_pipe = {};
-    cascade_compact_pipe = {};
-    ctx->dd->pipeline_free(receiver_mask_pipe);
-    ctx->dd->pipeline_free(receiver_pyramid_pipe);
-    receiver_mask_pipe = {};
-    receiver_pyramid_pipe = {};
-    ctx->dd->pipeline_free(cascade_opaque_pipe);
-    ctx->dd->pipeline_free(cascade_masked_pipe);
-    ctx->dd->pipeline_free(cascade_two_sided_pipe);
-    ctx->dd->pipeline_free(cascade_mixed_pipe);
-    cascade_two_sided_pipe = {};
-    cascade_mixed_pipe = {};
-    ctx->dd->pipeline_free(cascade_spill_opaque_pipe);
-    ctx->dd->pipeline_free(cascade_spill_two_sided_pipe);
-    ctx->dd->pipeline_free(cascade_spill_masked_pipe);
-    cascade_spill_opaque_pipe = {};
-    cascade_spill_two_sided_pipe = {};
-    cascade_spill_masked_pipe = {};
+    ctx->dd->sampler_free(shadow_sampler);
+    shadow_sampler = {};
+    for (drivers::DeviceDriverVulkan::Pipeline* p : { &cascade_select_pipe, &cascade_args_pipe, &cascade_compact_pipe, &receiver_mask_pipe, &receiver_pyramid_pipe, &cascade_opaque_pipe, &cascade_masked_pipe, &cascade_two_sided_pipe, &cascade_mixed_pipe, &cascade_spill_opaque_pipe, &cascade_spill_two_sided_pipe, &cascade_spill_masked_pipe, &cascade_terrain_pipe }) {
+        if (p->pipeline) ctx->dd->pipeline_free(*p);
+        *p = {};
+    }
     for (auto& frame : cascade_feedback) {
         for (CascadeFeedback& fb : frame) {
             if (fb.buffer.buffer) ctx->dd->buffer_free(fb.buffer);
@@ -872,11 +621,10 @@ void SunShadowFeature::destroy_resources()
         }
     }
     cascade_feedback.clear();
-    ctx->dd->pipeline_free(heightfield_pipe);
-    cascade_select_pipe = {};
-    cascade_opaque_pipe = {};
-    cascade_masked_pipe = {};
-    heightfield_pipe = {};
+    for (CascadeFeedback& fb : depth_feedback) {
+        if (fb.buffer.buffer) ctx->dd->buffer_free(fb.buffer);
+    }
+    depth_feedback.clear();
     for (auto& frame : cascade_work) {
         for (CascadeWork& w : frame) {
             if (w.buffer.buffer) ctx->dd->buffer_free(w.buffer);
@@ -884,35 +632,10 @@ void SunShadowFeature::destroy_resources()
         }
     }
     cascade_work.clear();
-    _cascade_frozen_free();
     for (drivers::DeviceDriverVulkan::Image& image : cascade_images) {
         if (image.image) ctx->dd->image_free(image);
         image = {};
     }
-    for (HeightfieldLevel& level : heightfield) {
-        for (HeightfieldMap& m : level.maps) {
-            if (m.image.image) ctx->dd->image_free(m.image);
-            m = {};
-        }
-        level.building = false;
-    }
-    for (drivers::DeviceDriverVulkan::Buffer& b : heightfield_info) {
-        if (b.buffer) ctx->dd->buffer_free(b);
-    }
-    heightfield_info.clear();
-}
-
-void SunShadowFeature::build(RenderGraph& g)
-{
-    if (!ctx->frame || !ctx->geometry || slots.empty()) return;
-    if (!g.buffer_resource("Instances") || !g.buffer_resource("Geometry")) return;
-    if (!ctx->frame->lit) {
-        for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) ctx->frame->sun_cascade_history[c] = false;
-        return;
-    }
-    _build_player(g);
-    _build_cascades(g);
-    _build_heightfield(g);
 }
 
 static bool _box_outside(const vec4* p_planes, uint32_t p_count, const vec3& p_min, const vec3& p_max)
@@ -939,10 +662,13 @@ static void _box_world(const vec3& p_min, const vec3& p_extent, const mat4& p_mo
 void SunShadowFeature::_cascade_casters(uint32_t p_cascade)
 {
     FrameData& f = *ctx->frame;
-    const vec4* planes = f.direct_light.cascade_planes[p_cascade];
-    const uint32_t plane_count = f.direct_light.cascade_plane_count[p_cascade];
-    const float texel = 2.0f * f.sun_cascade_sphere[p_cascade].w / (float)std::max(f.shadow.cascade_size[p_cascade], 1u);
-    const float min_radius = p_cascade == 0 ? 0.0f : texel * f.shadow.min_caster_texels;
+    const uint32_t c = p_cascade;
+    const vec4* planes = f.direct_light.cascade_planes[c];
+    const uint32_t plane_count = f.direct_light.cascade_plane_count[c];
+    const float texel = 2.0f * f.sun_cascade_sphere[c].w / (float)std::max(f.shadow.cascade_size[c], 1u);
+    const float min_radius = c == SUN_NEAR_FIELD || c == SUN_DYNAMIC0 ? 0.0f : texel * f.shadow.min_caster_texels;
+    const bool statics = c != SUN_NEAR_FIELD;
+    const bool dynamics = c == SUN_NEAR_FIELD || c == SUN_DYNAMIC0 || c == SUN_DYNAMIC1;
     work_scratch.clear();
 
     auto add = [&](uint32_t p_instance, uint32_t p_mesh) {
@@ -952,21 +678,25 @@ void SunShadowFeature::_cascade_casters(uint32_t p_cascade)
     };
 
     const StaticInstances& st = f.static_insts;
-    cull_scratch.clear();
-    st.bvh.cull(planes, cull_scratch, plane_count);
-    for (uint32_t i : cull_scratch) {
-        if (length(st.bounds_max[i] - st.bounds_min[i]) * 0.5f < min_radius) continue;
-        add(i, st.instances[i].mesh_id);
+    if (statics) {
+        cull_scratch.clear();
+        st.bvh.cull(planes, cull_scratch, plane_count);
+        for (uint32_t i : cull_scratch) {
+            if (length(st.bounds_max[i] - st.bounds_min[i]) * 0.5f < min_radius) continue;
+            add(i, st.instances[i].mesh_id);
+        }
     }
+    if (!dynamics) return;
 
     const uint32_t base = (uint32_t)st.instances.size();
     for (uint32_t j = 0; j < (uint32_t)f.instances_scratch.size(); j++) {
         const Instance& inst = f.instances_scratch[j];
-        if (inst.flags & INSTANCE_FLAG_PLAYER) continue;
         const LMesh* mesh = ctx->geometry->get(inst.mesh_id);
         if (!mesh) continue;
+        const bool skinned = inst.skin_id != SKIN_NONE && inst.skin_id < f.skins_scratch.size();
+        if (c == SUN_NEAR_FIELD && base + j != f.player_instance) continue;
         vec3 lo, hi;
-        if (inst.skin_id != SKIN_NONE && inst.skin_id < f.skins_scratch.size()) {
+        if (skinned) {
             const SkinInstance& skin = f.skins_scratch[inst.skin_id];
             _box_world(skin.box_min, skin.box_extent, f.transforms_scratch[j].curr_mtx, lo, hi);
         } else {
@@ -1025,7 +755,6 @@ void SunShadowFeature::_resize_cascades()
     }
     if (!changed) return;
     ctx->dd->device_wait_idle();
-    _cascade_frozen_free();
     for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
         const uint32_t size = tuning.cascade_size[c];
         const uint32_t current = cascade_images[c].image ? cascade_images[c].extent.width : 0;
@@ -1033,59 +762,86 @@ void SunShadowFeature::_resize_cascades()
         if (cascade_images[c].image) ctx->dd->image_free(cascade_images[c]);
         cascade_images[c] = {};
         ctx->frame->sun_cascade_history[c] = false;
+        ctx->frame->sun_cache[c].valid = false;
         if (size && _create_cascade_image(c, size) != Error::OK) log_write("Shadows: couldn't create a %ux%u cascade map.", size, size);
     }
     ctx->graph->framebuffers_flush();
 }
 
-void SunShadowFeature::_build_cascades(RenderGraph& g)
+void SunShadowFeature::_invalidate_static()
 {
-    const FrameData& f = *ctx->frame;
-    if (cascade_work.empty()) return;
+    FrameData& f = *ctx->frame;
+    const uint64_t terrain = ctx->terrain ? ctx->terrain->signature : 0;
+    if (static_version == f.static_insts.version && terrain_signature == terrain) return;
+    const bool terrain_changed = terrain_signature != terrain;
+    static_version = f.static_insts.version;
+    terrain_signature = terrain;
+    f.sun_cache[SUN_STATIC0].valid = false;
+    f.sun_cache[SUN_STATIC1].valid = false;
+    if (terrain_changed) f.sun_cache[SUN_TERRAIN].valid = false;
+}
+
+void SunShadowFeature::build(RenderGraph& g)
+{
+    FrameData* f = ctx->frame;
+    if (!f || !ctx->geometry || cascade_work.empty()) return;
+    if (!g.buffer_resource("Instances") || !g.buffer_resource("Geometry")) return;
+    if (!f->lit) {
+        for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) f->sun_cascade_history[c] = false;
+        return;
+    }
     _resize_cascades();
-    if (!freeze) {
-        for (CascadeFrozen& fr : cascade_frozen) fr.ready = false;
+    _invalidate_static();
+    const bool terrain = g.buffer_resource("Terrain") && g.buffer_resource("TerrainHeights");
+    bool receivers = false;
+    for (uint32_t c = SUN_DYNAMIC0; c <= SUN_DYNAMIC1; c++) receivers = receivers || (f->sun_cascade_render[c] && cascade_images[c].image);
+    receivers = receivers && g.image_resource("G_Depth");
+    if (!depth_feedback.empty()) {
+        CascadeFeedback& fb = depth_feedback[g.current_frame % depth_feedback.size()];
+        if (fb.written && fb.buffer.mapped) {
+            uint32_t bits = 0;
+            ctx->dd->buffer_invalidate(fb.buffer, 0, sizeof(bits));
+            std::memcpy(&bits, fb.buffer.mapped, sizeof(bits));
+            std::memcpy(&f->sun_depth_max, &bits, sizeof(bits));
+        } else if (!receivers) {
+            f->sun_depth_max = 0.0f;
+        }
+        fb.written = false;
     }
-    const bool freeze_valid = f.instance_count >= frozen_instance_count;
-    bool selecting = false;
-    for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
-        if (f.direct_light.cascade_params[c].z == 0.0f || !cascade_images[c].image) continue;
-        if (freeze && cascade_frozen[c].ready && freeze_valid) continue;
-        selecting = true;
-    }
-    if (selecting && g.image_resource("G_Depth")) {
+    if (receivers) {
         g.add(&receiver_clear_pass);
         g.add(&receiver_mask_pass);
         g.add(&receiver_pyramid_pass);
+        if (!depth_feedback.empty()) {
+            CascadeFeedback& fb = depth_feedback[g.current_frame % depth_feedback.size()];
+            g.import_buffer("SunDepthFeedback", &fb.buffer, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT, true);
+            g.add(&depth_feedback_pass);
+            fb.written = true;
+        }
     }
-    FrameData& frame = *ctx->frame;
+    bool any = false;
     for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
-        cascade_replay[c] = false;
-        if (f.direct_light.cascade_params[c].z == 0.0f || !cascade_images[c].image) {
-            frame.sun_cascade_history[c] = false;
+        cascade_terrain[c] = false;
+        cascade_clusters[c] = false;
+        if (f->direct_light.cascade_params[c].z == 0.0f || !cascade_images[c].image) {
+            f->sun_cascade_history[c] = false;
             continue;
         }
-        auto import_image = [&]() {
-            g.import_image(cascade_names[c][NAME_IMAGE], &cascade_images[c], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
-        };
-        frame.sun_cascade_history[c] = false;
-        CascadeFrozen& fr = cascade_frozen[c];
-        if (freeze && fr.ready && freeze_valid) {
-            import_image();
-            frame.sun_cascade_history[c] = true;
-            g.import_buffer(cascade_names[c][NAME_FROZEN_LIST], &fr.list, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
-            g.import_buffer(cascade_names[c][NAME_FROZEN_INDICES], &fr.indices, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
-            g.import_buffer(cascade_names[c][NAME_FROZEN_MATERIALS], &fr.materials, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
-            g.import_buffer(cascade_names[c][NAME_FROZEN_SPILL], &fr.spill, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
-            cascade_replay[c] = true;
+        const bool render = f->sun_cascade_render[c];
+        if (!render && !f->sun_cascade_history[c]) continue;
+        g.import_image(cascade_names[c][NAME_IMAGE], &cascade_images[c], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
+        any = true;
+        if (!render) continue;
+        f->sun_cascade_history[c] = true;
+        cascade_terrain[c] = terrain && (c == SUN_STATIC0 || c == SUN_STATIC1 || c == SUN_TERRAIN);
+        if (c == SUN_TERRAIN) {
             g.add(&cascade_draw_pass[c]);
             continue;
         }
         _cascade_capacity_update(c);
         _cascade_casters(c);
         if (!_cascade_upload(c)) continue;
-        import_image();
-        frame.sun_cascade_history[c] = true;
+        cascade_clusters[c] = true;
         CascadeWork& w = cascade_work[g.current_frame % cascade_work.size()][c];
         g.import_buffer(cascade_names[c][NAME_WORK], &w.buffer, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
         g.add(&cascade_reset_pass[c]);
@@ -1099,267 +855,9 @@ void SunShadowFeature::_build_cascades(RenderGraph& g)
             g.add(&cascade_feedback_pass[c]);
             fb.written = true;
         }
-        if (freeze && _cascade_frozen_alloc(c)) {
-            g.import_buffer(cascade_names[c][NAME_FROZEN_LIST], &fr.list, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
-            g.import_buffer(cascade_names[c][NAME_FROZEN_INDICES], &fr.indices, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
-            g.import_buffer(cascade_names[c][NAME_FROZEN_MATERIALS], &fr.materials, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
-            g.import_buffer(cascade_names[c][NAME_FROZEN_SPILL], &fr.spill, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
-            g.add(&cascade_capture_pass[c]);
-            fr.ready = true;
-            frozen_instance_count = f.instance_count;
-        }
         g.add(&cascade_draw_pass[c]);
     }
-}
-
-vec2 SunShadowFeature::_heightfield_axis(const vec3& p_dir)
-{
-    const float horizontal = length(vec2(p_dir.x, p_dir.z));
-    return horizontal > 1e-4f ? -vec2(p_dir.x, p_dir.z) / horizontal : vec2(1.0f, 0.0f);
-}
-
-float SunShadowFeature::_heightfield_slope(const vec3& p_dir)
-{
-    return std::max(-p_dir.y, 0.0f) / std::max(length(vec2(p_dir.x, p_dir.z)), HEIGHTFIELD_MIN_HORIZONTAL);
-}
-
-float SunShadowFeature::_heightfield_texel(uint32_t p_level) const
-{
-    return HEIGHTFIELD_EXTENT[p_level] / (float)heightfield_size;
-}
-
-Error SunShadowFeature::_create_heightfield_images(uint32_t p_size)
-{
-    heightfield_size = p_size;
-    for (uint32_t l = 0; l < HEIGHTFIELD_LEVELS; l++) {
-        HeightfieldLevel& level = heightfield[l];
-        level = {};
-        level.name = "SunHeightfield" + std::to_string(l);
-        level.old_name = "SunHeightfieldOld" + std::to_string(l);
-        for (HeightfieldMap& m : level.maps) {
-            drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
-            ci.name = "sun_heightfield";
-            ci.format = VK_FORMAT_R32_UINT;
-            ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
-            ci.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-            ci.sizing = drivers::DeviceDriverVulkan::ImageCreateInfo::Sizing::FIXED;
-            ci.fixed_width = p_size;
-            ci.fixed_height = p_size;
-            ci.pool = ctx->dd->image_persistent_pool;
-            m.image = ctx->dd->image_create_dedicated(ci, { p_size, p_size });
-            LUMEN_ERR_FAIL_COND_V(!m.image.image, Error::FAILED);
-        }
-    }
-    return Error::OK;
-}
-
-void SunShadowFeature::_resize_heightfield(uint32_t p_size)
-{
-    p_size = std::clamp(p_size, HEIGHTFIELD_MIN_SIZE, SUN_HEIGHTFIELD_SIZE);
-    if (p_size == heightfield_size) return;
-    ctx->dd->device_wait_idle();
-    for (HeightfieldLevel& level : heightfield) {
-        for (HeightfieldMap& m : level.maps) {
-            if (m.image.image) ctx->dd->image_free(m.image);
-            m = {};
-        }
-    }
-    if (_create_heightfield_images(p_size) != Error::OK) log_write("Shadows: couldn't create %ux%u heightfield maps.", p_size, p_size);
-}
-
-void SunShadowFeature::_create_heightfield_pass()
-{
-    heightfield_pass.name = "SunHeightfield";
-    heightfield_pass.category = PASS_CATEGORY_SHADOWS;
-    heightfield_pass.never_cull = true;
-    heightfield_pass.setup = [this](RenderGraph::Builder& b) {
-        b.read_buffer("Terrain", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
-        b.read_buffer("TerrainHeights", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.write_image(heightfield_target_name, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-    };
-    heightfield_pass.execute = [this](RenderGraph::CommandList& cl) {
-        auto* terrain = cl.graph->buffer("Terrain");
-        if (!terrain || !ctx->terrain || !cl.graph->image(heightfield_target_name)) return;
-        const TerrainCache& tc = *ctx->terrain;
-        const float range = std::max(tc.height_hi - tc.height_lo, 1e-3f);
-        const float texel = _heightfield_texel(heightfield_exec_level);
-
-        struct Push {
-            VkDeviceAddress terrain_addr;
-            vec2 center;
-            vec2 sun;
-            float texel;
-            float drop;
-            float height_min;
-            float inv_range;
-            uint32_t size;
-            uint32_t prefix;
-            uint32_t column_base;
-            uint32_t skip;
-            uint32_t out_slot;
-            uint32_t coarse;
-        } pc{};
-        static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
-        pc.terrain_addr = terrain->device_address;
-        pc.center = heightfield_exec_center;
-        pc.sun = _heightfield_axis(heightfield_exec_sun);
-        pc.texel = texel;
-        pc.drop = texel * _heightfield_slope(heightfield_exec_sun);
-        pc.height_min = tc.height_lo;
-        pc.inv_range = 1.0f / range;
-        pc.size = heightfield_size;
-        pc.prefix = HEIGHTFIELD_LINE - heightfield_size;
-        pc.column_base = heightfield_exec_column;
-        pc.skip = HEIGHTFIELD_SKIP[heightfield_exec_level];
-        pc.out_slot = heightfield_exec_slot;
-        pc.coarse = heightfield_exec_level == HEIGHTFIELD_LEVELS - 1 ? 1u : 0u;
-
-        cl.dd->command_bind_pipeline(cl.cmd, heightfield_pipe);
-        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch("Sun heightfield", heightfield_exec_columns);
-    };
-}
-
-bool SunShadowFeature::_heightfield_dirty(uint32_t p_level, const vec2& p_center, const vec3& p_sun) const
-{
-    const HeightfieldLevel& level = heightfield[p_level];
-    if (level.blending) return false;
-    const HeightfieldMap& active = level.maps[level.active];
-    if (!active.valid || active.origin != p_center || dot(active.sun, p_sun) < HEIGHTFIELD_SUN_COS[p_level] || active.terrain != ctx->terrain->signature) return true;
-    if (p_level != 0) return false;
-    return active.terrain_epoch != heightfield_epoch && heightfield_frame - heightfield_upload_frame >= HEIGHTFIELD_RESTREAM_FRAMES && heightfield_frame - level.build_frame >= HEIGHTFIELD_RESTREAM_FRAMES;
-}
-
-void SunShadowFeature::_heightfield_start(uint32_t p_level, const vec2& p_center, const vec3& p_sun)
-{
-    HeightfieldLevel& level = heightfield[p_level];
-    HeightfieldMap& active = level.maps[level.active];
-    const uint32_t target = active.valid ? 1u - level.active : level.active;
-    HeightfieldMap& t = level.maps[target];
-    t.origin = p_center;
-    t.sun = p_sun;
-    t.terrain = ctx->terrain->signature;
-    t.terrain_epoch = heightfield_epoch;
-    t.valid = false;
-    level.building = true;
-    level.column = 0;
-    level.build_frame = heightfield_frame;
-}
-
-void SunShadowFeature::_build_heightfield(RenderGraph& g)
-{
-    FrameData& f = *ctx->frame;
-    heightfield_frame++;
-    if (heightfield_info.empty()) return;
-    _resize_heightfield(f.shadow.heightfield_size);
-    drivers::DeviceDriverVulkan::Buffer& info_buffer = heightfield_info[g.current_frame % heightfield_info.size()];
-    HeightfieldInfo info{};
-
-    const TerrainCache* terrain = ctx->terrain;
-    const bool terrain_on = terrain && terrain->owner == ctx->frame && terrain->frame_active && g.buffer_resource("Terrain") && g.buffer_resource("TerrainHeights");
-    const vec3 sun = normalize(f.direct_light.direction);
-    const bool sun_up = -sun.y > HEIGHTFIELD_MIN_SUN_HEIGHT;
-
-    if (f.sun_heightfield && terrain_on && sun_up) {
-        if (!terrain->uploads.empty()) {
-            heightfield_epoch++;
-            heightfield_upload_frame = heightfield_frame;
-        }
-        for (HeightfieldLevel& level : heightfield) {
-            if (level.blending && heightfield_frame - level.blend_start >= HEIGHTFIELD_BLEND_FRAMES) level.blending = false;
-        }
-
-        vec2 centers[HEIGHTFIELD_LEVELS];
-        for (uint32_t l = 0; l < HEIGHTFIELD_LEVELS; l++) centers[l] = glm::round(vec2(f.camera.position.x, f.camera.position.z) / HEIGHTFIELD_RECENTER[l]) * HEIGHTFIELD_RECENTER[l];
-
-        uint32_t build_level = HEIGHTFIELD_LEVELS;
-        for (uint32_t l = 0; l < HEIGHTFIELD_LEVELS && build_level == HEIGHTFIELD_LEVELS; l++) {
-            if (heightfield[l].building) build_level = l;
-        }
-        for (uint32_t l = 0; l < HEIGHTFIELD_LEVELS && build_level == HEIGHTFIELD_LEVELS; l++) {
-            if (_heightfield_dirty(l, centers[l], sun)) {
-                _heightfield_start(l, centers[l], sun);
-                build_level = l;
-            }
-        }
-
-        if (build_level != HEIGHTFIELD_LEVELS) {
-            HeightfieldLevel& level = heightfield[build_level];
-            const bool first = !level.maps[level.active].valid;
-            const uint32_t target = first ? level.active : 1u - level.active;
-            HeightfieldMap& map = level.maps[target];
-            heightfield_exec_level = build_level;
-            heightfield_exec_columns = first ? heightfield_size : HEIGHTFIELD_COLUMNS_PER_FRAME[build_level];
-            heightfield_exec_column = level.column;
-            heightfield_exec_center = map.origin;
-            heightfield_exec_sun = map.sun;
-            heightfield_exec_slot = map.image.bindless_storage;
-            const bool finish = level.column + heightfield_exec_columns >= heightfield_size;
-            if (finish) {
-                if (!first) {
-                    level.blending = true;
-                    level.blend_start = heightfield_frame;
-                }
-                level.active = target;
-                heightfield_target_name = level.name;
-            } else {
-                heightfield_target_name = "SunHeightfieldBuild";
-            }
-            g.import_image(heightfield_target_name, &map.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
-            g.add(&heightfield_pass);
-            level.column += heightfield_exec_columns;
-            if (finish) {
-                map.valid = true;
-                level.building = false;
-            }
-        }
-
-        info.params = vec4(terrain->height_lo, std::max(terrain->height_hi - terrain->height_lo, 1e-3f), 0.0f, 0.0f);
-        info.fade = vec4(HEIGHTFIELD_FADE[0][0], HEIGHTFIELD_FADE[0][1], HEIGHTFIELD_FADE[1][0], HEIGHTFIELD_FADE[1][1]);
-        auto publish = [&](const std::string& p_name, HeightfieldMap& p_map, uint32_t p_level, uint32_t p_slot) {
-            if (!g.image_resource(p_name)) g.import_image(p_name, &p_map.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
-            const float texel = _heightfield_texel(p_level);
-            info.textures[p_slot] = p_map.image.bindless_sampled;
-            info.area[p_slot] = vec4(p_map.origin, texel, 1.0f);
-            info.axis[p_slot] = vec4(_heightfield_axis(p_map.sun), texel * HEIGHTFIELD_BIAS_TEXELS, texel * HEIGHTFIELD_NORMAL_OFFSET_TEXELS);
-        };
-        for (uint32_t l = 0; l < HEIGHTFIELD_LEVELS; l++) {
-            HeightfieldLevel& level = heightfield[l];
-            HeightfieldMap& shown = level.maps[level.active];
-            if (!shown.valid) continue;
-            publish(level.name, shown, l, 2 * l);
-            HeightfieldMap& old = level.maps[1u - level.active];
-            if (level.blending && old.valid) {
-                publish(level.old_name, old, l, 2 * l + 1);
-                info.blend[l] = 1.0f - (float)(heightfield_frame - level.blend_start) / (float)HEIGHTFIELD_BLEND_FRAMES;
-            }
-        }
-    }
-
-    ctx->dd->buffer_update(info_buffer, &info, sizeof(info));
-    ctx->dd->buffer_flush(info_buffer, 0, sizeof(info));
-    g.import_buffer("SunHeightfieldInfo", &info_buffer, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
-}
-
-void SunShadowFeature::_build_player(RenderGraph& g)
-{
-    const FrameData& f = *ctx->frame;
-    if (f.player_instance == UINT32_MAX || f.player_mesh == UINT32_MAX || f.direct_light.player_shadow_params.z == 0.0f) return;
-    const uvec4 rect = f.direct_light.player_shadow_rect;
-    if (rect.z <= rect.x || rect.w <= rect.y) return;
-
-    Slot& slot = slots[g.current_frame % slots.size()];
-    g.import_buffer("PlayerShadowList", &slot.list, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
-    g.import_buffer("PlayerShadowIndices", &slot.indices, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
-    g.import_buffer("PlayerShadowMaterials", &slot.materials, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
-    if (_slot_stale(slot)) {
-        g.add(&reset_pass);
-        g.add(&select_pass);
-        g.add(&finalize_pass);
-        _slot_mark(slot);
-    }
-    if (f.player_skin_table && f.skin_cache_header) g.add(&skin_pass);
-    g.add(&draw_pass);
+    if (any) g.add(&maps_pass);
 }
 
 }

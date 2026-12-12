@@ -1,4 +1,5 @@
 #include <core/rendering/features/editor/debug_view_feature.h>
+#include <core/rendering/features/lighting/sun_shadow_feature.h>
 #include <core/rendering/features/editor/debug_view.h>
 #include <core/rendering/features/post/post_process_feature.h>
 #include <string_view>
@@ -146,6 +147,11 @@ void DebugViewFeature::_create_viewport_resolve_pass()
             }
         }
 
+        if (d.inputs & DebugViewInputs::SHADOWS) {
+            SunShadowFeature::read(b);
+            b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
+        }
+
         if (accum_active) b.write_image("ProxyAccum", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 
         if (d.inputs & DebugViewInputs::GBUFFER) {
@@ -284,6 +290,37 @@ void DebugViewFeature::_create_viewport_resolve_pass()
             return;
         }
 
+        if (pc.op == (uint32_t)DebugViewOp::SUN_SHADOW || pc.op == (uint32_t)DebugViewOp::SHADOW_CASCADES) {
+            struct {
+                VkDeviceAddress camera;
+                VkDeviceAddress light;
+                VkDeviceAddress shadows;
+                uint32_t depth_index;
+                uint32_t normal_index;
+                uint32_t out_slot;
+                uint32_t op;
+                uint32_t width;
+                uint32_t height;
+            } shadow_pc{};
+            auto* light = cl.graph->buffer("DirectLight");
+            auto* depth = cl.graph->image("G_Depth");
+            auto* normal = cl.graph->image("G_Normal");
+            if (!light || !depth || !normal) return;
+            shadow_pc.camera = pc.camera_addr;
+            shadow_pc.light = light->device_address;
+            shadow_pc.shadows = SunShadowFeature::address(cl);
+            shadow_pc.depth_index = depth->bindless_sampled;
+            shadow_pc.normal_index = normal->bindless_sampled;
+            shadow_pc.out_slot = pc.out_slot;
+            shadow_pc.op = pc.op;
+            shadow_pc.width = pc.width;
+            shadow_pc.height = pc.height;
+            cl.dd->command_bind_pipeline(cl.cmd, shadow_debug_pipe);
+            cl.dd->command_bind_push_constants(cl.cmd, sizeof(shadow_pc), &shadow_pc);
+            cl.dispatch("Shadow debug", gx, gy);
+            return;
+        }
+
         if (pc.op == (uint32_t)DebugViewOp::COPY) {
             struct {
                 uint32_t src_index;
@@ -315,6 +352,7 @@ Error DebugViewFeature::create_pipelines()
     viewport_resolve_pipe = _compute_pipeline(L"SHADERS_EDITOR_DEBUG_VIEW_COMP", "editor/debug_view.comp");
     viewport_copy_pipe = _compute_pipeline(L"SHADERS_EDITOR_VIEWPORT_COPY_COMP", "editor/viewport_copy.comp");
     proxy_trace_pipe = _compute_pipeline(L"SHADERS_EDITOR_PROXY_TRACE_COMP", "editor/proxy_trace.comp");
+    shadow_debug_pipe = _compute_pipeline(L"SHADERS_EDITOR_SHADOW_DEBUG_COMP", "editor/shadow_debug.comp");
 
     {
     VkRenderPass rp = ctx->graph->acquire_render_pass(overdraw_raster_pass);
@@ -349,6 +387,7 @@ void DebugViewFeature::destroy_resources()
     ctx->dd->pipeline_free(viewport_resolve_pipe);
     ctx->dd->pipeline_free(viewport_copy_pipe);
     ctx->dd->pipeline_free(proxy_trace_pipe);
+    ctx->dd->pipeline_free(shadow_debug_pipe);
     _accum_collect(0, true);
     if (accum.image) ctx->dd->image_free(accum);
     accum = {};

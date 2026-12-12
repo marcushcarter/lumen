@@ -26,6 +26,8 @@ enum class DebugViewOp : uint32_t {
     PROXY_TRACE = 19,
     PROXY_LIT = 20,
     PROXY_LIT_ACCUM = 21,
+    SUN_SHADOW = 22,
+    SHADOW_CASCADES = 23,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -42,6 +44,7 @@ enum class DebugViewInputs : uint32_t {
     GI_CACHE_IRRADIANCE = 1u << 10,
     GI_CACHE_SAMPLES = 1u << 11,
     GI_CACHE_FRAME_SAMPLES = 1u << 12,
+    SHADOWS = 1u << 13,
 };
 
 constexpr DebugViewInputs operator|(DebugViewInputs a, DebugViewInputs b) { return (DebugViewInputs)((uint32_t)a | (uint32_t)b); }
@@ -84,7 +87,8 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Depth", &DV_CAT_BUFFERS, nullptr, DebugViewOp::DEPTH, DebugViewInputs::DEPTH },
     { nullptr, "Velocity", &DV_CAT_BUFFERS, "G_Motion", DebugViewOp::VELOCITY, DebugViewInputs::SOURCE },
 
-    { nullptr, nullptr, &DV_CAT_LIGHTING, nullptr, DebugViewOp::COPY, DebugViewInputs::NONE, 0, true },
+    { nullptr, "Sun Shadow", &DV_CAT_LIGHTING, nullptr, DebugViewOp::SUN_SHADOW, DebugViewInputs::SHADOWS | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
+    { nullptr, "Shadow Cascades", &DV_CAT_LIGHTING, nullptr, DebugViewOp::SHADOW_CASCADES, DebugViewInputs::SHADOWS | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
 
     { nullptr, "Ambient Occlusion", &DV_CAT_GI, "SS_AoHistory", DebugViewOp::AO, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "GI Samples", &DV_CAT_GI, "GI_Raw", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },

@@ -109,8 +109,6 @@ struct GeometryFeature : Feature
     uint32_t ref_low_frames = 0;
     std::vector<drivers::DeviceDriverVulkan::Buffer> ref_feedback;
     std::vector<drivers::DeviceDriverVulkan::Buffer> skin_headers;
-    drivers::DeviceDriverVulkan::Buffer player_skin_table;
-    uint32_t player_skin_table_entries = 0;
     std::vector<uint8_t> ref_feedback_written;
     std::vector<uint32_t> ref_feedback_capacity;
 

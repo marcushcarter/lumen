@@ -11,8 +11,7 @@ struct LightingFeature : Feature
     RenderGraph::Pass dev_pass;
     drivers::DeviceDriverVulkan::Pipeline lighting_pipes[SHADING_TILE_TYPES];
     drivers::DeviceDriverVulkan::Pipeline dev_pipe;
-    drivers::DeviceDriverVulkan::Sampler shadow_sampler;
-    drivers::DeviceDriverVulkan::Sampler point_sampler;
+    uint32_t frame = 0;
 
     void _create_lighting_pass();
     void _create_dev_pass();

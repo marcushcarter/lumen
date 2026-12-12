@@ -4,6 +4,7 @@
 #extension GL_EXT_scalar_block_layout : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 
 #include "common/camera.glsl"
 #include "common/direct_light.glsl"
@@ -21,7 +22,7 @@ layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
 layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
 layout(set = 0, binding = 2) uniform sampler u_samplers[];
 
-#include "lighting/heightfield_info.glsl"
+#include "lighting/sun_shadow.glsl"
 
 layout(push_constant, scalar) uniform Push {
     CameraBuffer camera;
@@ -32,12 +33,10 @@ layout(push_constant, scalar) uniform Push {
     uint out_slot;
     uint width;
     uint height;
-    uint player_shadow_index;
-    uint shadow_sampler_index;
-    uint cascade_index[3];
-    uint point_sampler_index;
+    SunShadowBuffer shadows;
+    uint frame;
+    uint contact;
     uint albedo_index;
-    HeightfieldInfo heightfield;
     uint surface_index;
     uint rf_index;
     uint ss_guide_index;
@@ -138,24 +137,26 @@ const vec3 DEV_GROUND = vec3(0.45);
 layout(constant_id = 0) const uint TILE_TYPE = SHADING_TILE_MIXED;
 layout(constant_id = 1) const bool DEV = false;
 
-#include "lighting/sun_shadow_sample.glsl"
+const uint CONTACT_STEPS = 12u;
+const float CONTACT_LENGTH = 0.3;
+const float CONTACT_LENGTH_SLOPE = 0.004;
+const float CONTACT_LENGTH_MAX = 1.0;
+const float CONTACT_THICKNESS = 0.02;
+const float CONTACT_OFFSET = 0.01;
 
-float dev_sun_shadow(vec3 p_world, vec3 p_n) {
-    const uint index = pc.cascade_index[0];
-    const vec4 params = pc.direct_light.cascade_params[0];
-    if (index == SHADOW_MAP_NONE || params.z == 0.0) return 1.0;
-    const vec3 s = (pc.direct_light.cascade_view_proj[0] * vec4(p_world + p_n * params.x, 1.0)).xyz;
-    if (max(max(abs(s.x), abs(s.y)), s.z) >= 1.0) return 1.0;
-    return texture(sampler2DShadow(u_textures[nonuniformEXT(index)], u_shadow_samplers[nonuniformEXT(pc.shadow_sampler_index)]), vec3(s.xy * 0.5 + 0.5, max(s.z, 0.0) - params.y));
+float sun_shadow_maps(vec3 p_world, vec3 p_n) {
+    if (uint64_t(pc.shadows) == 0ul) return 1.0;
+    return sun_visibility(pc.shadows, pc.direct_light, p_world, p_n, 1u);
 }
 
-float dev_player_shadow(vec2 p_ndc, float p_depth, vec3 p_n) {
-    const vec4 params = pc.direct_light.player_shadow_params;
-    const vec4 h = pc.direct_light.player_shadow_screen * vec4(p_ndc, p_depth, 1.0);
-    const vec3 s = h.xyz / h.w + mat3(pc.direct_light.player_shadow_view_proj) * (p_n * params.x);
-    const vec2 uv = s.xy * 0.5 + 0.5;
-    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || s.z <= 0.0 || s.z >= 1.0) return 1.0;
-    return texture(sampler2DShadow(u_textures[nonuniformEXT(pc.player_shadow_index)], u_shadow_samplers[nonuniformEXT(pc.shadow_sampler_index)]), vec3(uv, s.z - params.y));
+float contact_shadow(ivec2 p_pixel, vec3 p_world, vec3 p_n, vec3 p_l) {
+    if (pc.contact == 0u) return 1.0;
+    const float d = distance(pc.camera.position.xyz, p_world);
+    const float len = min(CONTACT_LENGTH + d * CONTACT_LENGTH_SLOPE, CONTACT_LENGTH_MAX);
+    const float jitter = fract(52.9829189 * fract(dot(vec2(p_pixel) + float(pc.frame & 63u) * 5.588238, vec2(0.06711056, 0.00583715))));
+    vec2 uv;
+    const int r = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, pc.depth_index, ivec2(pc.width, pc.height), p_world + p_n * (CONTACT_OFFSET + d * 0.0005), p_l, len, CONTACT_STEPS, 1.0, CONTACT_THICKNESS + d * 0.002, jitter, uv);
+    return r == SS_TRACE_HIT ? 0.0 : 1.0;
 }
 
 vec3 dev_world(ivec2 p_pixel, float p_depth) {
@@ -191,8 +192,7 @@ void dev_main() {
     const float n_dot_l = clamp(dot(n, -pc.direct_light.direction), 0.0, 1.0);
     float sun = 0.0;
     if (n_dot_l > 0.0) {
-        sun = dev_sun_shadow(world, n);
-        if (sun > 0.0 && player_shadow_covers(p)) sun = min(sun, dev_player_shadow((vec2(p) + 0.5) * (2.0 / vec2(pc.width, pc.height)) - 1.0, depth, n));
+        sun = sun_shadow_maps(world, n);
         sun *= n_dot_l;
     }
     const vec3 ambient = mix(DEV_GROUND, DEV_SKY, n.y * 0.5 + 0.5);
@@ -248,9 +248,8 @@ void main() {
     const float n_dot_l = clamp(dot(n, l), 0.0, 1.0);
     float shadow = 1.0;
     if (n_dot_l > 0.0) {
-        if (player_shadow_covers(p)) shadow = player_shadow(ndc, depth, n);
-        shadow = min(shadow, sun_shadow(world, n));
-        if (shadow > 0.0) shadow = min(shadow, heightfield_shadow(world, n));
+        shadow = sun_shadow_maps(world, n);
+        if (shadow > 0.0) shadow = min(shadow, contact_shadow(p, world, n, l));
     }
     vec3 direct = vec3(0.0);
     if (n_dot_l > 0.0 && shadow > 0.0) direct = (diffuse / PI + brdf_specular(n, v, l, f0, brdf_alpha(roughness, pc.direct_light.angular_radius))) * pc.direct_light.illuminance * n_dot_l * shadow;

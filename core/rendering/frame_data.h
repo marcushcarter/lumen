@@ -49,16 +49,29 @@ struct PoseComponent;
 
 struct ShadowTuning
 {
-    uint32_t player_size = PLAYER_SHADOW_SIZE;
-    uint32_t cascade_size[SUN_CASCADE_COUNT] = { 2048, 2048, 0 };
-    float splits[SUN_CASCADE_COUNT] = { 8.0f, 80.0f, 250.0f };
-    float caster_lod_distance[SUN_CASCADE_COUNT] = { 5.0f, 25.0f, 80.0f };
-    uint32_t heightfield_size = SUN_HEIGHTFIELD_SIZE;
+    uint32_t cascade_size[SUN_CASCADE_COUNT] = { 2048, 2048, 2048, 2048, 2048, 2048 };
+    float dynamic_splits[SUN_DYNAMIC_COUNT] = { 16.0f, 64.0f };
+    float static_radius[2] = { 160.0f, 640.0f };
+    float terrain_radius = 2000.0f;
+    float near_field_radius_max = 4.0f;
+    float caster_lod_distance[SUN_CASCADE_COUNT] = { 2.0f, 8.0f, 25.0f, 50.0f, 150.0f, 0.0f };
     float min_caster_texels = 2.0f;
 };
 
+struct SunCascadeCache
+{
+    mat4 view_proj = mat4(1.0f);
+    vec4 params = vec4(0.0f);
+    vec4 planes[SUN_CASCADE_MAX_PLANES] = {};
+    uint32_t plane_count = 0;
+    vec4 sphere = vec4(0.0f);
+    vec3 sun = vec3(0.0f);
+    uint64_t frame = 0;
+    uint32_t size = 0;
+    bool valid = false;
+};
+
 static constexpr uint32_t DEV_CASCADE_SIZE = 512;
-static constexpr uint32_t DEV_PLAYER_SHADOW_SIZE = 256;
 static constexpr float DEV_CASCADE_SPLIT = 30.0f;
 static constexpr float DEV_CASTER_LOD_DISTANCE = 2000.0f;
 
@@ -77,11 +90,6 @@ struct FrameData
     DirectLight direct_light{ vec3(0.0f, -1.0f, 0.0f), 0.0f, vec3(0.0f), 0.0f };
 
     uint32_t player_instance = UINT32_MAX;
-    uint32_t player_node_count = 0;
-    uint32_t player_mesh = UINT32_MAX;
-    uint32_t player_slot_base = 0;
-    uint64_t skin_cache_header = 0;
-    uint64_t player_skin_table = 0;
     float player_lod_density = 0.0f;
     vec3 player_box_min = vec3(0.0f);
     vec3 player_box_max = vec3(0.0f);
@@ -92,7 +100,13 @@ struct FrameData
 
     vec4 sun_cascade_sphere[SUN_CASCADE_COUNT] = {};
     bool sun_cascade_history[SUN_CASCADE_COUNT] = {};
-    bool sun_heightfield = false;
+    bool sun_cascade_render[SUN_CASCADE_COUNT] = {};
+    SunCascadeCache sun_cache[SUN_CASCADE_COUNT];
+    uint64_t sun_frame = 0;
+    bool sun_contact = false;
+    float sun_depth_max = 0.0f;
+    float sun_fit_far = 0.0f;
+    uint32_t sun_fit_shrink_frames = 0;
     bool plain_materials = false;
     bool dev = false;
     bool lit = true;

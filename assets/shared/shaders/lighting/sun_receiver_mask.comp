@@ -24,16 +24,16 @@ layout(push_constant, scalar) uniform Push {
 const uint BLOCK = 4u;
 const uint NO_CELL = 0xFFFFFFFFu;
 
+shared uint s_depth_max;
+
 void flush(uint p_cell, uint p_bits) {
     if (p_cell != NO_CELL && p_bits > pc.receivers.data[p_cell]) atomicMax(pc.receivers.data[p_cell], p_bits);
 }
 
-void main() {
-    const uvec2 origin = gl_GlobalInvocationID.xy * BLOCK;
-    if (origin.x >= pc.width || origin.y >= pc.height) return;
+void mask_block(uvec2 origin, inout float r_depth_max) {
     const vec2 to_ndc = 2.0 / vec2(pc.width, pc.height);
-    uint cell[3] = uint[3](NO_CELL, NO_CELL, NO_CELL);
-    uint bits[3] = uint[3](0u, 0u, 0u);
+    uint cell[2] = uint[2](NO_CELL, NO_CELL);
+    uint bits[2] = uint[2](0u, 0u);
 
     for (uint by = 0u; by < BLOCK; by++) {
         for (uint bx = 0u; bx < BLOCK; bx++) {
@@ -41,24 +41,38 @@ void main() {
             if (p.x >= pc.width || p.y >= pc.height) continue;
             const float depth = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], ivec2(p), 0).r;
             if (depth == 0.0) continue;
+            r_depth_max = max(r_depth_max, pc.camera.near_z * pc.camera.far_z / (depth * (pc.camera.far_z - pc.camera.near_z) + pc.camera.near_z));
             const vec4 h = pc.camera.inv_view_proj * vec4((vec2(p) + 0.5) * to_ndc - 1.0, depth, 1.0);
             const vec3 world = h.xyz / h.w;
-            for (uint c = 0u; c < 3u; c++) {
+            for (uint d = 0u; d < 2u; d++) {
+                const uint c = SUN_DYNAMIC0 + d;
                 if (pc.light.cascade_params[c].z == 0.0) continue;
                 const vec3 s = (pc.light.cascade_view_proj[c] * vec4(world, 1.0)).xyz;
                 if (abs(s.x) >= 1.0 || abs(s.y) >= 1.0) continue;
                 const uvec2 g = min(uvec2((s.xy * 0.5 + 0.5) * float(SUN_RECEIVER_SIZE)), uvec2(SUN_RECEIVER_SIZE - 1u));
                 const uint index = c * SUN_RECEIVER_CELLS + g.y * SUN_RECEIVER_SIZE + g.x;
                 const uint value = floatBitsToUint(clamp(s.z, 0.0, 1.0));
-                if (index != cell[c]) {
-                    flush(cell[c], bits[c]);
-                    cell[c] = index;
-                    bits[c] = value;
+                if (index != cell[d]) {
+                    flush(cell[d], bits[d]);
+                    cell[d] = index;
+                    bits[d] = value;
                 } else {
-                    bits[c] = max(bits[c], value);
+                    bits[d] = max(bits[d], value);
                 }
             }
         }
     }
-    for (uint c = 0u; c < 3u; c++) flush(cell[c], bits[c]);
+    for (uint d = 0u; d < 2u; d++) flush(cell[d], bits[d]);
+}
+
+void main() {
+    if (gl_LocalInvocationIndex == 0u) s_depth_max = 0u;
+    barrier();
+    const uvec2 origin = gl_GlobalInvocationID.xy * BLOCK;
+    const bool inside = origin.x < pc.width && origin.y < pc.height;
+    float depth_max = 0.0;
+    if (inside) mask_block(origin, depth_max);
+    if (depth_max > 0.0) atomicMax(s_depth_max, floatBitsToUint(depth_max));
+    barrier();
+    if (gl_LocalInvocationIndex == 0u && s_depth_max != 0u) atomicMax(pc.receivers.data[SUN_CASCADE_COUNT * SUN_RECEIVER_CELLS], s_depth_max);
 }

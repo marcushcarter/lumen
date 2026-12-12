@@ -12,13 +12,15 @@ static constexpr uint32_t MAX_SKINNED_INSTANCES = 4u * 1024;
 static constexpr uint32_t MAX_SKIN_JOINTS = 64u * 1024;
 static constexpr uint32_t SKIN_NONE = 0xFFFFFFFFu;
 static constexpr uint32_t INSTANCE_FLAG_PLAYER = 1u << 0;
-static constexpr uint32_t PLAYER_SHADOW_SIZE = 1024;
-static constexpr uint32_t PLAYER_SHADOW_MAX_CLUSTERS = 16u * 1024;
-static constexpr uint32_t PLAYER_SHADOW_MAX_TRIANGLES = 768u * 1024;
-static constexpr uint32_t PLAYER_SHADOW_MAX_INDICES = PLAYER_SHADOW_MAX_TRIANGLES * 3u;
-static constexpr uint32_t PLAYER_SHADOW_SLOT_SHIFT = 8u;
-static constexpr uint32_t SUN_CASCADE_COUNT = 3;
-static constexpr uint32_t SUN_HEIGHTFIELD_SIZE = 1024;
+static constexpr uint32_t SUN_CASCADE_COUNT = 6;
+static constexpr uint32_t SUN_NEAR_FIELD = 0;
+static constexpr uint32_t SUN_DYNAMIC0 = 1;
+static constexpr uint32_t SUN_DYNAMIC1 = 2;
+static constexpr uint32_t SUN_STATIC0 = 3;
+static constexpr uint32_t SUN_STATIC1 = 4;
+static constexpr uint32_t SUN_TERRAIN = 5;
+static constexpr uint32_t SUN_DYNAMIC_COUNT = 2;
+static constexpr uint32_t SUN_SHADOW_NONE = 0xFFFFFFFFu;
 static constexpr uint32_t SUN_CASCADE_MAX_CLUSTERS = 128u * 1024;
 static constexpr uint32_t SUN_CASCADE_MAX_PLANES = 16;
 static constexpr uint32_t SUN_RECEIVER_SIZE = 128;
@@ -47,18 +49,21 @@ struct DirectLight
     float angular_radius;
     vec3 illuminance;
     float _pad;
-    mat4 player_shadow_view_proj = mat4(1.0f);
-    mat4 player_shadow_screen = mat4(1.0f);
-    vec4 player_shadow_params = vec4(0.0f);
-    uvec4 player_shadow_rect = uvec4(0u);
-    mat4 cascade_view_proj[SUN_CASCADE_COUNT] = { mat4(1.0f), mat4(1.0f), mat4(1.0f) };
+    mat4 cascade_view_proj[SUN_CASCADE_COUNT] = { mat4(1.0f), mat4(1.0f), mat4(1.0f), mat4(1.0f), mat4(1.0f), mat4(1.0f) };
     vec4 cascade_params[SUN_CASCADE_COUNT] = {};
-    vec4 cascade_splits = vec4(0.0f);
     vec4 cascade_planes[SUN_CASCADE_COUNT][SUN_CASCADE_MAX_PLANES] = {};
-    uvec4 cascade_plane_count = uvec4(0u);
+    uint32_t cascade_plane_count[SUN_CASCADE_COUNT] = {};
+    uint32_t _pad_planes[2] = {};
 };
 
-static_assert(sizeof(DirectLight) == 1232, "DirectLight layout changed");
+static_assert(sizeof(DirectLight) == 2080, "DirectLight layout changed");
+
+struct SunShadowMapsGpu
+{
+    uint32_t index[SUN_CASCADE_COUNT];
+    uint32_t sampler_index;
+    uint32_t _pad;
+};
 
 struct Instance
 {

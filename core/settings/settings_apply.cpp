@@ -38,24 +38,18 @@ void settings_apply_view(const UserSettings& p_settings, RenderView& r_view)
     r_view.contrast = 1.0f + ((float)p_settings.contrast - 50.0f) / 100.0f;
 
     struct ShadowTier {
-        uint32_t player;
         uint32_t cascade[SUN_CASCADE_COUNT];
-        float far_split;
-        uint32_t heightfield;
     };
     static constexpr ShadowTier SHADOW_TIERS[] = {
-        { 512, { 1024, 1024, 0 }, 60.0f, 512 },
-        { 1024, { 2048, 2048, 0 }, 80.0f, 1024 },
-        { 1024, { 2048, 2048, 0 }, 80.0f, 1024 },
-        { 2048, { 2048, 4096, 2048 }, 80.0f, 1024 },
-        { 2048, { 2048, 4096, 2048 }, 80.0f, 1024 },
+        { { 2048, 2048, 2048, 2048, 2048, 2048 } },
+        { { 2048, 2048, 2048, 2048, 2048, 2048 } },
+        { { 2048, 2048, 2048, 2048, 2048, 2048 } },
+        { { 2048, 2048, 2048, 2048, 2048, 2048 } },
+        { { 2048, 2048, 2048, 2048, 2048, 2048 } },
     };
     const ShadowTier& tier = SHADOW_TIERS[std::clamp(p_settings.shadow_quality, 0, (int)std::size(SHADOW_TIERS) - 1)];
     r_view.shadow = ShadowTuning{};
-    r_view.shadow.player_size = tier.player;
     for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) r_view.shadow.cascade_size[c] = tier.cascade[c];
-    r_view.shadow.splits[1] = tier.far_split;
-    r_view.shadow.heightfield_size = tier.heightfield;
 }
 
 void settings_apply_path(const UserSettings&, SceneRenderPath& r_path)

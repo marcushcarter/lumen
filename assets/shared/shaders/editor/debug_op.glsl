@@ -2,6 +2,8 @@
 #define DEBUG_OP_GLSL
 
 const uint OP_COPY = 0u;
+const uint OP_SUN_SHADOW = 22u;
+const uint OP_SHADOW_CASCADES = 23u;
 const uint OP_CLUSTERS = 1u;
 const uint OP_OVERDRAW = 2u;
 const uint OP_WORLD_NORMAL = 3u;

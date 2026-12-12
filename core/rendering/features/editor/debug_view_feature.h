@@ -25,6 +25,7 @@ struct DebugViewFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline viewport_resolve_pipe;
     drivers::DeviceDriverVulkan::Pipeline viewport_copy_pipe;
     drivers::DeviceDriverVulkan::Pipeline proxy_trace_pipe;
+    drivers::DeviceDriverVulkan::Pipeline shadow_debug_pipe;
     uint32_t proxy_seed = 0;
     drivers::DeviceDriverVulkan::Image accum;
     std::vector<std::pair<uint64_t, drivers::DeviceDriverVulkan::Image>> accum_retired;

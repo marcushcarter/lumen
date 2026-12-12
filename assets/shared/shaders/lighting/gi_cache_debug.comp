@@ -1,0 +1,65 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "editor/debug_palette.glsl"
+#include "lighting/gi_common.glsl"
+#include "lighting/gi_cache.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    GiCacheBuffer cache;
+    uint depth_index;
+    uint normal_index;
+    uint out_slot;
+    uvec2 size;
+    uint mode;
+} pc;
+
+const uint MODE_CELLS = 1u;
+const uint MODE_IRRADIANCE = 2u;
+const uint MODE_SAMPLES = 3u;
+const uint MODE_FRAME_SAMPLES = 4u;
+const vec3 EMPTY = vec3(0.04);
+const float SAMPLES_MAX = 1024.0;
+const float FRAME_SAMPLES_MAX = 256.0;
+
+vec3 display(vec3 p_radiance) {
+    const vec3 c = p_radiance * pc.camera.pre_exposure;
+    return c / (1.0 + c);
+}
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(uvec2(p), pc.size))) return;
+    const float depth = texelFetch(u_textures[pc.depth_index], p, 0).r;
+    if (depth == 0.0) {
+        imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+    const vec3 position = gi_pixel_position(pc.camera.inv_view_proj, uvec2(p), pc.size, depth);
+    const vec3 normal = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], p, 0).rg);
+    const uvec2 key = gi_cache_key(position, normal, pc.camera.position.xyz);
+    const uint slot = gi_cache_find(pc.cache, key);
+    vec3 color = EMPTY;
+    if (slot != GI_CACHE_NONE) {
+        const vec4 value = gi_cache_value(pc.cache, slot);
+        if (pc.mode == MODE_CELLS) color = hash_color(key.y);
+        else if (pc.mode == MODE_IRRADIANCE) color = value.a > 0.0 ? display(value.rgb) : EMPTY;
+        else if (pc.mode == MODE_SAMPLES) color = color_map_heat(clamp(value.a / SAMPLES_MAX, 0.0, 1.0));
+        else if (pc.mode == MODE_FRAME_SAMPLES) {
+            const float n = float(pc.cache.data[gi_cache_entry(slot, GI_CACHE_FRAME_COUNT)]);
+            color = n > 0.0 ? color_map_heat(clamp(log2(1.0 + n) / log2(1.0 + FRAME_SAMPLES_MAX), 0.0, 1.0)) : EMPTY;
+        }
+    }
+    imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(color, 1.0));
+}

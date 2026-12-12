@@ -25,18 +25,14 @@ struct EditorRenderPath : SceneRenderPath
         return d.op == DebugViewOp::COPY || (d.inputs & DebugViewInputs::LIT);
     }
 
-    uint32_t surfel_view() const override {
+    uint32_t cache_view() const override {
         if (!debug.enabled) return 0;
         const DebugView& d = DEBUG_VIEWS[debug.view < (uint32_t)DEBUG_VIEW_COUNT ? debug.view : 0];
-        if (d.inputs & DebugViewInputs::SURFEL_IRRADIANCE) return 2;
-        if (d.inputs & DebugViewInputs::SURFEL_SAMPLES) return 3;
-        if (d.inputs & DebugViewInputs::SURFEL_BLENDED) return 4;
-        if (d.inputs & DebugViewInputs::SURFEL_RTGI_RAYS) return 5;
-        if (d.inputs & DebugViewInputs::SURFEL_RTGI_SAMPLES) return 6;
-        if (d.inputs & DebugViewInputs::SURFEL_RAY_BUDGET) return 7;
-        if (d.inputs & DebugViewInputs::SURFEL_NOISE) return 8;
-        if (d.inputs & DebugViewInputs::SURFEL_RTGI_TEMPORAL) return 9;
-        return (d.inputs & DebugViewInputs::SURFELS) ? 1 : 0;
+        if (d.inputs & DebugViewInputs::GI_CACHE_CELLS) return 1;
+        if (d.inputs & DebugViewInputs::GI_CACHE_IRRADIANCE) return 2;
+        if (d.inputs & DebugViewInputs::GI_CACHE_SAMPLES) return 3;
+        if (d.inputs & DebugViewInputs::GI_CACHE_FRAME_SAMPLES) return 4;
+        return 0;
     }
     void _register_features() override {
         SceneRenderPath::_register_features();

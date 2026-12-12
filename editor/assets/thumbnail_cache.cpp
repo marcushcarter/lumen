@@ -716,8 +716,8 @@ void ThumbnailCache::_render(EditorContext& ctx)
     render_view.camera = job.camera;
     if (job.warm == 0) {
         render_view.camera_cut_pending = true;
-        path->surfels.reset = true;
-        path->surfels.gi_valid = false;
+        path->gi.reset();
+        path->gi_cache.reset = true;
     }
     const bool last = job.warm >= WARMUP_FRAMES;
     job.ticket = last ? ++ticket_serial : 0;

@@ -1,7 +1,7 @@
-#ifndef SURFEL_UPSAMPLE_GLSL
-#define SURFEL_UPSAMPLE_GLSL
+#ifndef GI_UPSAMPLE_GLSL
+#define GI_UPSAMPLE_GLSL
 
-bool surfel_upsample(uint p_gi_index, ivec2 p_pixel, float p_distance, out vec3 r_irradiance) {
+bool gi_upsample(uint p_gi_index, ivec2 p_pixel, float p_distance, out vec3 r_irradiance) {
     r_irradiance = vec3(0.0);
     const ivec2 half_size = textureSize(u_textures[p_gi_index], 0);
     const vec2 f = vec2(p_pixel) * 0.5;

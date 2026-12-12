@@ -46,7 +46,7 @@ const float RADIANCE_MAX = 32.0;
 const float MISS_DISTANCE = 1000.0;
 
 vec3 sky_fallback(vec3 p_dir) {
-    return sky_radiance(p_dir, -pc.direct_light.direction, pc.direct_light.angular_radius, false);
+    return sky_radiance(p_dir, pc.direct_light.illuminance, false);
 }
 
 void main() {

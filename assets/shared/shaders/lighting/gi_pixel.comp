@@ -1,0 +1,314 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+
+#include "common/camera.glsl"
+#include "common/direct_light.glsl"
+#include "common/color.glsl"
+#include "common/sky.glsl"
+#include "common/gbuffer.glsl"
+#include "lighting/gi_common.glsl"
+#include "lighting/gi_cache.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 1, rgba32f) uniform writeonly image2D u_storage_rgba32f[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+
+#include "lighting/ss_common.glsl"
+
+#include "lighting/proxy_trace.glsl"
+#include "lighting/terrain_trace.glsl"
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer direct_light;
+    GeometryBuffer geometry;
+    TerrainBuffer terrain;
+    TlasNodeBuffer static_nodes;
+    TraceInstanceBuffer static_instances;
+    TlasNodeBuffer dynamic_nodes;
+    TraceInstanceBuffer dynamic_instances;
+    UintBuffer skinned;
+    UintBuffer materials;
+    GiCacheBuffer cache;
+    uint depth_index;
+    uint normal_surface;
+    uint out_slot;
+    uint size_packed;
+    uint half_packed;
+    uint frame;
+    uint static_count;
+    uint dynamic_count;
+    uint albedo_emissive;
+    uint motion_position;
+} pc;
+
+const float PI = 3.14159265359;
+const float RAY_FAR = 256.0;
+const float SHADOW_FAR = 1000.0;
+const float RAY_OFFSET_MIN = 0.02;
+const float RAY_OFFSET_DISTANCE = 0.002;
+const float HIT_OFFSET = 0.02;
+const float RADIANCE_MAX = 16.0;
+const float METALLIC_MAX = 0.99;
+const float SHADING_NORMAL_MIN = 0.05;
+const float TERRAIN_ALBEDO = 0.4;
+const uint SCREEN_STEPS = 12u;
+const float SCREEN_EXPONENT = 1.6;
+const float SCREEN_THICKNESS = 0.03;
+const float SCREEN_RANGE_SCALE = 0.2;
+const float SCREEN_RANGE_MIN = 0.5;
+const float SCREEN_RANGE_MAX = 2.0;
+const int SCREEN_HIT = 1;
+const int SCREEN_CONTINUE = 0;
+const uvec2 R2_FIXED = uvec2(3242174889u, 2447445413u);
+const uint SLOT_NONE = 0xFFFFFFFFu;
+
+uvec2 g_size;
+uint g_normal_index;
+uint g_surface_index;
+uint g_motion_index;
+uint g_position_slot;
+uint g_albedo_index;
+uint g_emissive_index;
+const uint SLOT16_NONE = 0xFFFFu;
+const float BOUNCE_ALBEDO_MAX = 0.9;
+
+struct HitSurface {
+    vec3 position;
+    vec3 normal;
+    vec3 base;
+    float metallic;
+    vec3 emissive;
+};
+
+ProxyScene g_scene;
+
+bool terrain_on() {
+    return any(notEqual(uvec2(pc.terrain), uvec2(0u)));
+}
+
+vec3 cosine_dir(vec3 p_n, float p_u, float p_v) {
+    const float r = sqrt(p_u);
+    const float phi = 2.0 * PI * p_v;
+    const vec3 up = abs(p_n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    const vec3 t = normalize(cross(up, p_n));
+    const vec3 b = cross(p_n, t);
+    return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + p_n * sqrt(max(1.0 - p_u, 0.0)));
+}
+
+vec3 depth_position(ivec2 p_pixel, out bool r_valid) {
+    const ivec2 c = clamp(p_pixel, ivec2(0), ivec2(g_size) - 1);
+    const float depth = texelFetch(u_textures[pc.depth_index], c, 0).r;
+    r_valid = depth != 0.0;
+    return gi_pixel_position(pc.camera.inv_view_proj, uvec2(c), g_size, depth);
+}
+
+vec3 depth_normal(ivec2 p, vec3 p_position, vec3 p_fallback) {
+    bool v0, v1, v2, v3;
+    const vec3 dx0 = depth_position(p + ivec2(1, 0), v0) - p_position;
+    const vec3 dx1 = p_position - depth_position(p - ivec2(1, 0), v1);
+    const vec3 dy0 = depth_position(p + ivec2(0, 1), v2) - p_position;
+    const vec3 dy1 = p_position - depth_position(p - ivec2(0, 1), v3);
+    if ((!v0 && !v1) || (!v2 && !v3)) return p_fallback;
+    const bool use_x0 = v0 && (!v1 || dot(dx0, dx0) < dot(dx1, dx1));
+    const bool use_y0 = v2 && (!v3 || dot(dy0, dy0) < dot(dy1, dy1));
+    vec3 n = cross(use_x0 ? dx0 : dx1, use_y0 ? dy0 : dy1);
+    const float len = length(n);
+    if (len < 1e-12) return p_fallback;
+    n /= len;
+    return dot(n, pc.camera.position.xyz - p_position) < 0.0 ? -n : n;
+}
+
+bool trace_hit(vec3 p_o, vec3 p_d, float p_max, out HitSurface r_s) {
+    r_s = HitSurface(vec3(0.0), vec3(0.0, 1.0, 0.0), vec3(0.0), 0.0, vec3(0.0));
+    ProxyHit hit;
+    const bool proxy = proxy_trace(g_scene, p_o, p_d, p_max, false, hit);
+    const float limit = proxy ? hit.t : p_max;
+    float terrain_t;
+    if (terrain_on() && terrain_trace(pc.terrain, p_o, p_d, limit, terrain_t)) {
+        r_s.position = p_o + p_d * terrain_t;
+        r_s.normal = terrain_normal(pc.terrain, r_s.position);
+        r_s.base = vec3(TERRAIN_ALBEDO);
+        return true;
+    }
+    if (!proxy) return false;
+    const ProxySurface ps = proxy_surface(g_scene, p_o, p_d, hit);
+    r_s.position = ps.position;
+    r_s.normal = ps.normal;
+    r_s.base = ps.base;
+    r_s.metallic = ps.metallic;
+    r_s.emissive = ps.emissive;
+    return true;
+}
+
+bool occluded(vec3 p_o, vec3 p_d, float p_max) {
+    ProxyHit hit;
+    if (proxy_trace(g_scene, p_o, p_d, p_max, true, hit)) return true;
+    float terrain_t;
+    return terrain_on() && terrain_trace(pc.terrain, p_o, p_d, p_max, terrain_t);
+}
+
+bool cache_on() {
+    return any(notEqual(uvec2(pc.cache), uvec2(0u)));
+}
+
+vec3 hit_radiance(HitSurface p_x) {
+    const vec3 diffuse = p_x.base * (1.0 - p_x.metallic);
+    vec3 radiance = p_x.emissive;
+    vec4 cached;
+    if (cache_on() && gi_cache_lookup(pc.cache, p_x.position, p_x.normal, pc.camera.position.xyz, cached)) radiance += min(diffuse, vec3(BOUNCE_ALBEDO_MAX)) * cached.rgb;
+    const vec3 l = -pc.direct_light.direction;
+    const float n_dot_l = dot(p_x.normal, l);
+    if (n_dot_l > 0.0 && !occluded(p_x.position + p_x.normal * HIT_OFFSET, l, SHADOW_FAR)) radiance += diffuse / PI * pc.direct_light.illuminance * n_dot_l;
+    return radiance;
+}
+
+int screen_march(vec3 p_origin, vec3 p_dir, float p_max_t, float p_jitter, out ivec2 r_hit, out float r_free_t) {
+    r_hit = ivec2(-1);
+    r_free_t = 0.0;
+    const ivec2 full = ivec2(g_size);
+    const float near = pc.camera.near_z;
+    const vec4 cs = pc.camera.curr_view_proj * vec4(p_origin, 1.0);
+    if (cs.w <= near) return SCREEN_CONTINUE;
+    const vec4 ce_raw = pc.camera.curr_view_proj * vec4(p_origin + p_dir * p_max_t, 1.0);
+    const vec4 ce = ss_clip_to_near(cs, ce_raw, near * 1.01);
+    const float t_end = ce_raw.w >= near * 1.01 ? p_max_t : p_max_t * (cs.w - near * 1.01) / max(cs.w - ce_raw.w, 1e-6);
+    const vec2 s0 = cs.xy / cs.w * 0.5 + 0.5;
+    const vec2 s1 = ce.xy / ce.w * 0.5 + 0.5;
+    const float pixels = length((s1 - s0) * vec2(full));
+    if (pixels < 1.0) return SCREEN_CONTINUE;
+    const float k_min = min(1.5 / pixels, 0.5);
+    float prev_k = 0.0;
+    for (uint i = 0u; i < SCREEN_STEPS; i++) {
+        const float k = k_min + (1.0 - k_min) * pow((float(i) + p_jitter) / float(SCREEN_STEPS), SCREEN_EXPONENT);
+        const vec4 c = mix(cs, ce, k);
+        const vec2 uv = c.xy / c.w * 0.5 + 0.5;
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) break;
+        const ivec2 px = ivec2(uv * vec2(full));
+        const float raw = texelFetch(u_textures[pc.depth_index], px, 0).r;
+        if (raw != 0.0) {
+            const float scene = ss_linear_depth(raw, near, pc.camera.far_z);
+            if (c.w > scene) {
+                const float behind = c.w - scene;
+                const float step_w = abs(c.w - mix(cs, ce, prev_k).w);
+                if (behind <= step_w + SCREEN_THICKNESS * max(scene, 1.0) && dot(gbuffer_decode_normal(texelFetch(u_textures[g_normal_index], px, 0).rg), p_dir) < 0.0) {
+                    r_hit = px;
+                    r_free_t = prev_k * t_end;
+                    return SCREEN_HIT;
+                }
+                break;
+            }
+        }
+        prev_k = k;
+    }
+    r_free_t = prev_k * t_end;
+    return SCREEN_CONTINUE;
+}
+
+vec3 screen_radiance(ivec2 p_hit) {
+    const float d = texelFetch(u_textures[pc.depth_index], p_hit, 0).r;
+    const vec3 position = gi_pixel_position(pc.camera.inv_view_proj, uvec2(p_hit), g_size, d);
+    const vec3 normal = gbuffer_decode_normal(texelFetch(u_textures[g_normal_index], p_hit, 0).rg);
+    const vec3 base = srgb_to_linear(texelFetch(u_textures[g_albedo_index], p_hit, 0).rgb);
+    float metallic = 0.0;
+    vec3 emissive = vec3(0.0);
+    if (g_surface_index != SLOT16_NONE) {
+        const vec4 surface = texelFetch(u_textures[g_surface_index], p_hit, 0);
+        metallic = surface.y;
+        if ((gbuffer_unpack_bits(surface.w) & GB_FLAG_EMISSIVE) != 0u && g_emissive_index != SLOT16_NONE) emissive = gbuffer_unpack_rgb9e5(texelFetch(u_utextures[g_emissive_index], p_hit, 0).x);
+    }
+    HitSurface x;
+    x.position = position;
+    x.normal = normal;
+    x.base = base;
+    x.metallic = metallic;
+    x.emissive = emissive;
+    return hit_radiance(x);
+}
+
+void write_position(ivec2 p_t, uvec2 p_half_size) {
+    if (any(greaterThanEqual(uvec2(p_t), p_half_size))) return;
+    const uvec2 tp = min(uvec2(p_t) * 2u, g_size - 1u);
+    const float d = texelFetch(u_textures[pc.depth_index], ivec2(tp), 0).r;
+    if (d == 0.0) {
+        imageStore(u_storage_rgba32f[g_position_slot], p_t, vec4(0.0));
+        return;
+    }
+    const vec3 w = gi_pixel_position(pc.camera.inv_view_proj, tp, g_size, d);
+    imageStore(u_storage_rgba32f[g_position_slot], p_t, vec4(w, gi_guide_pack(texelFetch(u_textures[g_normal_index], ivec2(tp), 0).rg)));
+}
+
+void main() {
+    g_size = uvec2(pc.size_packed & 0xFFFFu, pc.size_packed >> 16u);
+    g_normal_index = pc.normal_surface & 0xFFFFu;
+    g_surface_index = pc.normal_surface >> 16u;
+    g_motion_index = pc.motion_position & 0xFFFFu;
+    g_position_slot = pc.motion_position >> 16u;
+    g_albedo_index = pc.albedo_emissive & 0xFFFFu;
+    g_emissive_index = pc.albedo_emissive >> 16u;
+    const uvec2 half_size = uvec2(pc.half_packed & 0xFFFFu, pc.half_packed >> 16u);
+    const uvec2 cell = gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(cell * 2u, half_size))) return;
+    g_scene.geometry = pc.geometry;
+    g_scene.skinned = pc.skinned;
+    g_scene.materials = pc.materials;
+    g_scene.tlas[0] = ProxyTlas(pc.static_nodes, pc.static_instances, pc.static_count);
+    g_scene.tlas[1] = ProxyTlas(pc.dynamic_nodes, pc.dynamic_instances, pc.dynamic_count);
+    const uint phase = gi_hash(cell.x * 73856093u ^ cell.y * 19349663u);
+    const uint order = pc.frame + phase;
+    const uint pick = order & 3u;
+    const uint visit = order >> 2u;
+    const ivec2 h = ivec2(min(cell * 2u + uvec2(pick & 1u, pick >> 1u), half_size - 1u));
+    for (uint k = 0u; k < 4u; k++) {
+        const ivec2 t = ivec2(cell * 2u + uvec2(k & 1u, k >> 1u));
+        write_position(t, half_size);
+        if (t != h && all(lessThan(uvec2(t), half_size))) imageStore(u_storage_rgba16f[pc.out_slot], t, vec4(0.0));
+    }
+    const uint sub = gi_hash(visit ^ phase) & 3u;
+    const uvec2 p = min(uvec2(h) * 2u + uvec2(sub & 1u, sub >> 1u), g_size - 1u);
+    const float depth = texelFetch(u_textures[pc.depth_index], ivec2(p), 0).r;
+    if (depth == 0.0) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(0.0));
+        return;
+    }
+    if (g_surface_index != SLOT16_NONE && texelFetch(u_textures[g_surface_index], ivec2(p), 0).y >= METALLIC_MAX) {
+        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(0.0));
+        return;
+    }
+    const vec3 position = gi_pixel_position(pc.camera.inv_view_proj, p, g_size, depth);
+    const float view_distance = distance(pc.camera.position.xyz, position);
+    const vec3 normal = depth_normal(ivec2(p), position, normalize(pc.camera.position.xyz - position));
+    vec3 shading = gbuffer_decode_normal(texelFetch(u_textures[g_normal_index], ivec2(p), 0).rg);
+    if (dot(shading, normal) <= SHADING_NORMAL_MIN) shading = normal;
+
+    const uvec2 rotation = uvec2(gi_hash(uint(h.x) * 7919u ^ uint(h.y) * 104729u), gi_hash(uint(h.x) * 15485863u ^ uint(h.y) * 32452843u + 1u));
+    const vec2 u = vec2((rotation + R2_FIXED * visit) >> 8u) * (1.0 / 16777216.0);
+    vec3 dir = cosine_dir(shading, u.x, u.y);
+    if (dot(dir, normal) <= 0.0) dir = reflect(dir, normal);
+    const vec3 origin = position + normal * max(RAY_OFFSET_MIN, view_distance * RAY_OFFSET_DISTANCE);
+    HitSurface x;
+    vec3 radiance;
+    const float jitter = float(gi_hash(visit * 747796405u ^ phase) >> 8u) * (1.0 / 16777216.0);
+    ivec2 screen_pixel;
+    float free_t = 0.0;
+    if (g_albedo_index != SLOT16_NONE && screen_march(origin, dir, clamp(view_distance * SCREEN_RANGE_SCALE, SCREEN_RANGE_MIN, SCREEN_RANGE_MAX), jitter, screen_pixel, free_t) == SCREEN_HIT) {
+        radiance = screen_radiance(screen_pixel);
+    } else {
+        const vec3 resume = origin + dir * free_t;
+        if (trace_hit(resume, dir, RAY_FAR - free_t, x)) radiance = hit_radiance(x);
+        else radiance = sky_radiance(dir, pc.direct_light.illuminance, false);
+    }
+    if (!gi_finite(vec4(radiance, 0.0))) radiance = vec3(0.0);
+    radiance = clamp(radiance, vec3(0.0), vec3(RADIANCE_MAX));
+    if (cache_on()) gi_cache_insert(pc.cache, position, shading, pc.camera.position.xyz, radiance, pc.frame);
+    imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(radiance, max(view_distance, 1e-3)));
+}

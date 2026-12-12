@@ -65,11 +65,7 @@ void settings_apply_path(const UserSettings&, SceneRenderPath& r_path)
     r_path.screen_space.ao_enabled = true;
     r_path.screen_space.ao_slices = 2u;
     r_path.screen_space.ao_steps = 4u;
-    r_path.surfels.pixel_rays = true;
-    r_path.surfels.pixel_stride_x = 2u;
-    r_path.surfels.pixel_stride_y = 2u;
-    r_path.surfels.gi_filter_count = 3u;
-    r_path.surfels.ray_budget_scale = 0.75f;
+    r_path.gi.filter_count = 3u;
 }
 
 void settings_apply_dev(bool p_dev, RenderView& r_view, SceneRenderPath* r_path)

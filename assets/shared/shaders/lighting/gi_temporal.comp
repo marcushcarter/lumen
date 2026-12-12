@@ -1,0 +1,142 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "lighting/gi_common.glsl"
+#include "lighting/gi_cache.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    uint raw_index;
+    uint motion_index;
+    uint position_index;
+    uint prev_history_index;
+    uint prev_position_index;
+    uint history_slot;
+    uint history_valid;
+    uvec2 size;
+    uvec2 half_size;
+    float frames_max;
+    GiCacheBuffer cache;
+} pc;
+
+const float POSITION_TOLERANCE = 0.05;
+const float POSITION_SLOPE = 0.02;
+const float MIN_WEIGHT = 0.5;
+const float CLAMP_SIGMA = 1.5;
+const float CLAMP_RELATIVE = 0.1;
+const float PRIOR_FRAMES = 2.0;
+const float CACHE_PRIOR_SAMPLES = 16.0;
+const float CLAMP_MIN_COUNT = 4.0;
+const bool FIREFLY_CAP = false;
+const bool HISTORY_CLAMP = false;
+const float FIREFLY_RATIO = 8.0;
+const float FIREFLY_REFERENCE_MIN = 1e-4;
+const float RECON_KERNEL[2] = float[2](1.0, 0.5);
+const float RECON_MIN_WEIGHT = 0.05;
+
+void main() {
+    const ivec2 h = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(uvec2(h), pc.half_size))) return;
+    const uvec2 p = min(uvec2(h) * 2u, pc.size - 1u);
+    const vec4 guide = texelFetch(u_textures[pc.position_index], h, 0);
+    if (guide.w <= 0.0) {
+        imageStore(u_storage_rgba16f[pc.history_slot], h, vec4(0.0));
+        return;
+    }
+    const vec3 world = guide.xyz;
+    const vec3 center_normal = gi_guide_normal(guide.w);
+    const float tolerance = POSITION_TOLERANCE + POSITION_SLOPE * distance(world, pc.camera.position.xyz);
+    vec4 samples[9];
+    float cap_reference = 0.0;
+    float cap_count = 0.0;
+    for (int k = 0; k < 9; k++) {
+        const ivec2 t = h + ivec2(k % 3 - 1, k / 3 - 1);
+        samples[k] = vec4(0.0);
+        if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(uvec2(t), pc.half_size))) continue;
+        const vec4 v = texelFetch(u_textures[pc.raw_index], t, 0);
+        if (v.a <= 0.0 || !gi_finite(v)) continue;
+        samples[k] = v;
+        cap_reference += gi_luminance(v.rgb);
+        cap_count += 1.0;
+    }
+    cap_reference /= max(cap_count, 1.0);
+    vec4 fallback = vec4(0.0);
+    if (any(notEqual(uvec2(pc.cache), uvec2(0u))) && gi_cache_lookup(pc.cache, world, center_normal, pc.camera.position.xyz, fallback)) {
+        if (!gi_finite(fallback)) fallback = vec4(0.0);
+        else if (fallback.a >= CACHE_PRIOR_SAMPLES) cap_reference = max(cap_reference, gi_luminance(fallback.rgb));
+    }
+    vec4 recon = vec4(0.0);
+    vec3 m1 = vec3(0.0);
+    vec3 m2 = vec3(0.0);
+    float count = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            vec4 v = samples[(y + 1) * 3 + x + 1];
+            if (v.a <= 0.0) continue;
+            const vec4 tg = texelFetch(u_textures[pc.position_index], h + ivec2(x, y), 0);
+            if (tg.w <= 0.0) continue;
+            const float l = gi_luminance(v.rgb);
+            const float cap = cap_reference * FIREFLY_RATIO;
+            if (FIREFLY_CAP && cap_reference > FIREFLY_REFERENCE_MIN && l > cap) v.rgb *= cap / l;
+            const vec3 tw = tg.xyz;
+            float wn = max(dot(center_normal, gi_guide_normal(tg.w)), 0.0);
+            wn *= wn;
+            wn *= wn;
+            wn *= wn;
+            const float w = RECON_KERNEL[abs(x)] * RECON_KERNEL[abs(y)] * wn * exp(-abs(dot(center_normal, tw - world)) / tolerance);
+            recon += vec4(v.rgb * w, w);
+            m1 += v.rgb;
+            m2 += v.rgb * v.rgb;
+            count += 1.0;
+        }
+    }
+    m1 /= max(count, 1.0);
+    m2 /= max(count, 1.0);
+    const vec3 extent = CLAMP_SIGMA * sqrt(max(m2 - m1 * m1, vec3(0.0))) + m1 * CLAMP_RELATIVE;
+
+    vec4 history = vec4(0.0);
+    float weight = 0.0;
+    if (pc.history_valid != 0u) {
+        const vec2 uv = (vec2(p) + 0.5) / vec2(pc.size);
+        const vec2 prev_uv = uv - texelFetch(u_textures[pc.motion_index], ivec2(p), 0).rg;
+        const vec2 hq = prev_uv * vec2(pc.half_size) - 0.5;
+        const ivec2 base = ivec2(floor(hq));
+        const vec2 f = hq - vec2(base);
+        for (int k = 0; k < 4; k++) {
+            const ivec2 o = ivec2(k & 1, k >> 1);
+            const ivec2 t = base + o;
+            if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(uvec2(t), pc.half_size))) continue;
+            const vec4 prev_position = texelFetch(u_textures[pc.prev_position_index], t, 0);
+            if (prev_position.w <= 0.0 || distance(prev_position.xyz, world) > tolerance) continue;
+            const vec4 prev = texelFetch(u_textures[pc.prev_history_index], t, 0);
+            if (prev.a <= 0.0 || !gi_finite(prev)) continue;
+            const vec2 b = mix(1.0 - f, f, vec2(o));
+            const float w = b.x * b.y;
+            history += prev * w;
+            weight += w;
+        }
+    }
+    vec4 prior = recon.w > RECON_MIN_WEIGHT ? vec4(recon.rgb / recon.w, PRIOR_FRAMES) : (fallback.a >= CACHE_PRIOR_SAMPLES ? vec4(fallback.rgb, PRIOR_FRAMES) : vec4(0.0));
+    if (weight > MIN_WEIGHT) {
+        prior = history / weight;
+        if (HISTORY_CLAMP && count >= CLAMP_MIN_COUNT) prior.rgb = clamp(prior.rgb, m1 - extent, m1 + extent);
+    }
+    vec4 result = prior;
+    if (recon.w > RECON_MIN_WEIGHT && prior.a > 0.0) {
+        const float frames = min(prior.a + 1.0, pc.frames_max);
+        result = vec4(mix(prior.rgb, recon.rgb / recon.w, 1.0 / frames), frames);
+    }
+    if (!gi_finite(result)) result = vec4(0.0);
+    imageStore(u_storage_rgba16f[pc.history_slot], h, result);
+}

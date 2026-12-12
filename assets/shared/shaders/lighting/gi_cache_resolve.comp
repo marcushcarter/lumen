@@ -1,0 +1,49 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+
+#include "lighting/gi_cache.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(push_constant, scalar) uniform Push {
+    GiCacheBuffer cache;
+    uint frame;
+    float history_frames;
+    uint evict_frames;
+} pc;
+
+const float SAMPLE_TARGET = 256.0;
+const float HISTORY_MIN_FRACTION = 0.3;
+const float SAMPLES_MAX = 65504.0;
+
+void main() {
+    const uint slot = gl_GlobalInvocationID.x;
+    if (slot >= GI_CACHE_CAPACITY) return;
+    if (pc.cache.data[slot] == 0u) return;
+    const uint count = pc.cache.data[gi_cache_entry(slot, GI_CACHE_ACCUM_COUNT)];
+    pc.cache.data[gi_cache_entry(slot, GI_CACHE_FRAME_COUNT)] = count;
+    if (count == 0u) {
+        if (pc.frame - pc.cache.data[gi_cache_entry(slot, GI_CACHE_LAST_FRAME)] > pc.evict_frames) {
+            pc.cache.data[slot] = 0u;
+            for (uint w = 0u; w < GI_CACHE_STRIDE; w++) pc.cache.data[gi_cache_entry(slot, w)] = 0u;
+        }
+        return;
+    }
+    const float n = float(count);
+    const vec3 mean = vec3(float(pc.cache.data[gi_cache_entry(slot, GI_CACHE_ACCUM_R)]), float(pc.cache.data[gi_cache_entry(slot, GI_CACHE_ACCUM_G)]), float(pc.cache.data[gi_cache_entry(slot, GI_CACHE_ACCUM_B)])) / (GI_CACHE_RADIANCE_SCALE * n);
+    pc.cache.data[gi_cache_entry(slot, GI_CACHE_ACCUM_R)] = 0u;
+    pc.cache.data[gi_cache_entry(slot, GI_CACHE_ACCUM_G)] = 0u;
+    pc.cache.data[gi_cache_entry(slot, GI_CACHE_ACCUM_B)] = 0u;
+    pc.cache.data[gi_cache_entry(slot, GI_CACHE_ACCUM_COUNT)] = 0u;
+    const vec4 old = gi_cache_value(pc.cache, slot);
+    const float history = n * clamp(SAMPLE_TARGET / n, pc.history_frames * HISTORY_MIN_FRACTION, pc.history_frames);
+    const float samples = old.a + n;
+    const float alpha = clamp(n / min(samples, history), 0.0, 1.0);
+    vec3 value = old.a > 0.0 ? mix(old.rgb, mean, alpha) : mean;
+    if (any(isnan(value)) || any(isinf(value))) value = mean;
+    pc.cache.data[gi_cache_entry(slot, GI_CACHE_VALUE_R)] = floatBitsToUint(value.r);
+    pc.cache.data[gi_cache_entry(slot, GI_CACHE_VALUE_G)] = floatBitsToUint(value.g);
+    pc.cache.data[gi_cache_entry(slot, GI_CACHE_VALUE_B)] = floatBitsToUint(value.b);
+    pc.cache.data[gi_cache_entry(slot, GI_CACHE_VALUE_SAMPLES)] = floatBitsToUint(min(samples, SAMPLES_MAX));
+}

@@ -5,7 +5,8 @@
 #include <core/rendering/features/lighting/lighting_feature.h>
 #include <core/rendering/features/lighting/sun_shadow_feature.h>
 #include <core/rendering/features/lighting/screen_space_feature.h>
-#include <core/rendering/features/lighting/surfel_feature.h>
+#include <core/rendering/features/lighting/pixel_gi_feature.h>
+#include <core/rendering/features/lighting/gi_cache_feature.h>
 #include <core/rendering/features/lighting/trace_scene_feature.h>
 #include <core/rendering/features/post/post_process_feature.h>
 #include <core/rendering/features/debug/debug_lines_feature.h>
@@ -15,12 +16,16 @@ namespace lumen {
 
 struct SceneRenderPath : RenderPath
 {
+    static constexpr bool USE_GI_CACHE = false;
+
     GeometryFeature geometry;
     TraceSceneFeature trace;
     SunShadowFeature sun_shadow;
     ScreenSpaceFeature screen_space;
     ScreenSpaceCaptureFeature screen_space_capture;
-    SurfelFeature surfels;
+    PixelGIFeature gi;
+    GiCacheFeature gi_cache;
+    GiLateFeature gi_late;
     LightingFeature lighting;
     WaterFeature water;
     PostProcessFeature post;
@@ -31,7 +36,17 @@ struct SceneRenderPath : RenderPath
         features.push_back(&trace);
         features.push_back(&sun_shadow);
         features.push_back(&screen_space);
-        if constexpr (ADVANCED_LIGHTING) features.push_back(&surfels);
+        gi.trace = &trace;
+        gi_late.gi = &gi;
+        if constexpr (USE_GI_CACHE) {
+            gi.cache = &gi_cache;
+            gi_late.cache = &gi_cache;
+        }
+        if constexpr (ADVANCED_LIGHTING) {
+            if constexpr (USE_GI_CACHE) features.push_back(&gi_cache);
+            features.push_back(&gi);
+            features.push_back(&gi_late);
+        }
         features.push_back(&lighting);
         features.push_back(&water);
         screen_space_capture.owner = &screen_space;

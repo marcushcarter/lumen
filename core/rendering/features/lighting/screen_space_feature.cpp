@@ -421,7 +421,7 @@ void ScreenSpaceFeature::build(RenderGraph& g)
 
 void ScreenSpaceCaptureFeature::build(RenderGraph& g)
 {
-    if (!owner || !owner->rf_active || !g.image_resource("SceneColor")) return;
+    if (!owner || !owner->active || !owner->rf_active || !g.image_resource("SceneColor")) return;
     g.add(&owner->capture_pass);
 }
 

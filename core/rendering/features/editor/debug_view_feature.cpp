@@ -8,6 +8,8 @@
 #include <core/io/embedded_resource.h>
 #include <core/rendering/features/water/water_feature.h>
 #include <core/rendering/features/lighting/trace_scene_feature.h>
+#include <cmath>
+#include <cstring>
 
 namespace lumen {
 
@@ -144,6 +146,8 @@ void DebugViewFeature::_create_viewport_resolve_pass()
             }
         }
 
+        if (accum_active) b.write_image("ProxyAccum", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
         if (d.inputs & DebugViewInputs::GBUFFER) {
             for (const char* name : { "G_Normal", "G_Albedo", "G_Surface", "G_Emissive" }) {
                 if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
@@ -204,7 +208,7 @@ void DebugViewFeature::_create_viewport_resolve_pass()
         uint32_t gx = (out->extent.width + 7) / 8;
         uint32_t gy = (out->extent.height + 7) / 8;
 
-        if (pc.op == (uint32_t)DebugViewOp::PROXY_TRACE || pc.op == (uint32_t)DebugViewOp::PROXY_LIT) {
+        if (pc.op == (uint32_t)DebugViewOp::PROXY_TRACE || pc.op == (uint32_t)DebugViewOp::PROXY_LIT || pc.op == (uint32_t)DebugViewOp::PROXY_LIT_ACCUM) {
             auto* s_nodes = cl.graph->buffer("TraceStaticNodes");
             auto* s_instances = cl.graph->buffer("TraceStaticInstances");
             auto* d_nodes = cl.graph->buffer("TraceDynamicNodes");
@@ -223,8 +227,7 @@ void DebugViewFeature::_create_viewport_resolve_pass()
                 uint32_t static_count;
                 uint32_t dynamic_count;
                 uint32_t out_slot;
-                uint32_t width;
-                uint32_t height;
+                uint32_t size;
                 uint32_t mode;
                 uint32_t seed;
                 uint32_t depth_index;
@@ -232,6 +235,7 @@ void DebugViewFeature::_create_viewport_resolve_pass()
                 uint32_t albedo_index;
                 uint32_t surface_index;
                 uint32_t emissive_index;
+                uint32_t accum_count;
             } trace_pc{};
             static_assert(sizeof(trace_pc) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
             trace_pc.camera_addr = pc.camera_addr;
@@ -253,10 +257,9 @@ void DebugViewFeature::_create_viewport_resolve_pass()
                 trace_pc.materials = materials->device_address;
             }
             trace_pc.out_slot = pc.out_slot;
-            trace_pc.width = pc.width;
-            trace_pc.height = pc.height;
+            trace_pc.size = (pc.width & 0xFFFFu) | (pc.height << 16);
             trace_pc.seed = proxy_seed++;
-            if (pc.op == (uint32_t)DebugViewOp::PROXY_LIT) {
+            if (pc.op == (uint32_t)DebugViewOp::PROXY_LIT || pc.op == (uint32_t)DebugViewOp::PROXY_LIT_ACCUM) {
                 auto* normal = cl.graph->image("G_Normal");
                 auto* albedo = cl.graph->image("G_Albedo");
                 auto* surface = cl.graph->image("G_Surface");
@@ -268,6 +271,12 @@ void DebugViewFeature::_create_viewport_resolve_pass()
                 trace_pc.albedo_index = albedo->bindless_sampled;
                 trace_pc.surface_index = surface->bindless_sampled;
                 trace_pc.emissive_index = emissive ? emissive->bindless_sampled : UINT32_MAX;
+                if (pc.op == (uint32_t)DebugViewOp::PROXY_LIT_ACCUM) {
+                    auto* acc = cl.graph->image("ProxyAccum");
+                    if (!acc) return;
+                    trace_pc.mode = 2u | (acc->bindless_storage << 16);
+                    trace_pc.accum_count = accum_count;
+                }
             }
             cl.dd->command_bind_pipeline(cl.cmd, proxy_trace_pipe);
             cl.dd->command_bind_push_constants(cl.cmd, sizeof(trace_pc), &trace_pc);
@@ -340,6 +349,49 @@ void DebugViewFeature::destroy_resources()
     ctx->dd->pipeline_free(viewport_resolve_pipe);
     ctx->dd->pipeline_free(viewport_copy_pipe);
     ctx->dd->pipeline_free(proxy_trace_pipe);
+    _accum_collect(0, true);
+    if (accum.image) ctx->dd->image_free(accum);
+    accum = {};
+}
+
+void DebugViewFeature::_accum_fit(RenderGraph& g)
+{
+    float key[28];
+    const CameraUniform& cam = ctx->frame->camera;
+    std::memcpy(key, &cam.position, sizeof(float) * 4);
+    std::memcpy(key + 4, cam.frustum_planes, sizeof(float) * 24);
+    bool same = accum.image && accum.extent.width == g.width && accum.extent.height == g.height;
+    for (uint32_t i = 0; same && i < 28; i++) same = std::fabs(key[i] - accum_key[i]) <= 1e-5f;
+    std::memcpy(accum_key, key, sizeof(key));
+    if (accum.image && (accum.extent.width != g.width || accum.extent.height != g.height)) {
+        accum_retired.emplace_back(g.epoch, std::move(accum));
+        accum = {};
+    }
+    if (!accum.image) {
+        drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
+        ci.name = "proxy_accum";
+        ci.format = VK_FORMAT_R32G32B32A32_SFLOAT;
+        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        ci.sizing = drivers::DeviceDriverVulkan::ImageCreateInfo::Sizing::FIXED;
+        ci.fixed_width = g.width;
+        ci.fixed_height = g.height;
+        ci.pool = ctx->dd->image_persistent_pool;
+        accum = ctx->dd->image_create_dedicated(ci, { g.width, g.height });
+    }
+    accum_count = same ? accum_count + 1 : 0;
+}
+
+void DebugViewFeature::_accum_collect(uint64_t p_epoch, bool p_all)
+{
+    for (size_t i = 0; i < accum_retired.size();) {
+        if (p_all || p_epoch >= accum_retired[i].first + ctx->graph->frame_count) {
+            ctx->dd->image_free(accum_retired[i].second);
+            accum_retired[i] = std::move(accum_retired.back());
+            accum_retired.pop_back();
+        } else {
+            ++i;
+        }
+    }
 }
 
 void DebugViewFeature::build(RenderGraph& g)
@@ -352,6 +404,17 @@ void DebugViewFeature::build(RenderGraph& g)
         g.add(&overdraw_raster_pass_2);
     }
     const DebugView& d = DEBUG_VIEWS[pass_view];
+    _accum_collect(g.epoch, false);
+    accum_active = false;
+    if (d.op == DebugViewOp::PROXY_LIT_ACCUM && ctx->frame && g.width && g.height) {
+        _accum_fit(g);
+        if (accum.image) {
+            g.import_image("ProxyAccum", &accum, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, true);
+            accum_active = true;
+        }
+    } else {
+        accum_count = 0;
+    }
     if (d.op == DebugViewOp::COPY && d.image && std::string_view(d.image) == "DisplayColor") return;
     g.add(&viewport_resolve_pass);
     if (water && d.water) water->add_debug(g, d.water);

@@ -25,6 +25,7 @@ enum class DebugViewOp : uint32_t {
     METALLIC = 18,
     PROXY_TRACE = 19,
     PROXY_LIT = 20,
+    PROXY_LIT_ACCUM = 21,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -37,15 +38,10 @@ enum class DebugViewInputs : uint32_t {
     LIT = 1u << 5,
     TRACE = 1u << 6,
     GBUFFER = 1u << 7,
-    SURFELS = 1u << 9,
-    SURFEL_IRRADIANCE = 1u << 10,
-    SURFEL_SAMPLES = 1u << 11,
-    SURFEL_BLENDED = 1u << 12,
-    SURFEL_RTGI_RAYS = 1u << 13,
-    SURFEL_RTGI_SAMPLES = 1u << 14,
-    SURFEL_RAY_BUDGET = 1u << 15,
-    SURFEL_NOISE = 1u << 16,
-    SURFEL_RTGI_TEMPORAL = 1u << 18,
+    GI_CACHE_CELLS = 1u << 9,
+    GI_CACHE_IRRADIANCE = 1u << 10,
+    GI_CACHE_SAMPLES = 1u << 11,
+    GI_CACHE_FRAME_SAMPLES = 1u << 12,
 };
 
 constexpr DebugViewInputs operator|(DebugViewInputs a, DebugViewInputs b) { return (DebugViewInputs)((uint32_t)a | (uint32_t)b); }
@@ -91,15 +87,14 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, nullptr, &DV_CAT_LIGHTING, nullptr, DebugViewOp::COPY, DebugViewInputs::NONE, 0, true },
 
     { nullptr, "Ambient Occlusion", &DV_CAT_GI, "SS_AoHistory", DebugViewOp::AO, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "Surfels", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFELS, 0, !ADVANCED_LIGHTING },
-    { nullptr, "Surfel Irradiance", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_IRRADIANCE, 0, !ADVANCED_LIGHTING },
-    { nullptr, "Surfel GI Blended", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_BLENDED, 0, !ADVANCED_LIGHTING },
-    { nullptr, "Surfel Samples", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_SAMPLES, 0, !ADVANCED_LIGHTING },
-    { nullptr, "Surfel Ray Budget", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_RAY_BUDGET, 0, !ADVANCED_LIGHTING },
-    { nullptr, "Surfel Noise", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_NOISE, 0, !ADVANCED_LIGHTING },
-    { nullptr, "RTGI Rays", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_RTGI_RAYS, 0, !ADVANCED_LIGHTING },
-    { nullptr, "RTGI Samples", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_RTGI_SAMPLES, 0, !ADVANCED_LIGHTING },
-    { nullptr, "RTGI Temporal", &DV_CAT_GI, "Surfel_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::SURFEL_RTGI_TEMPORAL, 0, !ADVANCED_LIGHTING },
+    { nullptr, "GI Samples", &DV_CAT_GI, "GI_Raw", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
+    { nullptr, "GI Temporal", &DV_CAT_GI, "GI_History", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
+    { nullptr, "GI Filtered", &DV_CAT_GI, "Diffuse_GI", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
+    { nullptr, "GI History Length", &DV_CAT_GI, "GI_History", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
+    { nullptr, "GI Cache Cells", &DV_CAT_GI, "GiCache_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::GI_CACHE_CELLS, 0, true },
+    { nullptr, "GI Cache Irradiance", &DV_CAT_GI, "GiCache_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::GI_CACHE_IRRADIANCE, 0, true },
+    { nullptr, "GI Cache Samples", &DV_CAT_GI, "GiCache_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::GI_CACHE_SAMPLES, 0, true },
+    { nullptr, "GI Cache Frame Samples", &DV_CAT_GI, "GiCache_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::GI_CACHE_FRAME_SAMPLES, 0, true },
 
     { nullptr, "SSR Samples", &DV_CAT_REFLECTIONS, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
     { nullptr, "SSR Filtered", &DV_CAT_REFLECTIONS, "SS_RfFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
@@ -112,6 +107,7 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Terrain LOD", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TERRAIN_LOD, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
     { nullptr, "Proxy BVH", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::PROXY_TRACE, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN },
     { nullptr, "Proxy Lit", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::PROXY_LIT, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH },
+    { nullptr, "Proxy Lit Accumulated", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::PROXY_LIT_ACCUM, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH },
     { nullptr, "Overdraw", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::OVERDRAW, DebugViewInputs::DEPTH },
 
     { nullptr, "Caustics", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 1 },

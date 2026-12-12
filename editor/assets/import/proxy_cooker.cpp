@@ -484,7 +484,11 @@ std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, Stats& r_stats)
     const unsigned int flags = meshopt_SimplifyErrorAbsolute | meshopt_SimplifyLockBorder;
     size_t n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)MIN_TRIS * 3, error_limit, flags, &error);
     if (n / 3 > target) n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)target * 3, error_limit * CAP_ERROR_SCALE, flags, &error);
-    if (n / 3 > hard) n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)hard * 3, FLT_MAX, meshopt_SimplifyErrorAbsolute, &error);
+    if (n / 3 > hard) n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)hard * 3, FLT_MAX, meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPrune, &error);
+    if (n / 3 > hard || (n < 3 && index_count / 3 > hard)) {
+        n = meshopt_simplifySloppy(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), nullptr, (size_t)target * 3, FLT_MAX, &error);
+        error *= std::max(p_src.radius, 1e-4f);
+    }
     if (n < 3) {
         if (index_count / 3 > hard) return {};
         simplified = indices;

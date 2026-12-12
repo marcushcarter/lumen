@@ -60,7 +60,7 @@ void main() {
         imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(1.0));
         return;
     }
-    const float radius_half = radius_px * 0.5;
+    const float radius_half = radius_px / float(SS_SCALE);
     const vec3 v = normalize(cam - pos);
     const vec2 rnd = ss_random(pg, pc.frame, 5u);
     const uint slices = max(pc.slices, 1u);

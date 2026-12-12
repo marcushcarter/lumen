@@ -37,6 +37,7 @@ struct SceneRenderPath : RenderPath
         features.push_back(&sun_shadow);
         features.push_back(&screen_space);
         gi.trace = &trace;
+        screen_space.trace = &trace;
         gi_late.gi = &gi;
         if constexpr (USE_GI_CACHE) {
             gi.cache = &gi_cache;

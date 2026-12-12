@@ -1,5 +1,7 @@
 #include <core/rendering/features/lighting/screen_space_feature.h>
 #include <core/rendering/frame_data.h>
+#include <core/rendering/features/lighting/sun_shadow_feature.h>
+#include <core/rendering/features/lighting/trace_scene_feature.h>
 #include <algorithm>
 
 namespace lumen {
@@ -9,6 +11,7 @@ static constexpr uint32_t FLAG_REFLECTION = 1u << 1;
 static constexpr const char* GUIDE_NAMES[2] = { "SS_Guide", "SS_GuidePrev" };
 static constexpr const char* RF_HISTORY_NAMES[2] = { "SS_RfHistory", "SS_RfHistoryPrev" };
 static constexpr const char* AO_HISTORY_NAMES[2] = { "SS_AoHistory", "SS_AoHistoryPrev" };
+static constexpr uint32_t SS_SCALE = 2;
 static constexpr VkPipelineStageFlags2 COMPUTE = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 
 static void _read_compute(RenderGraph::Builder& b, const char* p_name)
@@ -27,8 +30,8 @@ static drivers::DeviceDriverVulkan::ImageCreateInfo _half(const char* p_name)
     ci.name = p_name;
     ci.format = VK_FORMAT_R16G16B16A16_SFLOAT;
     ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-    ci.width_scale = 0.5f;
-    ci.height_scale = 0.5f;
+    ci.width_scale = 1.0f / (float)SS_SCALE;
+    ci.height_scale = 1.0f / (float)SS_SCALE;
     return ci;
 }
 
@@ -89,9 +92,18 @@ void ScreenSpaceFeature::_create_passes()
     rf_trace_pass.category = PASS_CATEGORY_GI;
     rf_trace_pass.setup = [](RenderGraph::Builder& b) {
         b.create_image("SS_RfSample", _half("SS_RfSample"));
-        for (const char* name : { GUIDE_NAMES[0], "G_Depth", "G_Surface", "G_Motion", "PrevSceneColor" }) _read_compute(b, name);
+        for (const char* name : { GUIDE_NAMES[0], "G_Depth", "G_Normal", "G_Surface", "G_Motion", "PrevSceneColor" }) _read_compute(b, name);
         b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("DirectLight", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+        b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+        for (const char* name : { "TraceStaticNodes", "TraceStaticInstances", "TraceDynamicNodes", "TraceDynamicInstances", "ProxySkinned", "ProxyMaterials" }) {
+            if (b.graph->buffer_resource(name)) b.read_buffer(name, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        }
+        if (b.graph->buffer_resource("Terrain") && b.graph->buffer_resource("TerrainHeights")) {
+            b.read_buffer("Terrain", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+            b.read_buffer("TerrainHeights", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        }
+        SunShadowFeature::read(b);
         _write_compute(b, "SS_RfSample");
     };
     rf_trace_pass.execute = [this](RenderGraph::CommandList& cl) {
@@ -103,25 +115,68 @@ void ScreenSpaceFeature::_create_passes()
         auto* out = cl.graph->image("SS_RfSample");
         auto* camera = cl.graph->buffer("Camera");
         auto* light = cl.graph->buffer("DirectLight");
-        if (!guide_img || !depth || !surface || !motion || !color || !out || !camera || !light) return;
+        auto* geometry = cl.graph->buffer("Geometry");
+        auto* normal = cl.graph->image("G_Normal");
+        if (!guide_img || !depth || !surface || !motion || !color || !out || !camera || !light || !geometry || !normal) return;
         struct Push {
             VkDeviceAddress camera;
             VkDeviceAddress light;
-            uint32_t guide_index;
-            uint32_t depth_index;
-            uint32_t surface_index;
-            uint32_t color_index;
-            uint32_t motion_index;
-            uint32_t sampler_index;
+            VkDeviceAddress geometry;
+            VkDeviceAddress terrain;
+            VkDeviceAddress static_nodes;
+            VkDeviceAddress static_instances;
+            VkDeviceAddress dynamic_nodes;
+            VkDeviceAddress dynamic_instances;
+            VkDeviceAddress skinned;
+            VkDeviceAddress materials;
+            VkDeviceAddress shadows;
+            uint32_t guide_depth;
+            uint32_t surface_color;
+            uint32_t motion_sampler;
             uint32_t out_slot;
             uint32_t frame;
-            int32_t full_size[2];
-            int32_t half_size[2];
-        } pc{ camera->device_address, light->device_address, guide_img->bindless_sampled, depth->bindless_sampled, surface->bindless_sampled, color_ready ? color->bindless_sampled : UINT32_MAX, motion->bindless_sampled, cl.dd->default_sampler.bindless_sampler, out->bindless_storage, frame, { (int32_t)depth->extent.width, (int32_t)depth->extent.height }, { _min_width({ guide_img, out }), _min_height({ guide_img, out }) } };
+            uint32_t full_packed;
+            uint32_t half_packed;
+            uint32_t static_count;
+            uint32_t dynamic_count;
+            uint32_t normal_index;
+        } pc{};
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
+        const int32_t half_w = _min_width({ guide_img, out });
+        const int32_t half_h = _min_height({ guide_img, out });
+        pc.camera = camera->device_address;
+        pc.light = light->device_address;
+        pc.geometry = geometry->device_address;
+        auto* terrain = cl.graph->buffer("Terrain");
+        pc.terrain = terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0;
+        auto* s_nodes = cl.graph->buffer("TraceStaticNodes");
+        auto* s_instances = cl.graph->buffer("TraceStaticInstances");
+        auto* d_nodes = cl.graph->buffer("TraceDynamicNodes");
+        auto* d_instances = cl.graph->buffer("TraceDynamicInstances");
+        if (trace && s_nodes && s_instances) {
+            pc.static_nodes = s_nodes->device_address;
+            pc.static_instances = s_instances->device_address;
+            pc.static_count = trace->static_count;
+        }
+        if (trace && d_nodes && d_instances) {
+            pc.dynamic_nodes = d_nodes->device_address;
+            pc.dynamic_instances = d_instances->device_address;
+            pc.dynamic_count = trace->dynamic_count;
+            if (auto* skinned = cl.graph->buffer("ProxySkinned")) pc.skinned = skinned->device_address;
+        }
+        if (auto* materials = cl.graph->buffer("ProxyMaterials")) pc.materials = materials->device_address;
+        pc.shadows = SunShadowFeature::address(cl);
+        pc.guide_depth = (guide_img->bindless_sampled & 0xFFFFu) | (depth->bindless_sampled << 16);
+        pc.surface_color = (surface->bindless_sampled & 0xFFFFu) | ((color_ready ? color->bindless_sampled : 0xFFFFu) << 16);
+        pc.motion_sampler = (motion->bindless_sampled & 0xFFFFu) | (cl.dd->default_sampler.bindless_sampler << 16);
+        pc.out_slot = out->bindless_storage;
+        pc.frame = frame;
+        pc.normal_index = normal->bindless_sampled;
+        pc.full_packed = depth->extent.width | (depth->extent.height << 16);
+        pc.half_packed = (uint32_t)half_w | ((uint32_t)half_h << 16);
         cl.dd->command_bind_pipeline(cl.cmd, rf_trace_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch("SSR trace", _groups(pc.half_size[0]), _groups(pc.half_size[1]));
+        cl.dispatch("SSR trace", _groups(half_w), _groups(half_h));
     };
 
     rf_temporal_pass.name = "SsRfTemporal";
@@ -290,8 +345,8 @@ void ScreenSpaceFeature::_create_passes()
 
 void ScreenSpaceFeature::_histories_fit(RenderGraph& g)
 {
-    const uint32_t w = (g.width + 1) / 2;
-    const uint32_t h = (g.height + 1) / 2;
+    const uint32_t w = (g.width + SS_SCALE - 1) / SS_SCALE;
+    const uint32_t h = (g.height + SS_SCALE - 1) / SS_SCALE;
     const bool half_ok = guide[0].image && guide[0].extent.width == w && guide[0].extent.height == h;
     const bool full_ok = prev_color.image && prev_color.extent.width == g.width && prev_color.extent.height == g.height;
     if (half_ok && full_ok) return;

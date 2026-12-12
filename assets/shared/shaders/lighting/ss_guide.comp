@@ -30,11 +30,11 @@ void main() {
     const ivec2 h = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(h, pc.half_size))) return;
     uint cell = CELL_ORDER[0];
-    ivec2 p = min(h * 2 + ivec2(cell & 1u, cell >> 1u), pc.full_size - 1);
+    ivec2 p = min(h * SS_SCALE + ivec2(cell & 1u, cell >> 1u) * (SS_SCALE - 1), pc.full_size - 1);
     float raw = texelFetch(u_textures[pc.depth_index], p, 0).r;
     for (uint i = 1u; i < 4u && raw == 0.0; i++) {
         const uint c = CELL_ORDER[i];
-        const ivec2 q = min(h * 2 + ivec2(c & 1u, c >> 1u), pc.full_size - 1);
+        const ivec2 q = min(h * SS_SCALE + ivec2(c & 1u, c >> 1u) * (SS_SCALE - 1), pc.full_size - 1);
         const float r = texelFetch(u_textures[pc.depth_index], q, 0).r;
         if (r != 0.0) {
             cell = c;

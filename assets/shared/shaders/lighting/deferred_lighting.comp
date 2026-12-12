@@ -4,7 +4,6 @@
 #extension GL_EXT_scalar_block_layout : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_samplerless_texture_functions : require
-#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 
 #include "common/camera.glsl"
 #include "common/direct_light.glsl"
@@ -88,7 +87,7 @@ bool ss_upsample(uint p_index, ivec2 p_pixel, float p_depth, vec3 p_world, vec3 
     r_value = vec3(0.0);
     const ivec2 size = textureSize(u_textures[nonuniformEXT(p_index)], 0);
     const ivec2 full = ivec2(pc.width, pc.height);
-    const vec2 hp = (vec2(p_pixel) + 0.5) * 0.5 - 0.5;
+    const vec2 hp = (vec2(p_pixel) + 0.5) / float(SS_SCALE) - 0.5;
     const ivec2 base = ivec2(floor(hp));
     const vec2 f = hp - vec2(base);
     const vec4 bilinear = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
@@ -145,7 +144,7 @@ const float CONTACT_THICKNESS = 0.02;
 const float CONTACT_OFFSET = 0.01;
 
 float sun_shadow_maps(vec3 p_world, vec3 p_n) {
-    if (uint64_t(pc.shadows) == 0ul) return 1.0;
+    if (all(equal(uvec2(pc.shadows), uvec2(0u)))) return 1.0;
     return sun_visibility(pc.shadows, pc.direct_light, p_world, p_n, 1u);
 }
 
@@ -155,7 +154,9 @@ float contact_shadow(ivec2 p_pixel, vec3 p_world, vec3 p_n, vec3 p_l) {
     const float len = min(CONTACT_LENGTH + d * CONTACT_LENGTH_SLOPE, CONTACT_LENGTH_MAX);
     const float jitter = fract(52.9829189 * fract(dot(vec2(p_pixel) + float(pc.frame & 63u) * 5.588238, vec2(0.06711056, 0.00583715))));
     vec2 uv;
-    const int r = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, pc.depth_index, ivec2(pc.width, pc.height), p_world + p_n * (CONTACT_OFFSET + d * 0.0005), p_l, len, CONTACT_STEPS, 1.0, CONTACT_THICKNESS + d * 0.002, jitter, uv);
+    float free_t;
+    bool clear;
+    const int r = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, pc.depth_index, ivec2(pc.width, pc.height), p_world + p_n * (CONTACT_OFFSET + d * 0.0005), p_l, len, CONTACT_STEPS, 1.0, CONTACT_THICKNESS + d * 0.002, jitter, uv, free_t, clear);
     return r == SS_TRACE_HIT ? 0.0 : 1.0;
 }
 

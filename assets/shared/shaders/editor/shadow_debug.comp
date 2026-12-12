@@ -1,7 +1,7 @@
 #version 460
 #extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_scalar_block_layout : require
-#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_samplerless_texture_functions : require
 
@@ -44,7 +44,7 @@ const vec3 CASCADE_COLORS[6] = vec3[6](
 vec3 shadow_view(ivec2 p_coord) {
     const float depth = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], p_coord, 0).r;
     if (depth == 0.0) return vec3(0.0);
-    if (uint64_t(pc.shadows) == 0ul) return MISSING;
+    if (all(equal(uvec2(pc.shadows), uvec2(0u)))) return MISSING;
     const vec2 ndc = (vec2(p_coord) + 0.5) / vec2(pc.width, pc.height) * 2.0 - 1.0;
     const vec4 hp = pc.camera.inv_view_proj * vec4(ndc, depth, 1.0);
     const vec3 p = hp.xyz / hp.w;

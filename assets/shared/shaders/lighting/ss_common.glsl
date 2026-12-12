@@ -9,6 +9,7 @@ const float SS_SAME_NORMAL = 0.85;
 const float SS_PI = 3.14159265359;
 
 const float SS_RF_ROUGH_MAX = 0.5;
+const int SS_SCALE = 2;
 const float SS_RF_DIELECTRIC_ROUGH = 0.3;
 const float SS_RF_FADE = 0.75;
 const float SS_SKIPPED = -1.0;
@@ -49,7 +50,7 @@ float ss_guide_roughness(float p_w) {
 
 ivec2 ss_guide_pixel(ivec2 p_h, float p_w, ivec2 p_full) {
     const uint cell = uint(p_w) & 3u;
-    return min(p_h * 2 + ivec2(cell & 1u, cell >> 1u), p_full - 1);
+    return min(p_h * SS_SCALE + ivec2(cell & 1u, cell >> 1u) * (SS_SCALE - 1), p_full - 1);
 }
 
 bool ss_finite(vec4 p_v) {
@@ -110,25 +111,37 @@ vec4 ss_clip_to_near(vec4 p_start, vec4 p_end, float p_near) {
     return mix(p_start, p_end, k);
 }
 
-int ss_trace(mat4 p_view_proj, float p_near, float p_far, uint p_depth_index, ivec2 p_full, vec3 p_origin, vec3 p_dir, float p_max_t, uint p_steps, float p_exponent, float p_thickness, float p_jitter, out vec2 r_uv) {
+int ss_trace(mat4 p_view_proj, float p_near, float p_far, uint p_depth_index, ivec2 p_full, vec3 p_origin, vec3 p_dir, float p_max_t, uint p_steps, float p_exponent, float p_thickness, float p_jitter, out vec2 r_uv, out float r_free_t, out bool r_clear) {
     r_uv = vec2(-1.0);
+    r_free_t = 0.0;
+    r_clear = true;
     const vec4 cs = p_view_proj * vec4(p_origin, 1.0);
     if (cs.w <= p_near) return SS_TRACE_OFFSCREEN;
-    const vec4 ce = ss_clip_to_near(cs, p_view_proj * vec4(p_origin + p_dir * p_max_t, 1.0), p_near * 1.01);
+    const vec4 ce_raw = p_view_proj * vec4(p_origin + p_dir * p_max_t, 1.0);
+    const vec4 ce = ss_clip_to_near(cs, ce_raw, p_near * 1.01);
+    const float t_end = ce_raw.w >= p_near * 1.01 ? p_max_t : p_max_t * (cs.w - p_near * 1.01) / max(cs.w - ce_raw.w, 1e-6);
     const vec2 s0 = cs.xy / cs.w * 0.5 + 0.5;
     const vec2 s1 = ce.xy / ce.w * 0.5 + 0.5;
     const float pixels = length((s1 - s0) * vec2(p_full));
     if (pixels < 1.0) return SS_TRACE_MISS;
     const float k_min = min(1.5 / pixels, 0.5);
     float prev_k = k_min;
+    float free_k = 0.0;
+    bool clear = true;
     bool prev_front = true;
     for (uint i = 0u; i < p_steps; i++) {
         const float k = k_min + (1.0 - k_min) * pow((float(i) + p_jitter) / float(p_steps), p_exponent);
         const vec4 c = mix(cs, ce, k);
         const vec2 uv = c.xy / c.w * 0.5 + 0.5;
-        if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return SS_TRACE_OFFSCREEN;
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) {
+            r_free_t = free_k * t_end;
+            return SS_TRACE_OFFSCREEN;
+        }
         const float raw = texelFetch(u_textures[nonuniformEXT(p_depth_index)], ivec2(uv * vec2(p_full)), 0).r;
         const bool front = raw == 0.0 || c.w <= ss_linear_depth(raw, p_near, p_far);
+        const bool clear_before = clear;
+        clear = clear && front;
+        if (clear) free_k = k;
         if (!front && prev_front) {
             float lo = prev_k;
             float hi = k;
@@ -148,6 +161,8 @@ int ss_trace(mat4 p_view_proj, float p_near, float p_far, uint p_depth_index, iv
                 const float scene = ss_linear_depth(rh, p_near, p_far);
                 if (ch.w - scene <= abs(ch.w - cl.w) + p_thickness * max(scene, 1.0)) {
                     r_uv = uvh;
+                    r_free_t = free_k * t_end;
+                    r_clear = clear_before;
                     return SS_TRACE_HIT;
                 }
             }
@@ -155,6 +170,7 @@ int ss_trace(mat4 p_view_proj, float p_near, float p_far, uint p_depth_index, iv
         prev_front = front;
         prev_k = k;
     }
+    r_free_t = free_k * t_end;
     return SS_TRACE_MISS;
 }
 

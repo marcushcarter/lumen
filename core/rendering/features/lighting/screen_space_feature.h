@@ -6,8 +6,11 @@
 
 namespace lumen {
 
+struct TraceSceneFeature;
+
 struct ScreenSpaceFeature : Feature
 {
+    const TraceSceneFeature* trace = nullptr;
     RenderGraph::Pass guide_pass;
     RenderGraph::Pass rf_trace_pass;
     RenderGraph::Pass rf_temporal_pass;

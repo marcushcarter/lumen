@@ -351,7 +351,7 @@ void SunShadowFeature::_create_receiver_passes()
     receiver_clear_pass.setup = [](RenderGraph::Builder& b) {
         drivers::DeviceDriverVulkan::BufferCreateInfo ci{};
         ci.size = ((VkDeviceSize)SUN_CASCADE_COUNT * SUN_RECEIVER_CELLS + 4) * sizeof(uint32_t);
-        ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
         ci.device_local = true;
         b.create_buffer("SunReceivers", ci);
         b.write_buffer("SunReceivers", VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);

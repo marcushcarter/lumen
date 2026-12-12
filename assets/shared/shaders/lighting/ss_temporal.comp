@@ -63,7 +63,7 @@ bool history_tap(ivec2 p_t, float p_linear, vec3 p_n, float p_rough, out vec4 r_
 bool history_at(vec2 p_prev_uv, float p_linear, vec3 p_n, float p_rough, out vec4 r_history) {
     r_history = vec4(0.0);
     if (any(lessThan(p_prev_uv, vec2(0.0))) || any(greaterThanEqual(p_prev_uv, vec2(1.0)))) return false;
-    const vec2 hq = p_prev_uv * vec2(pc.full_size) * 0.5 - 0.5;
+    const vec2 hq = p_prev_uv * vec2(pc.full_size) / float(SS_SCALE) - 0.5;
     const ivec2 base = ivec2(floor(hq));
     const vec2 f = hq - vec2(base);
     const vec4 bilinear = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
@@ -107,7 +107,7 @@ void main() {
             const vec4 clip = pc.camera.prev_view_proj * vec4(pos + normalize(pos - cam) * s.a, 1.0);
             if (clip.w > 0.0) {
                 const vec2 virtual_uv = clip.xy / clip.w * 0.5 + 0.5;
-                parallax = length((virtual_uv - prev_uv) * vec2(pc.full_size) * 0.5);
+                parallax = length((virtual_uv - prev_uv) * vec2(pc.full_size) / float(SS_SCALE));
                 found = history_at(virtual_uv, guide.x, n, rough, history);
             }
         }

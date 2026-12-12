@@ -265,7 +265,9 @@ void main() {
     vec3 reflected = vec3(0.0);
     const bool has_rf = rf > 0.0 && ss_upsample(pc.rf_index, p, linear_depth, world, n, true, reflected);
     const vec3 irradiance = gi_irradiance(p, world, n);
-    const float occlusion = 1.0;
+    vec3 ss_ao = vec3(1.0);
+    if (pc.ao_index != SS_NONE && !ss_upsample(pc.ao_index, p, linear_depth, world, n, false, ss_ao)) ss_ao = vec3(1.0);
+    const float occlusion = clamp(min(ao, ss_ao.r), 0.0, 1.0);
     const vec3 occluded_specular = irradiance * specular_occlusion(n_dot_v, occlusion, roughness);
     const vec3 specular_light = has_rf ? mix(occluded_specular, reflected, rf) : occluded_specular;
     const vec3 ambient = diffuse * irradiance * ao_multi_bounce(occlusion, albedo) + brdf_env(f0, roughness, n_dot_v) * specular_light;

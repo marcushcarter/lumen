@@ -310,6 +310,11 @@ void TraceSceneFeature::build(RenderGraph& g)
     const uint32_t statics = f.static_insts.count();
     const uint32_t dynamics = f.instance_count > statics ? f.instance_count - statics : 0u;
 
+    if (!f.ray_tracing && f.trace_view != TRACE_VIEW_PROXY) {
+        material_count = ctx->materials ? (uint32_t)ctx->materials->materials.size() : 0u;
+        if (material_count && statics) g.add(&material_pass);
+        return;
+    }
     if (statics) {
         _ensure_static(statics);
         if (static_capacity) {

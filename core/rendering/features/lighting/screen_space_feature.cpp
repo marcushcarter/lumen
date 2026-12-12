@@ -1,4 +1,5 @@
 #include <core/rendering/features/lighting/screen_space_feature.h>
+#include <core/rendering/features/lighting/sdf_feature.h>
 #include <core/rendering/frame_data.h>
 #include <core/rendering/features/lighting/sun_shadow_feature.h>
 #include <core/rendering/features/lighting/trace_scene_feature.h>
@@ -104,6 +105,7 @@ void ScreenSpaceFeature::_create_passes()
             b.read_buffer("TerrainHeights", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         }
         SunShadowFeature::read(b);
+        SdfFeature::read(b);
         _write_compute(b, "SS_RfSample");
     };
     rf_trace_pass.execute = [this](RenderGraph::CommandList& cl) {
@@ -130,13 +132,12 @@ void ScreenSpaceFeature::_create_passes()
             VkDeviceAddress skinned;
             VkDeviceAddress materials;
             VkDeviceAddress shadows;
+            VkDeviceAddress sdf;
             uint32_t guide_depth;
             uint32_t surface_color;
             uint32_t motion_sampler;
             uint32_t out_slot;
             uint32_t frame;
-            uint32_t full_packed;
-            uint32_t half_packed;
             uint32_t static_count;
             uint32_t dynamic_count;
             uint32_t normal_index;
@@ -170,10 +171,9 @@ void ScreenSpaceFeature::_create_passes()
         pc.surface_color = (surface->bindless_sampled & 0xFFFFu) | ((color_ready ? color->bindless_sampled : 0xFFFFu) << 16);
         pc.motion_sampler = (motion->bindless_sampled & 0xFFFFu) | (cl.dd->default_sampler.bindless_sampler << 16);
         pc.out_slot = out->bindless_storage;
-        pc.frame = frame;
+        pc.frame = (frame & 0x7FFFFFFFu) | (ctx->frame->reflection_path ? 0x80000000u : 0u);
         pc.normal_index = normal->bindless_sampled;
-        pc.full_packed = depth->extent.width | (depth->extent.height << 16);
-        pc.half_packed = (uint32_t)half_w | ((uint32_t)half_h << 16);
+        pc.sdf = SdfFeature::address(cl);
         cl.dd->command_bind_pipeline(cl.cmd, rf_trace_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
         cl.dispatch("SSR trace", _groups(half_w), _groups(half_h));

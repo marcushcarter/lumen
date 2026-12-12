@@ -151,6 +151,7 @@ struct GeometryPool
         uint32_t lod_offset = 0;
         uint32_t lod_nodes = 0;
         uint32_t lod_vertices = 0;
+        uint32_t sdf = 0;
         bool skinned = false;
     };
 

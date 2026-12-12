@@ -58,6 +58,8 @@ void RenderPath::build(RenderGraph& g, bool p_scene)
     if (ctx.frame) {
         ctx.frame->lit = lit();
         ctx.frame->cache_view = cache_view();
+        ctx.frame->reflection_path = reflection_path();
+        ctx.frame->trace_view = trace_view();
     }
     for (Feature* f : features) {
         if (f->enabled && (p_scene || !f->scene)) f->build(g);

@@ -30,6 +30,7 @@ struct DebugViewFeature : Feature
     drivers::DeviceDriverVulkan::Image accum;
     std::vector<std::pair<uint64_t, drivers::DeviceDriverVulkan::Image>> accum_retired;
     uint32_t accum_count = 0;
+    uint32_t accum_op = 0;
     float accum_key[28] = {};
     bool accum_active = false;
 

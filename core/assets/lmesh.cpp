@@ -821,6 +821,14 @@ const char* lmesh_validate_proxy(const std::vector<uint32_t>& p_words)
     if (lod && (lod < LMESH_PROXY_HEADER_WORDS || lod >= total)) return "proxy lod out of bounds";
     LMeshProxyHeader high;
     if (const char* why = _validate_proxy_level(p_words.data(), lod ? lod : total, high)) return why;
+    if (high.sdf_offset) {
+        if (high.sdf_offset < LMESH_PROXY_HEADER_WORDS || (uint64_t)high.sdf_offset + LMESH_SDF_HEADER_WORDS > total) return "proxy sdf out of bounds";
+        LMeshSdfHeader sh;
+        std::memcpy(&sh, p_words.data() + high.sdf_offset, sizeof(sh));
+        const uvec3 d = lmesh_sdf_unpack_dims(sh.dims);
+        if (d.x < 2 || d.y < 2 || d.z < 2 || !(sh.voxel > 0.0f) || !(sh.unit > 0.0f)) return "bad proxy sdf";
+        if (sh.data_offset < LMESH_SDF_HEADER_WORDS || (uint64_t)high.sdf_offset + sh.data_offset + (uint64_t)d.x * d.y * d.z > total) return "proxy sdf samples out of bounds";
+    }
     if (!lod) return nullptr;
     LMeshProxyHeader low;
     if (const char* why = _validate_proxy_level(p_words.data() + lod, total - lod, low)) return why;

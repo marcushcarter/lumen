@@ -18,14 +18,19 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 0) uniform texture2D u_textures[];
 layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
+layout(set = 0, binding = 0) uniform texture3D u_textures3d[];
+layout(set = 0, binding = 0) uniform utexture3D u_utextures3d[];
 layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
 layout(set = 0, binding = 1, rgba32f) uniform writeonly image2D u_storage_rgba32f[];
 layout(set = 0, binding = 2) uniform sampler u_samplers[];
+layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
 
 #include "lighting/ss_common.glsl"
 
 #include "lighting/proxy_trace.glsl"
 #include "lighting/terrain_trace.glsl"
+#include "lighting/sdf_trace.glsl"
+#include "lighting/sun_shadow.glsl"
 
 layout(push_constant, scalar) uniform Push {
     CameraBuffer camera;
@@ -39,14 +44,12 @@ layout(push_constant, scalar) uniform Push {
     UintBuffer skinned;
     UintBuffer materials;
     GiCacheBuffer cache;
-    uint depth_index;
+    SdfClipmapBuffer sdf;
+    SunShadowBuffer shadows;
+    uint depth_out;
     uint normal_surface;
-    uint out_slot;
-    uint size_packed;
-    uint half_packed;
     uint frame;
-    uint static_count;
-    uint dynamic_count;
+    uint counts;
     uint albedo_emissive;
     uint motion_position;
 } pc;
@@ -71,8 +74,11 @@ const int SCREEN_HIT = 1;
 const int SCREEN_CONTINUE = 0;
 const uvec2 R2_FIXED = uvec2(3242174889u, 2447445413u);
 const uint SLOT_NONE = 0xFFFFFFFFu;
+const uint GI_SDF_EXTRA_LEVELS = 2u;
 
 uvec2 g_size;
+uint g_depth_index;
+uint g_out_slot;
 uint g_normal_index;
 uint g_surface_index;
 uint g_motion_index;
@@ -91,6 +97,7 @@ struct HitSurface {
 };
 
 ProxyScene g_scene;
+bool g_sdf;
 
 bool terrain_on() {
     return any(notEqual(uvec2(pc.terrain), uvec2(0u)));
@@ -107,7 +114,7 @@ vec3 cosine_dir(vec3 p_n, float p_u, float p_v) {
 
 vec3 depth_position(ivec2 p_pixel, out bool r_valid) {
     const ivec2 c = clamp(p_pixel, ivec2(0), ivec2(g_size) - 1);
-    const float depth = texelFetch(u_textures[pc.depth_index], c, 0).r;
+    const float depth = texelFetch(u_textures[g_depth_index], c, 0).r;
     r_valid = depth != 0.0;
     return gi_pixel_position(pc.camera.inv_view_proj, uvec2(c), g_size, depth);
 }
@@ -128,7 +135,30 @@ vec3 depth_normal(ivec2 p, vec3 p_position, vec3 p_fallback) {
     return dot(n, pc.camera.position.xyz - p_position) < 0.0 ? -n : n;
 }
 
+bool trace_sdf_hit(vec3 p_o, vec3 p_d, float p_max, out HitSurface r_s) {
+    r_s = HitSurface(vec3(0.0), vec3(0.0, 1.0, 0.0), vec3(0.0), 0.0, vec3(0.0));
+    float t;
+    uint level;
+    const bool hit = sdf_march(pc.sdf, p_o, p_d, sdf_voxel_at(pc.sdf, p_o) * SDF_BIAS_VOXELS, p_max, GI_SDF_EXTRA_LEVELS, t, level);
+    float terrain_t;
+    if (terrain_on() && terrain_trace(pc.terrain, p_o, p_d, hit ? t : p_max, terrain_t)) {
+        r_s.position = p_o + p_d * terrain_t;
+        r_s.normal = terrain_normal(pc.terrain, r_s.position);
+        r_s.base = vec3(TERRAIN_ALBEDO);
+        return true;
+    }
+    if (!hit) return false;
+    r_s.position = p_o + p_d * t;
+    r_s.normal = sdf_normal(pc.sdf, level, r_s.position);
+    const SdfSurface ss = sdf_surface(pc.sdf, pc.materials, level, r_s.position);
+    r_s.base = ss.base;
+    r_s.metallic = ss.metallic;
+    r_s.emissive = ss.emissive;
+    return true;
+}
+
 bool trace_hit(vec3 p_o, vec3 p_d, float p_max, out HitSurface r_s) {
+    if (g_sdf) return trace_sdf_hit(p_o, p_d, p_max, r_s);
     r_s = HitSurface(vec3(0.0), vec3(0.0, 1.0, 0.0), vec3(0.0), 0.0, vec3(0.0));
     ProxyHit hit;
     const bool proxy = proxy_trace(g_scene, p_o, p_d, p_max, false, hit);
@@ -151,14 +181,29 @@ bool trace_hit(vec3 p_o, vec3 p_d, float p_max, out HitSurface r_s) {
 }
 
 bool occluded(vec3 p_o, vec3 p_d, float p_max) {
-    ProxyHit hit;
-    if (proxy_trace(g_scene, p_o, p_d, p_max, true, hit)) return true;
+    if (g_sdf) {
+        float t;
+        uint level;
+        if (sdf_trace(pc.sdf, p_o, p_d, sdf_voxel_at(pc.sdf, p_o) * SDF_BIAS_VOXELS, p_max, t, level)) return true;
+    } else {
+        ProxyHit hit;
+        if (proxy_trace(g_scene, p_o, p_d, p_max, true, hit)) return true;
+    }
     float terrain_t;
     return terrain_on() && terrain_trace(pc.terrain, p_o, p_d, p_max, terrain_t);
 }
 
 bool cache_on() {
     return any(notEqual(uvec2(pc.cache), uvec2(0u)));
+}
+
+bool shadows_on() {
+    return any(notEqual(uvec2(pc.shadows), uvec2(0u)));
+}
+
+float hit_sun(vec3 p_p, vec3 p_n, vec3 p_l) {
+    if (shadows_on() && sun_far_covered(pc.shadows, pc.direct_light, p_p)) return sun_far(pc.shadows, pc.direct_light, p_p, p_n, 0u);
+    return occluded(p_p + p_n * HIT_OFFSET, p_l, SHADOW_FAR) ? 0.0 : 1.0;
 }
 
 vec3 hit_radiance(HitSurface p_x) {
@@ -168,7 +213,7 @@ vec3 hit_radiance(HitSurface p_x) {
     if (cache_on() && gi_cache_lookup(pc.cache, p_x.position, p_x.normal, pc.camera.position.xyz, cached)) radiance += min(diffuse, vec3(BOUNCE_ALBEDO_MAX)) * cached.rgb;
     const vec3 l = -pc.direct_light.direction;
     const float n_dot_l = dot(p_x.normal, l);
-    if (n_dot_l > 0.0 && !occluded(p_x.position + p_x.normal * HIT_OFFSET, l, SHADOW_FAR)) radiance += diffuse / PI * pc.direct_light.illuminance * n_dot_l;
+    if (n_dot_l > 0.0) radiance += diffuse / PI * pc.direct_light.illuminance * (n_dot_l * hit_sun(p_x.position, p_x.normal, l));
     return radiance;
 }
 
@@ -194,7 +239,7 @@ int screen_march(vec3 p_origin, vec3 p_dir, float p_max_t, float p_jitter, out i
         const vec2 uv = c.xy / c.w * 0.5 + 0.5;
         if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) break;
         const ivec2 px = ivec2(uv * vec2(full));
-        const float raw = texelFetch(u_textures[pc.depth_index], px, 0).r;
+        const float raw = texelFetch(u_textures[g_depth_index], px, 0).r;
         if (raw != 0.0) {
             const float scene = ss_linear_depth(raw, near, pc.camera.far_z);
             if (c.w > scene) {
@@ -215,7 +260,7 @@ int screen_march(vec3 p_origin, vec3 p_dir, float p_max_t, float p_jitter, out i
 }
 
 vec3 screen_radiance(ivec2 p_hit) {
-    const float d = texelFetch(u_textures[pc.depth_index], p_hit, 0).r;
+    const float d = texelFetch(u_textures[g_depth_index], p_hit, 0).r;
     const vec3 position = gi_pixel_position(pc.camera.inv_view_proj, uvec2(p_hit), g_size, d);
     const vec3 normal = gbuffer_decode_normal(texelFetch(u_textures[g_normal_index], p_hit, 0).rg);
     const vec3 base = srgb_to_linear(texelFetch(u_textures[g_albedo_index], p_hit, 0).rgb);
@@ -238,7 +283,7 @@ vec3 screen_radiance(ivec2 p_hit) {
 void write_position(ivec2 p_t, uvec2 p_half_size) {
     if (any(greaterThanEqual(uvec2(p_t), p_half_size))) return;
     const uvec2 tp = min(uvec2(p_t) * 2u, g_size - 1u);
-    const float d = texelFetch(u_textures[pc.depth_index], ivec2(tp), 0).r;
+    const float d = texelFetch(u_textures[g_depth_index], ivec2(tp), 0).r;
     if (d == 0.0) {
         imageStore(u_storage_rgba32f[g_position_slot], p_t, vec4(0.0));
         return;
@@ -248,21 +293,24 @@ void write_position(ivec2 p_t, uvec2 p_half_size) {
 }
 
 void main() {
-    g_size = uvec2(pc.size_packed & 0xFFFFu, pc.size_packed >> 16u);
+    g_depth_index = pc.depth_out & 0xFFFFu;
+    g_out_slot = pc.depth_out >> 16u;
+    g_size = uvec2(textureSize(u_textures[g_depth_index], 0));
     g_normal_index = pc.normal_surface & 0xFFFFu;
     g_surface_index = pc.normal_surface >> 16u;
     g_motion_index = pc.motion_position & 0xFFFFu;
     g_position_slot = pc.motion_position >> 16u;
     g_albedo_index = pc.albedo_emissive & 0xFFFFu;
     g_emissive_index = pc.albedo_emissive >> 16u;
-    const uvec2 half_size = uvec2(pc.half_packed & 0xFFFFu, pc.half_packed >> 16u);
+    const uvec2 half_size = uvec2(imageSize(u_storage_rgba16f[g_out_slot]));
     const uvec2 cell = gl_GlobalInvocationID.xy;
     if (any(greaterThanEqual(cell * 2u, half_size))) return;
+    g_sdf = sdf_on(pc.sdf);
     g_scene.geometry = pc.geometry;
     g_scene.skinned = pc.skinned;
     g_scene.materials = pc.materials;
-    g_scene.tlas[0] = ProxyTlas(pc.static_nodes, pc.static_instances, pc.static_count);
-    g_scene.tlas[1] = ProxyTlas(pc.dynamic_nodes, pc.dynamic_instances, pc.dynamic_count);
+    g_scene.tlas[0] = ProxyTlas(pc.static_nodes, pc.static_instances, pc.counts & 0xFFFFu);
+    g_scene.tlas[1] = ProxyTlas(pc.dynamic_nodes, pc.dynamic_instances, pc.counts >> 16u);
     const uint phase = gi_hash(cell.x * 73856093u ^ cell.y * 19349663u);
     const uint order = pc.frame + phase;
     const uint pick = order & 3u;
@@ -271,17 +319,17 @@ void main() {
     for (uint k = 0u; k < 4u; k++) {
         const ivec2 t = ivec2(cell * 2u + uvec2(k & 1u, k >> 1u));
         write_position(t, half_size);
-        if (t != h && all(lessThan(uvec2(t), half_size))) imageStore(u_storage_rgba16f[pc.out_slot], t, vec4(0.0));
+        if (t != h && all(lessThan(uvec2(t), half_size))) imageStore(u_storage_rgba16f[g_out_slot], t, vec4(0.0));
     }
     const uint sub = gi_hash(visit ^ phase) & 3u;
     const uvec2 p = min(uvec2(h) * 2u + uvec2(sub & 1u, sub >> 1u), g_size - 1u);
-    const float depth = texelFetch(u_textures[pc.depth_index], ivec2(p), 0).r;
+    const float depth = texelFetch(u_textures[g_depth_index], ivec2(p), 0).r;
     if (depth == 0.0) {
-        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(0.0));
+        imageStore(u_storage_rgba16f[g_out_slot], h, vec4(0.0));
         return;
     }
     if (g_surface_index != SLOT16_NONE && texelFetch(u_textures[g_surface_index], ivec2(p), 0).y >= METALLIC_MAX) {
-        imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(0.0));
+        imageStore(u_storage_rgba16f[g_out_slot], h, vec4(0.0));
         return;
     }
     const vec3 position = gi_pixel_position(pc.camera.inv_view_proj, p, g_size, depth);
@@ -303,12 +351,13 @@ void main() {
     if (g_albedo_index != SLOT16_NONE && screen_march(origin, dir, clamp(view_distance * SCREEN_RANGE_SCALE, SCREEN_RANGE_MIN, SCREEN_RANGE_MAX), jitter, screen_pixel, free_t) == SCREEN_HIT) {
         radiance = screen_radiance(screen_pixel);
     } else {
-        const vec3 resume = origin + dir * free_t;
+        const vec3 world_origin = g_sdf ? position + normal * max(max(RAY_OFFSET_MIN, view_distance * RAY_OFFSET_DISTANCE), sdf_voxel_at(pc.sdf, position) * SDF_BIAS_VOXELS) : origin;
+        const vec3 resume = world_origin + dir * free_t;
         if (trace_hit(resume, dir, RAY_FAR - free_t, x)) radiance = hit_radiance(x);
         else radiance = sky_radiance(dir, pc.direct_light.illuminance, false);
     }
     if (!gi_finite(vec4(radiance, 0.0))) radiance = vec3(0.0);
     radiance = clamp(radiance, vec3(0.0), vec3(RADIANCE_MAX));
     if (cache_on()) gi_cache_insert(pc.cache, position, shading, pc.camera.position.xyz, radiance, pc.frame);
-    imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(radiance, max(view_distance, 1e-3)));
+    imageStore(u_storage_rgba16f[g_out_slot], h, vec4(radiance, max(view_distance, 1e-3)));
 }

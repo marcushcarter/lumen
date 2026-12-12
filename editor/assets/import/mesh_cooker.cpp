@@ -576,9 +576,15 @@ Error MeshCooker::cook_scene(const Job& p_job, const aiScene* p_scene)
         ps.radius = src.bounds_sphere.w;
         if (src.skin_vertices.size() == src.vertices.size()) ps.skin = src.skin_vertices;
         ProxyCooker::Stats stats;
-        proxy = ProxyCooker::cook(ps, stats);
+        const ImportStep proxy_step = step.sub(BUILD_END, PROXY_END);
+        proxy = ProxyCooker::cook(ps, &proxy_step, stats);
+        if (step.cancelled()) return CANCELED;
         if (proxy.empty()) log_write("MeshCooker: %s: no proxy (source tris=%u)", p_job.source.string().c_str(), stats.source_tris);
         else log_write("MeshCooker: %s: proxy tris=%u/%u lod=%u verts=%u nodes=%u depth=%u interior=%u error=%.4f", p_job.source.string().c_str(), stats.tris, stats.source_tris, stats.lod_tris, stats.vertices, stats.nodes, stats.depth, stats.interior, stats.error);
+        if (!proxy.empty()) {
+            if (stats.sdf_words) log_write("MeshCooker: %s: sdf voxel=%.3f dims=%ux%ux%u words=%u remesh tris=%u", p_job.source.string().c_str(), stats.sdf_voxel, stats.sdf_dims.x, stats.sdf_dims.y, stats.sdf_dims.z, stats.sdf_words, stats.remesh_tris);
+            else if (!skinned) log_write("MeshCooker: %s: no sdf", p_job.source.string().c_str());
+        }
     }
 
     LMeshSource out;

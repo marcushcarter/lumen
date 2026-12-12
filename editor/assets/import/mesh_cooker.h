@@ -27,7 +27,8 @@ struct AssimpImportProgress : Assimp::ProgressHandler
 struct MeshCooker
 {
     static constexpr float GATHER_SHARE = 0.1f;
-    static constexpr float BUILD_END = 0.92f;
+    static constexpr float BUILD_END = 0.45f;
+    static constexpr float PROXY_END = 0.97f;
     static constexpr uint32_t MIN_CLUSTER_VERTS = 3;
     static constexpr uint32_t MIN_CLUSTER_TRIS = 1;
     static constexpr uint32_t MIN_GROUP_SIZE = 2;

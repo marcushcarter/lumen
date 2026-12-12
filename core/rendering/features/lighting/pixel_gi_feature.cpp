@@ -1,6 +1,8 @@
 #include <core/rendering/features/lighting/pixel_gi_feature.h>
 #include <core/rendering/features/lighting/trace_scene_feature.h>
 #include <core/rendering/features/lighting/gi_cache_feature.h>
+#include <core/rendering/features/lighting/sdf_feature.h>
+#include <core/rendering/features/lighting/sun_shadow_feature.h>
 #include <core/rendering/frame_data.h>
 #include <algorithm>
 #include <string>
@@ -72,6 +74,7 @@ void PixelGIFeature::_create_passes()
             b.read_buffer("Terrain", COMPUTE, STORAGE_READ);
             b.read_buffer("TerrainHeights", COMPUTE, STORAGE_READ);
         }
+        SdfFeature::read(b);
     };
     pixel_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto* camera = cl.graph->buffer("Camera");
@@ -96,14 +99,12 @@ void PixelGIFeature::_create_passes()
             VkDeviceAddress skinned;
             VkDeviceAddress materials;
             VkDeviceAddress cache;
-            uint32_t depth_index;
+            VkDeviceAddress sdf;
+            VkDeviceAddress shadows;
+            uint32_t depth_out;
             uint32_t normal_surface;
-            uint32_t out_slot;
-            uint32_t size_packed;
-            uint32_t half_packed;
             uint32_t frame;
-            uint32_t static_count;
-            uint32_t dynamic_count;
+            uint32_t counts;
             uint32_t albedo_emissive;
             uint32_t motion_position;
         } pc{};
@@ -118,11 +119,10 @@ void PixelGIFeature::_create_passes()
         pc.direct_light = light->device_address;
         pc.geometry = geometry->device_address;
         pc.terrain = terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0;
-        pc.depth_index = depth->bindless_sampled;
+        pc.depth_out = (depth->bindless_sampled & 0xFFFFu) | (out->bindless_storage << 16);
         uint32_t surface_index = 0xFFFFu;
-        pc.out_slot = out->bindless_storage;
-        pc.size_packed = depth->extent.width | (depth->extent.height << 16);
-        pc.half_packed = out->extent.width | (out->extent.height << 16);
+        pc.sdf = SdfFeature::address(cl);
+        pc.shadows = SunShadowFeature::address(cl);
         pc.frame = cache && cache->running ? cache->frame : frame;
         if (auto* surface = cl.graph->image("G_Surface")) surface_index = surface->bindless_sampled;
         pc.normal_surface = (normal->bindless_sampled & 0xFFFFu) | (surface_index << 16);
@@ -133,12 +133,12 @@ void PixelGIFeature::_create_passes()
         if (trace && s_nodes && s_instances) {
             pc.static_nodes = s_nodes->device_address;
             pc.static_instances = s_instances->device_address;
-            pc.static_count = trace->static_count;
+            pc.counts |= std::min(trace->static_count, 0xFFFFu);
         }
         if (trace && d_nodes && d_instances) {
             pc.dynamic_nodes = d_nodes->device_address;
             pc.dynamic_instances = d_instances->device_address;
-            pc.dynamic_count = trace->dynamic_count;
+            pc.counts |= std::min(trace->dynamic_count, 0xFFFFu) << 16;
             if (auto* skinned = cl.graph->buffer("ProxySkinned")) pc.skinned = skinned->device_address;
         }
         if (auto* materials = cl.graph->buffer("ProxyMaterials")) pc.materials = materials->device_address;

@@ -96,4 +96,15 @@ float sun_visibility(SunShadowBuffer p_s, DirectLightBuffer p_l, vec3 p_world, v
     return vis;
 }
 
+bool sun_far_covered(SunShadowBuffer p_s, DirectLightBuffer p_l, vec3 p_world) {
+    const uint chain[2] = uint[2](SUN_STATIC0, SUN_STATIC1);
+    for (uint i = 0u; i < 2u; i++) {
+        const uint c = chain[i];
+        if (p_s.index[c] == SUN_SHADOW_NONE || p_l.cascade_params[c].z == 0.0) continue;
+        const vec3 s = (p_l.cascade_view_proj[c] * vec4(p_world, 1.0)).xyz;
+        if (max(abs(s.x), abs(s.y)) < 1.0 - SUN_SHADOW_MARGIN && s.z < 1.0) return true;
+    }
+    return false;
+}
+
 #endif

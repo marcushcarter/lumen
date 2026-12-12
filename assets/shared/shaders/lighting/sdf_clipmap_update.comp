@@ -1,0 +1,149 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+
+#include "common/geometry.glsl"
+#include "common/material.glsl"
+#include "lighting/sdf_common.glsl"
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+layout(set = 0, binding = 1, r16f) uniform writeonly image3D u_storage_r16f_3d[];
+layout(set = 0, binding = 1, r32ui) uniform writeonly uimage3D u_storage_r32ui_3d[];
+
+layout(push_constant, scalar) uniform Push {
+    GeometryBuffer geometry;
+    SdfInstanceBuffer instances;
+    UintBuffer list;
+    UintBuffer materials;
+    ivec3 box_min;
+    uint list_first;
+    uvec3 box_size;
+    uint list_count;
+    float voxel;
+    float band;
+    uint distance_slot;
+    uint material_slot;
+    uint resolution;
+} pc;
+
+const uint TILE = 8u;
+const uint GROUP = 64u;
+const uint PER_THREAD = 8u;
+const uint NONE = 0xFFFFFFFFu;
+const uint HEADER_DATA = 5u;
+const uint HEADER_UNIT = 6u;
+const uint SLOT_SHIFT = 16u;
+const float THICKEN_VOXELS = 0.5;
+const float CLIP_THICKEN_VOXELS = 0.5;
+
+shared uint s_list[GROUP];
+shared uint s_count;
+
+float decode_distance(uint p_word, float p_unit) {
+    return float(int(p_word << 16u) >> 16) * p_unit;
+}
+
+float mesh_distance(UintBuffer p_w, uint p_base, vec3 p_local, out uint r_slot, out float r_voxel) {
+    const vec3 origin = uintBitsToFloat(uvec3(p_w.data[p_base], p_w.data[p_base + 1u], p_w.data[p_base + 2u]));
+    const float voxel = uintBitsToFloat(p_w.data[p_base + 3u]);
+    r_voxel = voxel;
+    const uint packed = p_w.data[p_base + 4u];
+    const uvec3 dims = uvec3(packed & 0x3FFu, (packed >> 10u) & 0x3FFu, (packed >> 20u) & 0x3FFu);
+    const uint data = p_base + p_w.data[p_base + HEADER_DATA];
+    const float unit = uintBitsToFloat(p_w.data[p_base + HEADER_UNIT]);
+    const vec3 g = (p_local - origin) / voxel;
+    const vec3 gc = clamp(g, vec3(0.0), vec3(dims - 1u));
+    const float outside = length(g - gc) * voxel;
+    const uvec3 i0 = min(uvec3(gc), dims - 2u);
+    const vec3 t = gc - vec3(i0);
+    const uint sx = dims.x;
+    const uint sxy = dims.x * dims.y;
+    const uint i = data + i0.x + i0.y * sx + i0.z * sxy;
+    const uint w000 = p_w.data[i];
+    const uint w100 = p_w.data[i + 1u];
+    const uint w010 = p_w.data[i + sx];
+    const uint w110 = p_w.data[i + sx + 1u];
+    const uint w001 = p_w.data[i + sxy];
+    const uint w101 = p_w.data[i + sxy + 1u];
+    const uint w011 = p_w.data[i + sxy + sx];
+    const uint w111 = p_w.data[i + sxy + sx + 1u];
+    const float x00 = mix(decode_distance(w000, unit), decode_distance(w100, unit), t.x);
+    const float x10 = mix(decode_distance(w010, unit), decode_distance(w110, unit), t.x);
+    const float x01 = mix(decode_distance(w001, unit), decode_distance(w101, unit), t.x);
+    const float x11 = mix(decode_distance(w011, unit), decode_distance(w111, unit), t.x);
+    const float d = mix(mix(x00, x10, t.y), mix(x01, x11, t.y), t.z);
+    const uvec3 n = i0 + uvec3(greaterThan(t, vec3(0.5)));
+    r_slot = p_w.data[data + n.x + n.y * sx + n.z * sxy] >> SLOT_SHIFT;
+    return outside > 0.0 ? max(outside, d - outside) : d;
+}
+
+float instance_distance(SdfInstance p_inst, vec3 p_world, out uint r_slot) {
+    const vec4 p = vec4(p_world, 1.0);
+    const vec3 local = vec3(dot(p_inst.rows[0], p), dot(p_inst.rows[1], p), dot(p_inst.rows[2], p));
+    UintBuffer words = pc.geometry.proxies;
+    float voxel;
+    const float d = mesh_distance(words, p_inst.sdf, local, r_slot, voxel) * p_inst.scale;
+    return d - max(voxel * p_inst.scale * THICKEN_VOXELS, pc.voxel * CLIP_THICKEN_VOXELS);
+}
+
+uint instance_material(SdfInstance p_inst, uint p_slot) {
+    const uint material = (p_inst.slot_base == 0u || p_slot >= p_inst.slot_count) ? MATERIAL_DEFAULT : slot_material(pc.geometry.slot_table.data[p_inst.slot_base + p_slot]);
+    const uvec3 tint = uvec3(round(unpackUnorm4x8(p_inst.tint).rgb * 15.0));
+    return (material & SDF_MATERIAL_INDEX_MASK) | ((tint.r | (tint.g << 4u) | (tint.b << 8u)) << SDF_MATERIAL_TINT_SHIFT);
+}
+
+void main() {
+    const ivec3 box_max = pc.box_min + ivec3(pc.box_size);
+    const ivec3 tile_min = pc.box_min + ivec3(gl_WorkGroupID) * int(TILE);
+    const ivec3 tile_max = min(tile_min + int(TILE), box_max);
+    const vec3 lo = vec3(tile_min) * pc.voxel - pc.band;
+    const vec3 hi = vec3(tile_max) * pc.voxel + pc.band;
+    const ivec3 first = tile_min + ivec3(gl_LocalInvocationID) * 2;
+
+    float best[PER_THREAD];
+    uint best_material[PER_THREAD];
+    for (uint k = 0u; k < PER_THREAD; k++) {
+        best[k] = pc.band;
+        best_material[k] = NONE;
+    }
+
+    for (uint chunk = 0u; chunk < pc.list_count; chunk += GROUP) {
+        if (gl_LocalInvocationIndex == 0u) s_count = 0u;
+        barrier();
+        const uint li = chunk + gl_LocalInvocationIndex;
+        if (li < pc.list_count) {
+            const uint inst = pc.list.data[pc.list_first + li];
+            const SdfInstance s = pc.instances.data[inst];
+            if (all(lessThanEqual(s.box_min, hi)) && all(greaterThanEqual(s.box_max, lo))) s_list[atomicAdd(s_count, 1u)] = inst;
+        }
+        barrier();
+        const uint count = s_count;
+        for (uint j = 0u; j < count; j++) {
+            const uint inst = s_list[j];
+            const SdfInstance s = pc.instances.data[inst];
+            for (uint k = 0u; k < PER_THREAD; k++) {
+                const ivec3 v = first + ivec3(k & 1u, (k >> 1u) & 1u, k >> 2u);
+                if (any(greaterThanEqual(v, tile_max))) continue;
+                uint slot;
+                const float d = instance_distance(s, (vec3(v) + 0.5) * pc.voxel, slot);
+                if (d < best[k]) {
+                    best[k] = d;
+                    best_material[k] = instance_material(s, slot);
+                }
+            }
+        }
+        barrier();
+    }
+
+    const int n = int(pc.resolution);
+    for (uint k = 0u; k < PER_THREAD; k++) {
+        const ivec3 v = first + ivec3(k & 1u, (k >> 1u) & 1u, k >> 2u);
+        if (any(greaterThanEqual(v, tile_max))) continue;
+        const ivec3 texel = ((v % n) + n) % n;
+        imageStore(u_storage_r16f_3d[pc.distance_slot], texel, vec4(clamp(best[k] / pc.band, -1.0, 1.0)));
+        imageStore(u_storage_r32ui_3d[pc.material_slot], texel, uvec4(best_material[k]));
+    }
+}

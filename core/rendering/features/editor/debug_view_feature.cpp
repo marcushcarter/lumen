@@ -9,12 +9,14 @@
 #include <core/io/embedded_resource.h>
 #include <core/rendering/features/water/water_feature.h>
 #include <core/rendering/features/lighting/trace_scene_feature.h>
+#include <core/rendering/features/lighting/sdf_feature.h>
 #include <cmath>
 #include <cstring>
 
 namespace lumen {
 
 static constexpr uint32_t INVALID_OP = 0xFFFFFFFFu;
+static constexpr uint32_t TRACE_MODE_SDF = 0x100u;
 
 void DebugViewFeature::_create_viewport(RenderGraph::Builder& b, const char* p_size_from)
 {
@@ -139,9 +141,15 @@ void DebugViewFeature::_create_viewport_resolve_pass()
             b.read_buffer("TerrainHeights", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         }
 
-        if (d.inputs & DebugViewInputs::TRACE) {
+        if (d.inputs & (DebugViewInputs::TRACE | DebugViewInputs::SDF)) {
             b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
             b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        }
+        if (d.inputs & DebugViewInputs::SDF) {
+            SdfFeature::read(b);
+            if (b.graph->buffer_resource("ProxyMaterials")) b.read_buffer("ProxyMaterials", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        }
+        if (d.inputs & DebugViewInputs::TRACE) {
             for (const char* name : { "TraceStaticNodes", "TraceStaticInstances", "TraceDynamicNodes", "TraceDynamicInstances", "ProxySkinned", "ProxyMaterials" }) {
                 if (b.graph->buffer_resource(name)) b.read_buffer(name, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
             }
@@ -214,7 +222,10 @@ void DebugViewFeature::_create_viewport_resolve_pass()
         uint32_t gx = (out->extent.width + 7) / 8;
         uint32_t gy = (out->extent.height + 7) / 8;
 
-        if (pc.op == (uint32_t)DebugViewOp::PROXY_TRACE || pc.op == (uint32_t)DebugViewOp::PROXY_LIT || pc.op == (uint32_t)DebugViewOp::PROXY_LIT_ACCUM) {
+        const bool sdf_op = pc.op == (uint32_t)DebugViewOp::SDF_TRACE || pc.op == (uint32_t)DebugViewOp::SDF_LIT || pc.op == (uint32_t)DebugViewOp::SDF_LIT_ACCUM;
+        const bool lit_op = pc.op == (uint32_t)DebugViewOp::PROXY_LIT || pc.op == (uint32_t)DebugViewOp::SDF_LIT;
+        const bool accum_op = pc.op == (uint32_t)DebugViewOp::PROXY_LIT_ACCUM || pc.op == (uint32_t)DebugViewOp::SDF_LIT_ACCUM;
+        if (sdf_op || lit_op || accum_op || pc.op == (uint32_t)DebugViewOp::PROXY_TRACE) {
             auto* s_nodes = cl.graph->buffer("TraceStaticNodes");
             auto* s_instances = cl.graph->buffer("TraceStaticInstances");
             auto* d_nodes = cl.graph->buffer("TraceDynamicNodes");
@@ -230,17 +241,15 @@ void DebugViewFeature::_create_viewport_resolve_pass()
                 VkDeviceAddress materials;
                 VkDeviceAddress light_addr;
                 VkDeviceAddress terrain;
+                VkDeviceAddress sdf;
                 uint32_t static_count;
                 uint32_t dynamic_count;
                 uint32_t out_slot;
-                uint32_t size;
                 uint32_t mode;
                 uint32_t seed;
                 uint32_t depth_index;
-                uint32_t normal_index;
-                uint32_t albedo_index;
-                uint32_t surface_index;
-                uint32_t emissive_index;
+                uint32_t normal_emissive;
+                uint32_t albedo_surface;
                 uint32_t accum_count;
             } trace_pc{};
             static_assert(sizeof(trace_pc) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
@@ -263,9 +272,9 @@ void DebugViewFeature::_create_viewport_resolve_pass()
                 trace_pc.materials = materials->device_address;
             }
             trace_pc.out_slot = pc.out_slot;
-            trace_pc.size = (pc.width & 0xFFFFu) | (pc.height << 16);
             trace_pc.seed = proxy_seed++;
-            if (pc.op == (uint32_t)DebugViewOp::PROXY_LIT || pc.op == (uint32_t)DebugViewOp::PROXY_LIT_ACCUM) {
+            trace_pc.sdf = sdf_op ? SdfFeature::address(cl) : 0;
+            if (lit_op || accum_op) {
                 auto* normal = cl.graph->image("G_Normal");
                 auto* albedo = cl.graph->image("G_Albedo");
                 auto* surface = cl.graph->image("G_Surface");
@@ -273,17 +282,16 @@ void DebugViewFeature::_create_viewport_resolve_pass()
                 if (!normal || !albedo || !surface) return;
                 trace_pc.mode = 1u;
                 trace_pc.depth_index = pc.depth_index;
-                trace_pc.normal_index = normal->bindless_sampled;
-                trace_pc.albedo_index = albedo->bindless_sampled;
-                trace_pc.surface_index = surface->bindless_sampled;
-                trace_pc.emissive_index = emissive ? emissive->bindless_sampled : UINT32_MAX;
-                if (pc.op == (uint32_t)DebugViewOp::PROXY_LIT_ACCUM) {
+                trace_pc.normal_emissive = (normal->bindless_sampled & 0xFFFFu) | ((emissive ? emissive->bindless_sampled : 0xFFFFu) << 16);
+                trace_pc.albedo_surface = (albedo->bindless_sampled & 0xFFFFu) | (surface->bindless_sampled << 16);
+                if (accum_op) {
                     auto* acc = cl.graph->image("ProxyAccum");
                     if (!acc) return;
                     trace_pc.mode = 2u | (acc->bindless_storage << 16);
                     trace_pc.accum_count = accum_count;
                 }
             }
+            if (sdf_op) trace_pc.mode |= TRACE_MODE_SDF;
             cl.dd->command_bind_pipeline(cl.cmd, proxy_trace_pipe);
             cl.dd->command_bind_push_constants(cl.cmd, sizeof(trace_pc), &trace_pc);
             cl.dispatch("Proxy trace", gx, gy);
@@ -445,8 +453,10 @@ void DebugViewFeature::build(RenderGraph& g)
     const DebugView& d = DEBUG_VIEWS[pass_view];
     _accum_collect(g.epoch, false);
     accum_active = false;
-    if (d.op == DebugViewOp::PROXY_LIT_ACCUM && ctx->frame && g.width && g.height) {
+    if ((d.op == DebugViewOp::PROXY_LIT_ACCUM || d.op == DebugViewOp::SDF_LIT_ACCUM) && ctx->frame && g.width && g.height) {
         _accum_fit(g);
+        if (accum_op != (uint32_t)d.op) accum_count = 0;
+        accum_op = (uint32_t)d.op;
         if (accum.image) {
             g.import_image("ProxyAccum", &accum, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, true);
             accum_active = true;

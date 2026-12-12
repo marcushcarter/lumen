@@ -183,10 +183,31 @@ struct LMeshProxyHeader
     uint32_t skin_offset;
     uint32_t refit_offset;
     uint32_t lod_offset;
-    uint32_t _pad[3];
+    uint32_t sdf_offset;
+    uint32_t _pad[2];
 };
 
 static_assert(sizeof(LMeshProxyHeader) == LMESH_PROXY_HEADER_WORDS * 4, "LMeshProxyHeader layout changed");
+
+static constexpr uint32_t LMESH_SDF_HEADER_WORDS = 8;
+static constexpr uint32_t LMESH_SDF_MAX_AXIS = 1023;
+static constexpr uint32_t LMESH_SDF_DISTANCE_MASK = 0xFFFFu;
+static constexpr uint32_t LMESH_SDF_SLOT_SHIFT = 16;
+
+struct LMeshSdfHeader
+{
+    vec3 origin;
+    float voxel;
+    uint32_t dims;
+    uint32_t data_offset;
+    float unit;
+    uint32_t _pad;
+};
+
+static_assert(sizeof(LMeshSdfHeader) == LMESH_SDF_HEADER_WORDS * 4, "LMeshSdfHeader must match the GPU mesh SDF header");
+
+constexpr uint32_t lmesh_sdf_pack_dims(uvec3 p_d) { return p_d.x | (p_d.y << 10) | (p_d.z << 20); }
+constexpr uvec3 lmesh_sdf_unpack_dims(uint32_t p_v) { return uvec3(p_v & 0x3FFu, (p_v >> 10) & 0x3FFu, (p_v >> 20) & 0x3FFu); }
 
 struct LMeshProxyNode
 {

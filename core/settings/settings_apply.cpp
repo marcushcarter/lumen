@@ -36,6 +36,7 @@ void settings_apply_view(const UserSettings& p_settings, RenderView& r_view)
     r_view.lod_bias = LOD_BIAS[std::clamp(p_settings.model_quality, 0, (int)std::size(LOD_BIAS) - 1)];
 
     r_view.contrast = 1.0f + ((float)p_settings.contrast - 50.0f) / 100.0f;
+    r_view.ray_tracing = p_settings.ray_tracing != 0;
 
     struct ShadowTier {
         uint32_t cascade[SUN_CASCADE_COUNT];

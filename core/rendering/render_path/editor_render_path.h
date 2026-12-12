@@ -34,6 +34,20 @@ struct EditorRenderPath : SceneRenderPath
         if (d.inputs & DebugViewInputs::GI_CACHE_FRAME_SAMPLES) return 4;
         return 0;
     }
+    bool reflection_path() const override {
+        if (!debug.enabled) return false;
+        const DebugView& d = DEBUG_VIEWS[debug.view < (uint32_t)DEBUG_VIEW_COUNT ? debug.view : 0];
+        return d.inputs & DebugViewInputs::REFLECTION_PATH;
+    }
+
+    uint32_t trace_view() const override {
+        if (!debug.enabled) return 0;
+        const DebugView& d = DEBUG_VIEWS[debug.view < (uint32_t)DEBUG_VIEW_COUNT ? debug.view : 0];
+        if (d.inputs & DebugViewInputs::TRACE) return TRACE_VIEW_PROXY;
+        if (d.inputs & DebugViewInputs::SDF) return TRACE_VIEW_SDF;
+        return 0;
+    }
+
     void _register_features() override {
         SceneRenderPath::_register_features();
         ui.viewport = "Viewport";

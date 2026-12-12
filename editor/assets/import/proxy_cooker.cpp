@@ -1,9 +1,12 @@
 #include <editor/assets/import/proxy_cooker.h>
+#include <editor/assets/import/sdf_cooker.h>
+#include <editor/assets/import/asset_import_tracker.h>
 #include <core/assets/lmesh.h>
 #include <meshoptimizer.h>
 #include <algorithm>
 #include <iterator>
 #include <cfloat>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 
@@ -447,27 +450,183 @@ static std::vector<uint32_t> _build_level(const std::vector<ProxyWeldKey>& welde
     return words;
 }
 
-std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, Stats& r_stats)
+static i16vec2 _oct_encode(vec3 n)
+{
+    const float s = std::abs(n.x) + std::abs(n.y) + std::abs(n.z);
+    if (s > 0.0f) n /= s;
+    vec2 e = vec2(n.x, n.y);
+    if (n.z < 0.0f) e = (1.0f - glm::abs(vec2(e.y, e.x))) * vec2(e.x >= 0.0f ? 1.0f : -1.0f, e.y >= 0.0f ? 1.0f : -1.0f);
+    e = glm::clamp(e, -1.0f, 1.0f);
+    return i16vec2((int16_t)glm::round(e.x * 32767.0f), (int16_t)glm::round(e.y * 32767.0f));
+}
+
+static bool _remesh(const SdfCooker::Field& p_field, float p_cell, float p_radius, ProxyCooker::Source& r_out)
+{
+    const uint32_t stride = std::max(1u, (uint32_t)std::lround(p_cell / p_field.voxel));
+    const uvec3 n = (p_field.dims - 1u) / stride + 1u;
+    if (n.x < 2 || n.y < 2 || n.z < 2) return false;
+    const float cell = p_field.voxel * (float)stride;
+    const float iso = cell * ProxyCooker::REMESH_ISO_CELLS;
+    const size_t fx = p_field.dims.x;
+    const size_t fxy = (size_t)p_field.dims.x * p_field.dims.y;
+    auto sample = [&](uvec3 p_g) { return (size_t)p_g.x * stride + (size_t)p_g.y * stride * fx + (size_t)p_g.z * stride * fxy; };
+    auto value = [&](uvec3 p_g) { return p_field.dist[sample(p_g)] - iso; };
+    auto position = [&](uvec3 p_g) { return p_field.origin + vec3(p_g) * cell; };
+    auto plane = [&](uvec3 p_g, vec3& r_n, vec3& r_point) {
+        const size_t i = sample(p_g);
+        const vec3 p = position(p_g);
+        const vec3 q = p_field.closest[i];
+        vec3 f = p_field.face_normal[i];
+        const float side = dot(p - q, f);
+        if (side < 0.0f) f = -f;
+        if (p_field.dist[i] < 0.0f) f = -f;
+        r_n = f;
+        r_point = q + f * iso;
+    };
+    const uvec3 cells = n - 1u;
+    std::vector<int32_t> cell_vertex((size_t)cells.x * cells.y * cells.z, -1);
+    auto cell_index = [&](uvec3 p_c) { return (size_t)p_c.x + (size_t)p_c.y * cells.x + (size_t)p_c.z * cells.x * cells.y; };
+    static const uvec3 CORNER[8] = { {0,0,0}, {1,0,0}, {0,1,0}, {1,1,0}, {0,0,1}, {1,0,1}, {0,1,1}, {1,1,1} };
+    static const uint32_t EDGE[12][2] = { {0,1}, {2,3}, {4,5}, {6,7}, {0,2}, {1,3}, {4,6}, {5,7}, {0,4}, {1,5}, {2,6}, {3,7} };
+    r_out = {};
+    uvec3 c;
+    for (c.z = 0; c.z < cells.z; c.z++) {
+        for (c.y = 0; c.y < cells.y; c.y++) {
+            for (c.x = 0; c.x < cells.x; c.x++) {
+                float v[8];
+                uint32_t inside = 0;
+                for (uint32_t k = 0; k < 8; k++) {
+                    v[k] = value(c + CORNER[k]);
+                    if (v[k] < 0.0f) inside++;
+                }
+                if (inside == 0 || inside == 8) continue;
+                mat3 ata(0.0f);
+                vec3 atb(0.0f);
+                vec3 mass(0.0f);
+                uint32_t count = 0;
+                for (const auto& e : EDGE) {
+                    const float a = v[e[0]], b = v[e[1]];
+                    if ((a < 0.0f) == (b < 0.0f)) continue;
+                    mass += glm::mix(position(c + CORNER[e[0]]), position(c + CORNER[e[1]]), a / (a - b));
+                    count++;
+                    for (uint32_t k = 0; k < 2; k++) {
+                        vec3 pn, pp;
+                        plane(c + CORNER[e[k]], pn, pp);
+                        ata += glm::outerProduct(pn, pn);
+                        atb += pn * dot(pn, pp);
+                    }
+                }
+                mass /= (float)count;
+                const float bias = ProxyCooker::REMESH_QEF_BIAS * (float)(count * 2);
+                const mat3 m = ata + mat3(bias);
+                vec3 x = mass;
+                if (std::abs(glm::determinant(m)) > 1e-12f) x = glm::inverse(m) * (atb + mass * bias);
+                const vec3 lo = position(c), hi = position(c + 1u);
+                if (!std::isfinite(x.x) || !std::isfinite(x.y) || !std::isfinite(x.z)) x = mass;
+                x = glm::clamp(x, lo, hi);
+                const uvec3 g = glm::min(uvec3(glm::round((x - p_field.origin) / p_field.voxel)), p_field.dims - 1u);
+                cell_vertex[cell_index(c)] = (int32_t)r_out.positions.size();
+                r_out.positions.push_back(x);
+                r_out.vertex_slots.push_back(p_field.slots[g.x + g.y * fx + g.z * fxy]);
+            }
+        }
+    }
+    if (r_out.positions.empty()) return false;
+    std::vector<vec3> normals(r_out.positions.size(), vec3(0.0f));
+    auto emit = [&](int32_t a, int32_t b, int32_t d, const vec3& p_out) {
+        vec3 fn = cross(r_out.positions[b] - r_out.positions[a], r_out.positions[d] - r_out.positions[a]);
+        if (dot(fn, p_out) < 0.0f) {
+            std::swap(b, d);
+            fn = -fn;
+        }
+        r_out.indices.insert(r_out.indices.end(), { (uint32_t)a, (uint32_t)b, (uint32_t)d });
+        normals[a] += fn;
+        normals[b] += fn;
+        normals[d] += fn;
+    };
+    for (uint32_t axis = 0; axis < 3; axis++) {
+        const uint32_t u = (axis + 1) % 3, w = (axis + 2) % 3;
+        uvec3 p;
+        for (p.z = 0; p.z < n.z; p.z++) {
+            for (p.y = 0; p.y < n.y; p.y++) {
+                for (p.x = 0; p.x < n.x; p.x++) {
+                    if (p[axis] + 1 >= n[axis] || p[u] == 0 || p[w] == 0 || p[u] >= cells[u] || p[w] >= cells[w]) continue;
+                    uvec3 q = p;
+                    q[axis] += 1;
+                    const float a = value(p);
+                    const float b = value(q);
+                    if ((a < 0.0f) == (b < 0.0f)) continue;
+                    uvec3 c0 = p, c1 = p, c3 = p;
+                    c0[u] -= 1; c0[w] -= 1;
+                    c1[w] -= 1;
+                    c3[u] -= 1;
+                    const int32_t i0 = cell_vertex[cell_index(c0)];
+                    const int32_t i1 = cell_vertex[cell_index(c1)];
+                    const int32_t i2 = cell_vertex[cell_index(p)];
+                    const int32_t i3 = cell_vertex[cell_index(c3)];
+                    if (i0 < 0 || i1 < 0 || i2 < 0 || i3 < 0) continue;
+                    vec3 out(0.0f);
+                    out[axis] = b > a ? 1.0f : -1.0f;
+                    emit(i0, i1, i2, out);
+                    emit(i0, i2, i3, out);
+                }
+            }
+        }
+    }
+    if (r_out.indices.empty()) return false;
+    r_out.normals.resize(normals.size());
+    for (size_t i = 0; i < normals.size(); i++) {
+        const float len = glm::length(normals[i]);
+        r_out.normals[i] = _oct_encode(len > 0.0f ? normals[i] / len : vec3(0.0f, 1.0f, 0.0f));
+    }
+    r_out.radius = p_radius;
+    return true;
+}
+
+std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, const ImportStep* p_step, Stats& r_stats)
 {
     r_stats = {};
-    const size_t index_count = p_src.indices.size() - p_src.indices.size() % 3;
-    if (index_count == 0 || p_src.positions.empty()) return {};
+    const bool skinned_input = !p_src.skin.empty() && p_src.skin.size() == p_src.positions.size();
+    std::vector<uint32_t> sdf_words;
+    Source remeshed;
+    const Source* chosen = &p_src;
+    if (!skinned_input) {
+        const ImportStep sdf_step = p_step ? p_step->sub(0.0f, SHARE_SDF) : ImportStep{};
+        SdfCooker::Stats sdf_stats;
+        SdfCooker::Field field;
+        sdf_words = SdfCooker::bake(p_src.positions, p_src.vertex_slots, p_src.indices, p_step ? &sdf_step : nullptr, sdf_stats, p_src.radius >= REMESH_MIN_RADIUS ? &field : nullptr);
+        if (p_step && p_step->cancelled()) return {};
+        if (!sdf_words.empty()) {
+            r_stats.sdf_voxel = sdf_stats.voxel;
+            r_stats.sdf_dims = sdf_stats.dims;
+            r_stats.sdf_words = sdf_stats.words;
+        }
+        if (!field.dist.empty() && _remesh(field, std::max(field.voxel, p_src.radius * REMESH_CELL_RELATIVE), p_src.radius, remeshed)) {
+            chosen = &remeshed;
+            r_stats.remesh_tris = (uint32_t)(remeshed.indices.size() / 3);
+        }
+    }
+    const Source& src = *chosen;
+    const float share_base = skinned_input ? 0.0f : SHARE_SDF;
+    auto report = [&](float p_t) { if (p_step) p_step->report(share_base + (1.0f - share_base) * p_t); };
+    const size_t index_count = src.indices.size() - src.indices.size() % 3;
+    if (index_count == 0 || src.positions.empty()) return {};
     r_stats.source_tris = (uint32_t)(index_count / 3);
 
-    const size_t vertex_count = p_src.positions.size();
+    const size_t vertex_count = src.positions.size();
     std::vector<ProxyWeldKey> keys(vertex_count);
-    const bool skinned = p_src.skin.size() == vertex_count;
+    const bool skinned = src.skin.size() == vertex_count;
     for (size_t v = 0; v < vertex_count; v++) {
-        const SkinVertex sv = skinned ? p_src.skin[v] : SkinVertex{ u8vec4(0), u8vec4(0) };
-        keys[v] = { p_src.positions[v], p_src.normals[v], std::min<uint32_t>(p_src.vertex_slots[v], LMESH_PROXY_MAX_SLOTS), sv.joints, sv.weights };
+        const SkinVertex sv = skinned ? src.skin[v] : SkinVertex{ u8vec4(0), u8vec4(0) };
+        keys[v] = { src.positions[v], src.normals[v], std::min<uint32_t>(src.vertex_slots[v], LMESH_PROXY_MAX_SLOTS), sv.joints, sv.weights };
     }
 
     std::vector<uint32_t> remap(vertex_count);
-    const size_t welded_count = meshopt_generateVertexRemap(remap.data(), p_src.indices.data(), index_count, keys.data(), vertex_count, sizeof(ProxyWeldKey));
+    const size_t welded_count = meshopt_generateVertexRemap(remap.data(), src.indices.data(), index_count, keys.data(), vertex_count, sizeof(ProxyWeldKey));
     std::vector<ProxyWeldKey> welded(welded_count);
     meshopt_remapVertexBuffer(welded.data(), keys.data(), vertex_count, sizeof(ProxyWeldKey), remap.data());
     std::vector<uint32_t> indices(index_count);
-    meshopt_remapIndexBuffer(indices.data(), p_src.indices.data(), index_count, remap.data());
+    meshopt_remapIndexBuffer(indices.data(), src.indices.data(), index_count, remap.data());
 
     std::vector<vec3> positions(welded_count), normals(welded_count);
     for (size_t v = 0; v < welded_count; v++) {
@@ -476,18 +635,30 @@ std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, Stats& r_stats)
     }
 
     const float weights[3] = { NORMAL_WEIGHT, NORMAL_WEIGHT, NORMAL_WEIGHT };
-    const float error_limit = std::max(p_src.radius, 1e-4f) * ERROR_RELATIVE;
-    const uint32_t target = budget(p_src.radius);
+    const float error_limit = std::max(src.radius, 1e-4f) * ERROR_RELATIVE;
+    const uint32_t target = budget(src.radius);
     const uint32_t hard = target * HARD_CAP_SCALE;
     std::vector<uint32_t> simplified(index_count);
     float error = 0.0f;
-    const unsigned int flags = meshopt_SimplifyErrorAbsolute | meshopt_SimplifyLockBorder;
+    const unsigned int flags = meshopt_SimplifyErrorAbsolute | meshopt_SimplifyLockBorder | meshopt_SimplifyPrune;
     size_t n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)MIN_TRIS * 3, error_limit, flags, &error);
     if (n / 3 > target) n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)target * 3, error_limit * CAP_ERROR_SCALE, flags, &error);
-    if (n / 3 > hard) n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)hard * 3, FLT_MAX, meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPrune, &error);
-    if (n / 3 > hard || (n < 3 && index_count / 3 > hard)) {
+    std::vector<uint8_t> seen;
+    auto too_big = [&](size_t p_n) {
+        if (p_n / 3 > hard) return true;
+        seen.assign(welded_count, 0);
+        uint32_t verts = 0;
+        for (size_t i = 0; i < p_n; i++) {
+            if (!seen[simplified[i]]) { seen[simplified[i]] = 1; verts++; }
+        }
+        return verts > LMESH_PROXY_MAX_VERTS;
+    };
+    for (float scale = PRUNE_ERROR_START; too_big(n) && scale <= PRUNE_ERROR_MAX; scale *= PRUNE_ERROR_GROWTH) {
+        n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)hard * 3, std::max(src.radius, 1e-4f) * scale, meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPrune, &error);
+    }
+    if (too_big(n) || (n < 3 && index_count / 3 > hard)) {
         n = meshopt_simplifySloppy(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), nullptr, (size_t)target * 3, FLT_MAX, &error);
-        error *= std::max(p_src.radius, 1e-4f);
+        error *= std::max(src.radius, 1e-4f);
     }
     if (n < 3) {
         if (index_count / 3 > hard) return {};
@@ -496,8 +667,9 @@ std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, Stats& r_stats)
         error = 0.0f;
     }
     simplified.resize(n);
+    report(SHARE_SIMPLIFY);
 
-    if (p_src.radius <= INTERIOR_MAX_RADIUS) {
+    if (src.radius <= INTERIOR_MAX_RADIUS) {
         const uint32_t count = (uint32_t)(simplified.size() / 3);
         std::vector<ProxyBuildTri> probe(count);
         std::vector<vec3> corners((size_t)count * 3);
@@ -507,7 +679,7 @@ std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, Stats& r_stats)
             probe[t].max = glm::max(corners[t * 3], glm::max(corners[t * 3 + 1], corners[t * 3 + 2]));
             probe[t].center = (probe[t].min + probe[t].max) * 0.5f;
         }
-        const std::vector<bool> visible = _visible_tris(probe, corners, p_src.radius);
+        const std::vector<bool> visible = _visible_tris(probe, corners, src.radius);
         std::vector<uint32_t> kept;
         kept.reserve(simplified.size());
         for (uint32_t t = 0; t < count; t++) {
@@ -521,11 +693,12 @@ std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, Stats& r_stats)
 
     std::vector<uint32_t> words = _build_level(welded, positions, simplified, skinned, r_stats);
     if (words.empty()) return {};
+    report(SHARE_BUILD);
 
     const uint32_t high_tris = (uint32_t)(simplified.size() / 3);
     if (high_tris >= LOD_MIN_TRIS) {
         const uint32_t lod_target = std::max(MIN_TRIS, high_tris / LOD_RATIO);
-        const float lod_error = std::max(p_src.radius, 1e-4f) * LOD_ERROR_RELATIVE;
+        const float lod_error = std::max(src.radius, 1e-4f) * LOD_ERROR_RELATIVE;
         std::vector<uint32_t> low(simplified.size());
         float low_error = 0.0f;
         size_t ln = meshopt_simplifyWithAttributes(low.data(), simplified.data(), simplified.size(), &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)lod_target * 3, lod_error, flags | meshopt_SimplifySparse, &low_error);
@@ -542,6 +715,11 @@ std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, Stats& r_stats)
             }
         }
     }
+    if (!sdf_words.empty()) {
+        words[offsetof(LMeshProxyHeader, sdf_offset) / sizeof(uint32_t)] = (uint32_t)words.size();
+        words.insert(words.end(), sdf_words.begin(), sdf_words.end());
+    }
+    report(1.0f);
     r_stats.error = error;
     return words;
 }

@@ -25,9 +25,9 @@ layout(push_constant, scalar) uniform Push {
     uint steps;
 } pc;
 
-const float AO_RADIUS = 1.0;
+const float AO_RADIUS = 2.0;
 const float AO_FALLOFF = 0.6;
-const float AO_POWER = 2.2;
+const float AO_POWER = 3.5;
 const float AO_MIN_PIXELS = 2.0;
 const float AO_MAX_PIXELS = 96.0;
 const float HALF_PI = SS_PI * 0.5;

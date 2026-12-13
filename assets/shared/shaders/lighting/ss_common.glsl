@@ -10,7 +10,11 @@ const float SS_SAME_NORMAL = 0.85;
 const float SS_PI = 3.14159265359;
 
 const float SS_RF_ROUGH_MAX = 0.5;
+#ifdef SS_RF_QUARTER
+const int SS_SCALE = 4;
+#else
 const int SS_SCALE = 2;
+#endif
 const float SS_RF_DIELECTRIC_ROUGH = 0.3;
 const float SS_RF_FADE = 0.75;
 const float SS_SKIPPED = -1.0;
@@ -49,9 +53,13 @@ float ss_guide_roughness(float p_w) {
     return fract(p_w);
 }
 
-ivec2 ss_guide_pixel(ivec2 p_h, float p_w, ivec2 p_full) {
+ivec2 ss_guide_pixel_scaled(ivec2 p_h, float p_w, ivec2 p_full, int p_scale) {
     const uint cell = uint(p_w) & 3u;
-    return min(p_h * SS_SCALE + ivec2(cell & 1u, cell >> 1u) * (SS_SCALE - 1), p_full - 1);
+    return min(p_h * p_scale + ivec2(cell & 1u, cell >> 1u) * (p_scale - 1), p_full - 1);
+}
+
+ivec2 ss_guide_pixel(ivec2 p_h, float p_w, ivec2 p_full) {
+    return ss_guide_pixel_scaled(p_h, p_w, p_full, SS_SCALE);
 }
 
 bool ss_finite(vec4 p_v) {

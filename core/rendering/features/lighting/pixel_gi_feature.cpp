@@ -16,9 +16,11 @@ static constexpr const char* HISTORY_NAMES[2] = { "GI_History", "GI_HistoryPrev"
 static constexpr const char* POSITION_NAMES[2] = { "GI_Position", "GI_PositionPrev" };
 static constexpr const char* FILTER_TEMP[3] = { "GI_FilterA", "GI_FilterB", "GI_FilterC" };
 static constexpr const char* RAW_NAME = "GI_Raw";
+static constexpr const char* GATHER_NAME = "GI_Gather";
+static constexpr const char* TILES_NAME = "GiTiles";
 static constexpr const char* OUT_NAME = "Diffuse_GI";
 static constexpr const char* CACHE_NAME = "GiCache";
-static constexpr uint32_t FILTER_STEPS[4][4] = { { 4, 0, 0, 0 }, { 1, 3, 0, 0 }, { 1, 2, 4, 0 }, { 1, 2, 4, 8 } };
+static constexpr uint32_t FILTER_STEPS[4][4] = { { 1, 0, 0, 0 }, { 1, 3, 0, 0 }, { 1, 2, 4, 0 }, { 1, 2, 4, 8 } };
 
 static const char* _filter_in(uint32_t p_pass)
 {
@@ -51,7 +53,9 @@ void PixelGIFeature::_create_passes()
     pixel_pass.name = "GiPixelRays";
     pixel_pass.category = PASS_CATEGORY_GI;
     pixel_pass.setup = [this](RenderGraph::Builder& b) {
-        b.create_image(RAW_NAME, _half_image(RAW_NAME));
+        drivers::DeviceDriverVulkan::ImageCreateInfo raw_ci = _half_image(RAW_NAME);
+        raw_ci.format = VK_FORMAT_R32G32B32A32_SFLOAT;
+        b.create_image(RAW_NAME, raw_ci);
         b.write_image(RAW_NAME, VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         b.write_image(POSITION_NAMES[0], VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         _read_image(b, "G_Depth");
@@ -149,16 +153,75 @@ void PixelGIFeature::_create_passes()
         cl.dispatch("GI pixel rays", (out->extent.width + 15) / 16, (out->extent.height + 15) / 16);
     };
 
+    tile_pass.name = "GiTileFit";
+    tile_pass.category = PASS_CATEGORY_GI;
+    tile_pass.setup = [](RenderGraph::Builder& b) {
+        for (const char* name : { RAW_NAME, POSITION_NAMES[0] }) _read_image(b, name);
+        b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+        b.write_buffer(TILES_NAME, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    };
+    tile_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* raw = cl.graph->image(RAW_NAME);
+        auto* guide = cl.graph->image(POSITION_NAMES[0]);
+        auto* depth = cl.graph->image("G_Depth");
+        auto* camera = cl.graph->buffer("Camera");
+        if (!raw || !guide || !depth || !camera || !tiles.buffer) return;
+        struct Push {
+            VkDeviceAddress camera;
+            VkDeviceAddress cur;
+            VkDeviceAddress prev;
+            uint32_t raw_index;
+            uint32_t position_index;
+            uint32_t tiles[2];
+            uint32_t half_size[2];
+            uint32_t full_size[2];
+            uint32_t prev_valid;
+            float decay;
+        } pc{ camera->device_address, tile_address(parity), tile_address(parity ^ 1u), raw->bindless_sampled, guide->bindless_sampled, { tiles_x, tiles_y }, { std::min(raw->extent.width, guide->extent.width), std::min(raw->extent.height, guide->extent.height) }, { depth->extent.width, depth->extent.height }, valid ? 1u : 0u, TILE_DECAY };
+        static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
+        cl.dd->command_bind_pipeline(cl.cmd, tile_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("GI tile fit", tiles_x, tiles_y);
+    };
+
+    gather_pass.name = "GiGather";
+    gather_pass.category = PASS_CATEGORY_GI;
+    gather_pass.setup = [](RenderGraph::Builder& b) {
+        b.create_image(GATHER_NAME, _half_image(GATHER_NAME));
+        _read_image(b, POSITION_NAMES[0]);
+        b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+        b.read_buffer(TILES_NAME, COMPUTE, STORAGE_READ);
+        b.write_image(GATHER_NAME, VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    };
+    gather_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* guide = cl.graph->image(POSITION_NAMES[0]);
+        auto* out = cl.graph->image(GATHER_NAME);
+        auto* camera = cl.graph->buffer("Camera");
+        if (!guide || !out || !camera || !tiles.buffer) return;
+        struct Push {
+            VkDeviceAddress camera;
+            VkDeviceAddress tiles_buf;
+            uint32_t position_index;
+            uint32_t out_slot;
+            uint32_t tiles[2];
+            uint32_t half_size[2];
+        } pc{ camera->device_address, tile_address(parity), guide->bindless_sampled, out->bindless_storage, { tiles_x, tiles_y }, { std::min(guide->extent.width, out->extent.width), std::min(guide->extent.height, out->extent.height) } };
+        static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
+        cl.dd->command_bind_pipeline(cl.cmd, gather_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("GI gather", (pc.half_size[0] + 7) / 8, (pc.half_size[1] + 7) / 8);
+    };
+
     temporal_pass.name = "GiTemporal";
     temporal_pass.category = PASS_CATEGORY_GI;
     temporal_pass.setup = [](RenderGraph::Builder& b) {
-        for (const char* name : { RAW_NAME, "G_Motion", HISTORY_NAMES[1], POSITION_NAMES[0], POSITION_NAMES[1] }) _read_image(b, name);
+        for (const char* name : { GATHER_NAME, "G_Motion", HISTORY_NAMES[1], POSITION_NAMES[0], POSITION_NAMES[1] }) _read_image(b, name);
         if (b.graph->buffer_resource(CACHE_NAME)) b.read_buffer(CACHE_NAME, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.write_image(HISTORY_NAMES[0], VK_IMAGE_LAYOUT_GENERAL, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     temporal_pass.execute = [this](RenderGraph::CommandList& cl) {
-        auto* raw = cl.graph->image(RAW_NAME);
+        auto* raw = cl.graph->image(GATHER_NAME);
         auto* depth = cl.graph->image("G_Depth");
         auto* motion = cl.graph->image("G_Motion");
         auto* prev_history = cl.graph->image(HISTORY_NAMES[1]);
@@ -232,6 +295,8 @@ Error PixelGIFeature::create_resources()
 Error PixelGIFeature::create_pipelines()
 {
     pixel_pipe = _compute_pipeline(L"SHADERS_LIGHTING_GI_PIXEL_COMP", "lighting/gi_pixel.comp");
+    tile_pipe = _compute_pipeline(L"SHADERS_LIGHTING_GI_TILE_FIT_COMP", "lighting/gi_tile_fit.comp");
+    gather_pipe = _compute_pipeline(L"SHADERS_LIGHTING_GI_GATHER_COMP", "lighting/gi_gather.comp");
     temporal_pipe = _compute_pipeline(L"SHADERS_LIGHTING_GI_TEMPORAL_COMP", "lighting/gi_temporal.comp");
     filter_pipe = _compute_pipeline(L"SHADERS_LIGHTING_GI_FILTER_COMP", "lighting/gi_filter.comp");
     return Error::OK;
@@ -239,11 +304,14 @@ Error PixelGIFeature::create_pipelines()
 
 void PixelGIFeature::destroy_resources()
 {
-    for (drivers::DeviceDriverVulkan::Pipeline* p : { &pixel_pipe, &temporal_pipe, &filter_pipe }) {
+    for (drivers::DeviceDriverVulkan::Pipeline* p : { &pixel_pipe, &tile_pipe, &gather_pipe, &temporal_pipe, &filter_pipe }) {
         if (p->pipeline) ctx->dd->pipeline_free(*p);
         *p = {};
     }
     _collect(0, true);
+    if (tiles.buffer) ctx->dd->buffer_free(tiles);
+    tiles = {};
+    tiles_x = tiles_y = 0;
     for (uint32_t i = 0; i < 2; i++) {
         for (drivers::DeviceDriverVulkan::Image* img : { &history[i], &position[i] }) {
             if (img->image) ctx->dd->image_free(*img);
@@ -256,9 +324,10 @@ void PixelGIFeature::destroy_resources()
 void PixelGIFeature::build(RenderGraph& g)
 {
     running = false;
+    tiles_ready = false;
     const FrameData* f = ctx->frame;
     if (!f || !f->lit || f->dev || g.width == 0 || g.height == 0) return;
-    if (!pixel_pipe.pipeline || !temporal_pipe.pipeline || !filter_pipe.pipeline) return;
+    if (!pixel_pipe.pipeline || !tile_pipe.pipeline || !gather_pipe.pipeline || !temporal_pipe.pipeline || !filter_pipe.pipeline) return;
     for (const char* name : { "G_Depth", "G_Normal", "G_Motion" }) {
         if (!g.image_resource(name)) return;
     }
@@ -267,7 +336,7 @@ void PixelGIFeature::build(RenderGraph& g)
     }
     _collect(g.epoch, false);
     _histories_fit(g);
-    if (!history[0].image || !position[0].image) return;
+    if (!history[0].image || !position[0].image || !tiles.buffer) return;
     frame++;
     valid = written;
     written = false;
@@ -277,6 +346,7 @@ void PixelGIFeature::build(RenderGraph& g)
         g.import_image(HISTORY_NAMES[i], &history[slot], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
         g.import_image(POSITION_NAMES[i], &position[slot], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
     }
+    g.import_buffer(TILES_NAME, &tiles, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     g.add(&pixel_pass);
     running = true;
 }
@@ -284,6 +354,9 @@ void PixelGIFeature::build(RenderGraph& g)
 void PixelGIFeature::build_denoise(RenderGraph& g)
 {
     if (!running) return;
+    g.add(&tile_pass);
+    g.add(&gather_pass);
+    tiles_ready = true;
     g.add(&temporal_pass);
     filter_active = std::clamp(filter_count, 1u, FILTER_PASSES);
     for (uint32_t i = 0; i < filter_active; i++) g.add(&filter_passes[i]);
@@ -300,7 +373,19 @@ void PixelGIFeature::_histories_fit(RenderGraph& g)
 {
     const uint32_t w = (g.width + 1) / 2;
     const uint32_t h = (g.height + 1) / 2;
-    if (history[0].image && history[0].extent.width == w && history[0].extent.height == h) return;
+    const uint32_t tx = (w + TILE_HALF - 1) / TILE_HALF;
+    const uint32_t ty = (h + TILE_HALF - 1) / TILE_HALF;
+    if (history[0].image && history[0].extent.width == w && history[0].extent.height == h && tiles.buffer && tiles_x == tx && tiles_y == ty) return;
+    if (tiles.buffer) retired_buffers.emplace_back(g.epoch, std::move(tiles));
+    tiles = {};
+    tiles_x = tx;
+    tiles_y = ty;
+    drivers::DeviceDriverVulkan::BufferCreateInfo tci{};
+    tci.size = 2 * tile_half_bytes();
+    tci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    tci.device_local = true;
+    tci.name = TILES_NAME;
+    tiles = ctx->dd->buffer_create(tci);
     auto make = [&](drivers::DeviceDriverVulkan::Image& r_img, const char* p_name, VkFormat p_format) {
         if (r_img.image) retired.emplace_back(g.epoch, std::move(r_img));
         r_img = {};
@@ -323,6 +408,15 @@ void PixelGIFeature::_histories_fit(RenderGraph& g)
 
 void PixelGIFeature::_collect(uint64_t p_epoch, bool p_all)
 {
+    for (size_t i = 0; i < retired_buffers.size();) {
+        if (p_all || p_epoch >= retired_buffers[i].first + ctx->graph->frame_count) {
+            ctx->dd->buffer_free(retired_buffers[i].second);
+            retired_buffers[i] = std::move(retired_buffers.back());
+            retired_buffers.pop_back();
+        } else {
+            ++i;
+        }
+    }
     for (size_t i = 0; i < retired.size();) {
         if (p_all || p_epoch >= retired[i].first + ctx->graph->frame_count) {
             ctx->dd->image_free(retired[i].second);

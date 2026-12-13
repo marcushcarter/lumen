@@ -37,7 +37,7 @@ const uint HEADER_DATA = 5u;
 const uint HEADER_UNIT = 6u;
 const uint SLOT_SHIFT = 16u;
 const float THICKEN_VOXELS = 0.5;
-const float CLIP_THICKEN_VOXELS = 0.5;
+const float CLIP_THICKEN_VOXELS = 0.0;
 
 shared uint s_list[GROUP];
 shared uint s_count;

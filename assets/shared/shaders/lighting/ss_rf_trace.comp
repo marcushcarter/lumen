@@ -5,6 +5,8 @@
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_samplerless_texture_functions : require
 
+#define SS_RF_QUARTER
+
 #include "common/camera.glsl"
 #include "common/direct_light.glsl"
 #include "common/gbuffer.glsl"
@@ -49,7 +51,7 @@ layout(push_constant, scalar) uniform Push {
     uint counts;
 } pc;
 
-const uint STEPS = 48u;
+const uint STEPS = 24u;
 const float STEP_EXPONENT = 1.6;
 const float THICKNESS = 0.03;
 const float RANGE = 1000.0;
@@ -70,9 +72,11 @@ const float VERIFY_TOLERANCE_MIN = 0.15;
 const float VERIFY_TOLERANCE_SCALE = 0.05;
 const float FACING_MIN = 0.05;
 const float FACING_FADE = 0.4;
+const float TOWARD_CAMERA_START = 0.0;
+const float TOWARD_CAMERA_END = 0.35;
 const float RADIANCE_MAX = 32.0;
 const float MISS_DISTANCE = 1000.0;
-const float PROXY_FAR = 200.0;
+const float PROXY_FAR = 100.0;
 const float PROXY_BACKOFF_MIN = 0.25;
 const float PROXY_BACKOFF_SCALE = 0.15;
 const float TERRAIN_ALBEDO = 0.4;
@@ -157,7 +161,7 @@ vec3 surface_sun(WorldSurface p_s) {
     const vec3 l = -pc.direct_light.direction;
     const float n_dot_l = dot(p_s.normal, l);
     if (n_dot_l <= 0.0) return vec3(0.0);
-    const float vis = any(notEqual(uvec2(pc.shadows), uvec2(0u))) ? sun_far(pc.shadows, pc.direct_light, p_s.position, p_s.normal, 0u) : 1.0;
+    const float vis = any(notEqual(uvec2(pc.shadows), uvec2(0u))) ? sun_visibility(pc.shadows, pc.direct_light, p_s.position, p_s.normal, 0u) : 1.0;
     return p_s.diffuse / PI * pc.direct_light.illuminance * n_dot_l * vis;
 }
 
@@ -227,6 +231,8 @@ vec4 trace_sample(ivec2 p_h, uint p_s, vec3 p_pos, vec3 p_n, vec3 p_v, float p_r
     const vec3 origin = p_pos + p_n * (BIAS_BASE + p_depth * BIAS_SCALE);
     const vec3 world_origin = g_sdf ? p_pos + p_n * max(BIAS_BASE + p_depth * BIAS_SCALE, sdf_voxel_at(pc.sdf, p_pos) * SDF_BIAS_VOXELS) : origin;
     const float range = RANGE;
+    const float ss_weight = 1.0 - smoothstep(TOWARD_CAMERA_START, TOWARD_CAMERA_END, dot(dir, p_v));
+    if (ss_weight <= 0.0) return fallback_tagged(p_pos, world_origin, dir, 0.0, sky_fallback(dir));
     const float jitter = ss_random(p_h, g_frame * RAYS + p_s, 4u).x;
     vec2 uv;
     float free_t;
@@ -247,7 +253,7 @@ vec4 trace_sample(ivec2 p_h, uint p_s, vec3 p_pos, vec3 p_n, vec3 p_v, float p_r
     const vec3 hit_color = ss_clamp_luminance(prev_color.rgb, RADIANCE_MAX);
     const float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
     const vec3 hit_n = gbuffer_decode_normal(texelFetch(u_textures[g_normal_index], hp, 0).rg);
-    const float fade = smoothstep(0.0, EDGE_FADE, edge) * smoothstep(FACING_MIN, FACING_FADE, -dot(hit_n, dir));
+    const float fade = smoothstep(0.0, EDGE_FADE, edge) * smoothstep(FACING_MIN, FACING_FADE, -dot(hit_n, dir)) * ss_weight;
     const float ss_distance = min(distance(p_pos, hit_pos), MISS_DISTANCE);
     if (fade >= 1.0) return path_tag(vec4(hit_color, ss_distance), PATH_SCREEN);
     const vec4 world = world_fallback(p_pos, world_origin, dir, free_t, sky);

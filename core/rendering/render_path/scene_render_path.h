@@ -43,6 +43,7 @@ struct SceneRenderPath : RenderPath
         gi.trace = &trace;
         screen_space.trace = &trace;
         gi_late.gi = &gi;
+        if constexpr (ADVANCED_LIGHTING) lighting.gi = &gi;
         if constexpr (USE_GI_CACHE) {
             gi.cache = &gi_cache;
             gi_late.cache = &gi_cache;

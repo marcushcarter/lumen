@@ -4,7 +4,7 @@
 #include "lighting/sdf_common.glsl"
 
 const uint SDF_MAX_STEPS = 96u;
-const float SDF_HIT_VOXELS = 0.25;
+const float SDF_HIT_VOXELS = 0.1;
 const uint SDF_REFINE_STEPS = 2u;
 const float SDF_MIN_STEP_VOXELS = 0.25;
 const float SDF_BIAS_VOXELS = 1.5;

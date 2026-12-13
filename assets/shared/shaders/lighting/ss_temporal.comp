@@ -4,6 +4,8 @@
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_samplerless_texture_functions : require
 
+#define SS_RF_QUARTER
+
 #include "common/camera.glsl"
 #include "common/gbuffer.glsl"
 
@@ -25,14 +27,15 @@ layout(push_constant, scalar) uniform Push {
     uint flags;
     ivec2 full_size;
     ivec2 half_size;
+    uint raw_index;
 } pc;
 
 const uint FLAG_HISTORY = 1u << 0u;
 const uint FLAG_REFLECTION = 1u << 1u;
 const float GI_FRAMES_MAX = 3.0;
 const float GI_CLAMP = 3.0;
-const float RF_FRAMES_MIN = 12.0;
-const float RF_FRAMES_MAX = 20.0;
+const float RF_FRAMES_MIN = 8.0;
+const float RF_FRAMES_MAX = 16.0;
 const float RF_CLAMP_MIN = 2.0;
 const float RF_CLAMP_MAX = 2.5;
 const float RF_ROUGH_TOLERANCE = 0.1;
@@ -41,7 +44,7 @@ const float MIN_WEIGHT = 0.05;
 const float RF_MIN_WEIGHT = 0.5;
 const float UNCLAMPED_FRAMES = 6.0;
 const float UNKNOWN_FRAMES = 1.0;
-const float RF_FRAMES_MOVING = 6.0;
+const float RF_FRAMES_MOVING = 4.0;
 const float RF_PARALLAX_FULL = 8.0;
 const float RF_MISS_DISTANCE = 999.0;
 
@@ -123,7 +126,7 @@ void main() {
             for (int x = -1; x <= 1; x++) {
                 const ivec2 t = h + ivec2(x, y);
                 if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, pc.half_size))) continue;
-                const vec4 st = texelFetch(u_textures[pc.sample_index], t, 0);
+                const vec4 st = texelFetch(u_textures[reflection() ? pc.raw_index : pc.sample_index], t, 0);
                 if (st.a == SS_SKIPPED || st.a == SS_UNKNOWN || !ss_finite(vec4(st.rgb, 0.0))) continue;
                 m1 += st.rgb;
                 m2 += st.rgb * st.rgb;
@@ -146,7 +149,14 @@ void main() {
     vec4 result = found ? vec4(history.rgb, min(history.a, frames_max)) : vec4(0.0);
     if (sample_valid) {
         const float frames = min(result.a + 1.0, frames_max);
-        result = vec4(mix(result.rgb, s.rgb, 1.0 / frames), frames);
+        if (reflection()) {
+            const vec3 a = result.rgb / (1.0 + dot(result.rgb, SS_LUMA));
+            const vec3 b = s.rgb / (1.0 + dot(s.rgb, SS_LUMA));
+            const vec3 m = mix(a, b, 1.0 / frames);
+            result = vec4(m / max(1.0 - dot(m, SS_LUMA), 1e-3), frames);
+        } else {
+            result = vec4(mix(result.rgb, s.rgb, 1.0 / frames), frames);
+        }
     } else if (sample_unknown && !found) {
         vec3 fill = vec3(0.0);
         float fill_count = 0.0;

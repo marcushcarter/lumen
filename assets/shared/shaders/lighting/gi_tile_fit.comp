@@ -1,0 +1,219 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "lighting/gi_common.glsl"
+#include "lighting/gi_tiles.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    GiTileBuffer cur;
+    GiTileBuffer prev;
+    uint raw_index;
+    uint position_index;
+    uvec2 tiles;
+    uvec2 half_size;
+    uvec2 full_size;
+    uint prev_valid;
+    float decay;
+} pc;
+
+const uint RAYS = 64u;
+const float RIDGE_ABS = 2.0;
+const float RIDGE_REL = 0.05;
+const float CONSTANT_RIDGE = 1e-3;
+const float MATCH_RELATIVE = 0.05;
+const float MATCH_MIN = 0.2;
+const float ANTILAG_MIN_COUNT = 4.0;
+const float ANTILAG_THRESHOLD = 0.5;
+const float ANTILAG_KEEP = 0.25;
+
+shared uint s_lo;
+shared uint s_hi;
+shared bool s_valid[RAYS];
+shared vec3 s_radiance[RAYS];
+shared vec3 s_dir[RAYS];
+shared vec3 s_position[RAYS];
+shared float s_distance[RAYS];
+shared uint s_bin[RAYS];
+shared float s_sums[GI_TILE_CLUSTERS * GI_TILE_SUMS];
+
+float feature(uint p_ray, uint p_field) {
+    const vec4 x = vec4(1.0, s_dir[p_ray]);
+    if (p_field == GI_TILE_COUNT) return 1.0;
+    if (p_field < GI_TILE_XTY) {
+        const uint k = p_field - GI_TILE_XTX;
+        const uint i = k < 4u ? 0u : (k < 7u ? 1u : (k < 9u ? 2u : 3u));
+        const uint j = k < 4u ? k : (k < 7u ? k - 3u : (k < 9u ? k - 5u : 3u));
+        return x[i] * x[j];
+    }
+    if (p_field < GI_TILE_POS) {
+        const uint k = p_field - GI_TILE_XTY;
+        return x[k / 3u] * s_radiance[p_ray][k % 3u];
+    }
+    return s_position[p_ray][p_field - GI_TILE_POS];
+}
+
+float sym(float p_s[GI_TILE_SUMS], uint p_i, uint p_j) {
+    const uint i = min(p_i, p_j);
+    const uint j = max(p_i, p_j);
+    const uint offsets[4] = uint[4](0u, 4u, 7u, 9u);
+    return p_s[GI_TILE_XTX + offsets[i] + (j - i)];
+}
+
+void solve(float p_s[GI_TILE_SUMS], out float r_coef[12]) {
+    const float n = p_s[GI_TILE_COUNT];
+    const float ridge = RIDGE_ABS + RIDGE_REL * n;
+    float m[4][7];
+    for (uint i = 0u; i < 4u; i++) {
+        for (uint j = 0u; j < 4u; j++) m[i][j] = sym(p_s, i, j);
+        m[i][i] += i == 0u ? CONSTANT_RIDGE : ridge;
+        for (uint c = 0u; c < 3u; c++) m[i][4u + c] = p_s[GI_TILE_XTY + i * 3u + c];
+    }
+    for (uint k = 0u; k < 4u; k++) {
+        const float inv = 1.0 / m[k][k];
+        for (uint j = k; j < 7u; j++) m[k][j] *= inv;
+        for (uint i = 0u; i < 4u; i++) {
+            if (i == k) continue;
+            const float f = m[i][k];
+            for (uint j = k; j < 7u; j++) m[i][j] -= f * m[k][j];
+        }
+    }
+    for (uint i = 0u; i < 4u; i++) {
+        for (uint c = 0u; c < 3u; c++) r_coef[i * 3u + c] = m[i][4u + c];
+    }
+    for (uint c = 0u; c < 3u; c++) {
+        const float a = max(r_coef[c], 0.0);
+        r_coef[c] = a;
+        const vec3 b = vec3(r_coef[3u + c], r_coef[6u + c], r_coef[9u + c]);
+        const float len = length(b);
+        if (len > a) {
+            const vec3 s = len > 0.0 ? b * (a / len) : vec3(0.0);
+            r_coef[3u + c] = s.x;
+            r_coef[6u + c] = s.y;
+            r_coef[9u + c] = s.z;
+        }
+    }
+}
+
+bool find_history(vec3 p_mean, out float r_sums[GI_TILE_SUMS]) {
+    for (uint f = 0u; f < GI_TILE_SUMS; f++) r_sums[f] = 0.0;
+    if (pc.prev_valid == 0u) return false;
+    const vec4 clip = pc.camera.prev_view_proj * vec4(p_mean, 1.0);
+    if (clip.w <= 0.0) return false;
+    const vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return false;
+    const uvec2 tile = min(uvec2(uv * vec2(pc.full_size)) / (GI_TILE_HALF * 2u), pc.tiles - 1u);
+    const uint base = gi_tile_base(tile, pc.tiles);
+    const float tolerance = MATCH_MIN + MATCH_RELATIVE * distance(p_mean, pc.camera.position.xyz);
+    float best = tolerance;
+    int pick = -1;
+    for (uint c = 0u; c < GI_TILE_CLUSTERS; c++) {
+        const uint rec = gi_tile_record(base, c);
+        if (pc.prev.data[rec + GI_TILE_COUNT] < GI_TILE_COUNT_MIN) continue;
+        const float gap = distance(gi_tile_mean_position(pc.prev, rec), p_mean);
+        if (gap < best) {
+            best = gap;
+            pick = int(c);
+        }
+    }
+    if (pick < 0) return false;
+    const uint rec = gi_tile_record(base, uint(pick));
+    for (uint f = 0u; f < GI_TILE_SUMS; f++) r_sums[f] = pc.prev.data[rec + f];
+    return true;
+}
+
+void main() {
+    const uint lid = gl_LocalInvocationIndex;
+    const uvec2 tile = gl_WorkGroupID.xy;
+    if (lid == 0u) {
+        s_lo = floatBitsToUint(3.0e38);
+        s_hi = 0u;
+    }
+    barrier();
+
+    const uvec2 cell = gl_GlobalInvocationID.xy;
+    bool valid = false;
+    vec3 radiance = vec3(0.0);
+    vec3 dir = vec3(0.0, 1.0, 0.0);
+    vec3 position = vec3(0.0);
+    float view_distance = 0.0;
+    for (uint k = 0u; k < 4u && !valid; k++) {
+        const uvec2 h = cell * 2u + uvec2(k & 1u, k >> 1u);
+        if (any(greaterThanEqual(h, pc.half_size))) continue;
+        const vec4 raw = texelFetch(u_textures[pc.raw_index], ivec2(h), 0);
+        if (raw.a <= 0.0 || !gi_finite(raw)) continue;
+        const vec4 guide = texelFetch(u_textures[pc.position_index], ivec2(h), 0);
+        if (guide.w <= 0.0) continue;
+        valid = true;
+        radiance = raw.rgb;
+        dir = gi_guide_normal(raw.a);
+        position = guide.xyz;
+        view_distance = max(distance(position, pc.camera.position.xyz), 1e-3);
+    }
+    s_valid[lid] = valid;
+    s_radiance[lid] = radiance;
+    s_dir[lid] = dir;
+    s_position[lid] = position;
+    s_distance[lid] = view_distance;
+    if (valid) {
+        atomicMin(s_lo, floatBitsToUint(view_distance));
+        atomicMax(s_hi, floatBitsToUint(view_distance));
+    }
+    barrier();
+
+    const float lo = uintBitsToFloat(s_lo);
+    const float hi = uintBitsToFloat(s_hi);
+    s_bin[lid] = valid ? gi_tile_bin(view_distance, lo, hi) : GI_TILE_CLUSTERS;
+    barrier();
+
+    for (uint job = lid; job < GI_TILE_CLUSTERS * GI_TILE_SUMS; job += RAYS) {
+        const uint cluster = job / GI_TILE_SUMS;
+        const uint field = job % GI_TILE_SUMS;
+        float sum = 0.0;
+        for (uint r = 0u; r < RAYS; r++) {
+            if (s_bin[r] == cluster) sum += feature(r, field);
+        }
+        s_sums[job] = sum;
+    }
+    barrier();
+
+    if (any(greaterThanEqual(tile, pc.tiles))) return;
+    const uint base = gi_tile_base(tile, pc.tiles);
+    if (lid == 0u) {
+        pc.cur.data[base] = hi > 0.0 ? lo : 1.0;
+        pc.cur.data[base + 1u] = hi > 0.0 ? hi : 0.0;
+    }
+    if (lid >= GI_TILE_CLUSTERS) return;
+    const uint rec = gi_tile_record(base, lid);
+    float sums[GI_TILE_SUMS];
+    for (uint f = 0u; f < GI_TILE_SUMS; f++) sums[f] = s_sums[lid * GI_TILE_SUMS + f];
+    const float n = sums[GI_TILE_COUNT];
+    if (n < 1.0) {
+        for (uint f = 0u; f < GI_TILE_RECORD; f++) pc.cur.data[rec + f] = 0.0;
+        return;
+    }
+    float history[GI_TILE_SUMS];
+    if (find_history(vec3(sums[GI_TILE_POS], sums[GI_TILE_POS + 1u], sums[GI_TILE_POS + 2u]) / n, history)) {
+        float keep = pc.decay;
+        const float hn = history[GI_TILE_COUNT];
+        if (n >= ANTILAG_MIN_COUNT && hn >= GI_TILE_COUNT_MIN) {
+            const float cur_l = gi_luminance(vec3(sums[GI_TILE_XTY], sums[GI_TILE_XTY + 1u], sums[GI_TILE_XTY + 2u]) / n);
+            const float hist_l = gi_luminance(vec3(history[GI_TILE_XTY], history[GI_TILE_XTY + 1u], history[GI_TILE_XTY + 2u]) / hn);
+            if (abs(cur_l - hist_l) / (cur_l + hist_l + 1e-3) > ANTILAG_THRESHOLD) keep *= ANTILAG_KEEP;
+        }
+        for (uint f = 0u; f < GI_TILE_SUMS; f++) sums[f] += history[f] * keep;
+    }
+    float coef[12];
+    solve(sums, coef);
+    for (uint f = 0u; f < GI_TILE_SUMS; f++) pc.cur.data[rec + f] = sums[f];
+    for (uint f = 0u; f < 12u; f++) pc.cur.data[rec + GI_TILE_COEF + f] = gi_finite(vec4(coef[f])) ? coef[f] : 0.0;
+}

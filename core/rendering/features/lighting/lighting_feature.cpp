@@ -1,5 +1,6 @@
 #include <core/rendering/features/lighting/lighting_feature.h>
 #include <core/rendering/features/lighting/sun_shadow_feature.h>
+#include <core/rendering/features/lighting/pixel_gi_feature.h>
 #include <core/rendering/frame_data.h>
 #include <core/io/embedded_resource.h>
 
@@ -25,6 +26,8 @@ struct LightingPush {
     uint32_t emissive_index;
     uint32_t ao_index;
     uint32_t gi_index;
+    uint32_t rf_guide_index;
+    VkDeviceAddress gi_tiles;
 };
 static_assert(sizeof(LightingPush) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
 
@@ -58,11 +61,14 @@ void LightingFeature::_create_lighting_pass()
         SunShadowFeature::read(b);
         if (b.graph->image_resource("SS_Guide")) {
             _read_compute(b, "SS_Guide");
-            for (const char* name : { "SS_RfFinal", "SS_AoHistory" }) {
-                if (b.graph->image_resource(name)) _read_compute(b, name);
-            }
+            if (b.graph->image_resource("SS_AoHistory")) _read_compute(b, "SS_AoHistory");
+        }
+        if (b.graph->image_resource("SS_RfGuide") && b.graph->image_resource("SS_RfHistory")) {
+            _read_compute(b, "SS_RfGuide");
+            _read_compute(b, "SS_RfHistory");
         }
         if (b.graph->image_resource("Diffuse_GI")) _read_compute(b, "Diffuse_GI");
+        if (b.graph->buffer_resource("GiTiles")) b.read_buffer("GiTiles", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.write_image("SceneColor", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     lighting_pass.execute = [this](RenderGraph::CommandList& cl) {
@@ -77,10 +83,13 @@ void LightingFeature::_create_lighting_pass()
         LightingPush pc{};
         auto* gi = cl.graph->image("Diffuse_GI");
         pc.gi_index = gi ? gi->bindless_sampled : UINT32_MAX;
+        pc.gi_tiles = this->gi && cl.graph->buffer("GiTiles") ? this->gi->current_tiles() : 0;
         auto* ss_guide = cl.graph->image("SS_Guide");
-        auto* rf = cl.graph->image("SS_RfFinal");
+        auto* rf_guide = cl.graph->image_resource("SS_RfGuide") ? cl.graph->image("SS_RfGuide") : nullptr;
+        auto* rf = rf_guide && cl.graph->image_resource("SS_RfHistory") ? cl.graph->image("SS_RfHistory") : nullptr;
         pc.ss_guide_index = ss_guide ? ss_guide->bindless_sampled : UINT32_MAX;
-        pc.rf_index = rf && ss_guide ? rf->bindless_sampled : UINT32_MAX;
+        pc.rf_index = rf ? rf->bindless_sampled : UINT32_MAX;
+        pc.rf_guide_index = rf_guide ? rf_guide->bindless_sampled : UINT32_MAX;
         auto* ao = cl.graph->image("SS_AoHistory");
         pc.ao_index = ao && ss_guide ? ao->bindless_sampled : UINT32_MAX;
         auto* surface = cl.graph->image("G_Surface");

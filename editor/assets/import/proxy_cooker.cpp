@@ -165,9 +165,9 @@ struct ProxyBvhBuilder
     }
 };
 
-uint32_t ProxyCooker::budget(float p_radius)
+uint32_t ProxyCooker::budget(float p_area)
 {
-    return (uint32_t)std::clamp(p_radius * BUDGET_TRIS_PER_METER, (float)MIN_BUDGET_TRIS, (float)MAX_TRIS);
+    return (uint32_t)std::clamp(p_area * BUDGET_TRIS_PER_SQUARE_METER, (float)MIN_BUDGET_TRIS, (float)MAX_TRIS);
 }
 
 static int32_t _proxy_exponent(float p_extent)
@@ -583,35 +583,82 @@ static bool _remesh(const SdfCooker::Field& p_field, float p_cell, float p_radiu
     return true;
 }
 
-std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, const ImportStep* p_step, Stats& r_stats)
+static std::vector<uint8_t> _feature_locks(const std::vector<vec3>& p_positions, const std::vector<uint32_t>& p_indices)
 {
-    r_stats = {};
-    const bool skinned_input = !p_src.skin.empty() && p_src.skin.size() == p_src.positions.size();
-    std::vector<uint32_t> sdf_words;
-    Source remeshed;
-    const Source* chosen = &p_src;
-    if (!skinned_input) {
-        const ImportStep sdf_step = p_step ? p_step->sub(0.0f, SHARE_SDF) : ImportStep{};
-        SdfCooker::Stats sdf_stats;
-        SdfCooker::Field field;
-        sdf_words = SdfCooker::bake(p_src.positions, p_src.vertex_slots, p_src.indices, p_step ? &sdf_step : nullptr, sdf_stats, p_src.radius >= REMESH_MIN_RADIUS ? &field : nullptr);
-        if (p_step && p_step->cancelled()) return {};
-        if (!sdf_words.empty()) {
-            r_stats.sdf_voxel = sdf_stats.voxel;
-            r_stats.sdf_dims = sdf_stats.dims;
-            r_stats.sdf_words = sdf_stats.words;
-        }
-        if (!field.dist.empty() && _remesh(field, std::max(field.voxel, p_src.radius * REMESH_CELL_RELATIVE), p_src.radius, remeshed)) {
-            chosen = &remeshed;
-            r_stats.remesh_tris = (uint32_t)(remeshed.indices.size() / 3);
+    const size_t count = p_positions.size();
+    std::vector<uint32_t> canon(count);
+    meshopt_generatePositionRemap(canon.data(), &p_positions[0].x, count, sizeof(vec3));
+    struct Edge {
+        uint64_t key;
+        vec3 normal;
+    };
+    std::vector<Edge> edges;
+    edges.reserve(p_indices.size());
+    for (size_t t = 0; t + 2 < p_indices.size(); t += 3) {
+        const uint32_t v[3] = { canon[p_indices[t]], canon[p_indices[t + 1]], canon[p_indices[t + 2]] };
+        if (v[0] == v[1] || v[1] == v[2] || v[0] == v[2]) continue;
+        const vec3 fn = cross(p_positions[v[1]] - p_positions[v[0]], p_positions[v[2]] - p_positions[v[0]]);
+        const float len = glm::length(fn);
+        if (len <= 0.0f) continue;
+        for (uint32_t k = 0; k < 3; k++) {
+            const uint32_t a = std::min(v[k], v[(k + 1) % 3]);
+            const uint32_t b = std::max(v[k], v[(k + 1) % 3]);
+            edges.push_back({ ((uint64_t)a << 32) | b, fn / len });
         }
     }
-    const Source& src = *chosen;
-    const float share_base = skinned_input ? 0.0f : SHARE_SDF;
-    auto report = [&](float p_t) { if (p_step) p_step->report(share_base + (1.0f - share_base) * p_t); };
+    std::sort(edges.begin(), edges.end(), [](const Edge& p_a, const Edge& p_b) { return p_a.key < p_b.key; });
+    std::vector<uint8_t> locked_canon(count, 0);
+    const float crease = std::cos(glm::radians(ProxyCooker::CREASE_DEGREES));
+    for (size_t i = 0; i < edges.size();) {
+        size_t j = i + 1;
+        while (j < edges.size() && edges[j].key == edges[i].key) j++;
+        bool feature = j - i == 1;
+        for (size_t a = i; a < j && !feature; a++) {
+            for (size_t b = a + 1; b < j; b++) {
+                if (dot(edges[a].normal, edges[b].normal) < crease) {
+                    feature = true;
+                    break;
+                }
+            }
+        }
+        if (feature) {
+            locked_canon[(uint32_t)(edges[i].key >> 32)] = 1;
+            locked_canon[(uint32_t)(edges[i].key & 0xFFFFFFFFu)] = 1;
+        }
+        i = j;
+    }
+    std::vector<uint8_t> locks(count, 0);
+    for (size_t v = 0; v < count; v++) {
+        if (locked_canon[canon[v]]) locks[v] = meshopt_SimplifyVertex_Lock;
+    }
+    return locks;
+}
+
+static float _surface_area(const std::vector<vec3>& p_positions, const std::vector<uint32_t>& p_indices)
+{
+    double area = 0.0;
+    for (size_t t = 0; t + 2 < p_indices.size(); t += 3) {
+        const vec3& a = p_positions[p_indices[t]];
+        area += 0.5 * (double)glm::length(cross(p_positions[p_indices[t + 1]] - a, p_positions[p_indices[t + 2]] - a));
+    }
+    return (float)area;
+}
+
+struct ProxySimplified {
+    std::vector<ProxyWeldKey> welded;
+    std::vector<vec3> positions;
+    std::vector<vec3> normals;
+    std::vector<uint32_t> indices;
+    std::vector<uint8_t> locks;
+    float error = 0.0f;
+    bool sloppy = false;
+};
+
+static bool _simplify(const ProxyCooker::Source& src, ProxySimplified& r_out)
+{
+    r_out = {};
     const size_t index_count = src.indices.size() - src.indices.size() % 3;
-    if (index_count == 0 || src.positions.empty()) return {};
-    r_stats.source_tris = (uint32_t)(index_count / 3);
+    if (index_count == 0 || src.positions.empty()) return false;
 
     const size_t vertex_count = src.positions.size();
     std::vector<ProxyWeldKey> keys(vertex_count);
@@ -623,26 +670,33 @@ std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, const ImportStep* p
 
     std::vector<uint32_t> remap(vertex_count);
     const size_t welded_count = meshopt_generateVertexRemap(remap.data(), src.indices.data(), index_count, keys.data(), vertex_count, sizeof(ProxyWeldKey));
-    std::vector<ProxyWeldKey> welded(welded_count);
+    std::vector<ProxyWeldKey>& welded = r_out.welded;
+    welded.resize(welded_count);
     meshopt_remapVertexBuffer(welded.data(), keys.data(), vertex_count, sizeof(ProxyWeldKey), remap.data());
     std::vector<uint32_t> indices(index_count);
     meshopt_remapIndexBuffer(indices.data(), src.indices.data(), index_count, remap.data());
 
-    std::vector<vec3> positions(welded_count), normals(welded_count);
+    std::vector<vec3>& positions = r_out.positions;
+    std::vector<vec3>& normals = r_out.normals;
+    positions.resize(welded_count);
+    normals.resize(welded_count);
     for (size_t v = 0; v < welded_count; v++) {
         positions[v] = welded[v].position;
         normals[v] = _oct_decode(welded[v].normal);
     }
 
-    const float weights[3] = { NORMAL_WEIGHT, NORMAL_WEIGHT, NORMAL_WEIGHT };
-    const float error_limit = std::max(src.radius, 1e-4f) * ERROR_RELATIVE;
-    const uint32_t target = budget(src.radius);
-    const uint32_t hard = target * HARD_CAP_SCALE;
-    std::vector<uint32_t> simplified(index_count);
+    const float weights[3] = { ProxyCooker::NORMAL_WEIGHT, ProxyCooker::NORMAL_WEIGHT, ProxyCooker::NORMAL_WEIGHT };
+    const float error_limit = std::max(src.radius, 1e-4f) * ProxyCooker::ERROR_RELATIVE;
+    const uint32_t target = ProxyCooker::budget(_surface_area(positions, indices));
+    const uint32_t hard = target * ProxyCooker::HARD_CAP_SCALE;
+    r_out.locks = _feature_locks(positions, indices);
+    const std::vector<uint8_t>& locks = r_out.locks;
+    std::vector<uint32_t>& simplified = r_out.indices;
+    simplified.resize(index_count);
     float error = 0.0f;
     const unsigned int flags = meshopt_SimplifyErrorAbsolute | meshopt_SimplifyLockBorder | meshopt_SimplifyPrune;
-    size_t n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)MIN_TRIS * 3, error_limit, flags, &error);
-    if (n / 3 > target) n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)target * 3, error_limit * CAP_ERROR_SCALE, flags, &error);
+    size_t n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, locks.data(), (size_t)ProxyCooker::MIN_TRIS * 3, error_limit, flags, &error);
+    if (n / 3 > target) n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, locks.data(), (size_t)target * 3, error_limit * ProxyCooker::CAP_ERROR_SCALE, flags, &error);
     std::vector<uint8_t> seen;
     auto too_big = [&](size_t p_n) {
         if (p_n / 3 > hard) return true;
@@ -653,20 +707,72 @@ std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, const ImportStep* p
         }
         return verts > LMESH_PROXY_MAX_VERTS;
     };
-    for (float scale = PRUNE_ERROR_START; too_big(n) && scale <= PRUNE_ERROR_MAX; scale *= PRUNE_ERROR_GROWTH) {
-        n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)hard * 3, std::max(src.radius, 1e-4f) * scale, meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPrune, &error);
+    for (const uint8_t* lock : { locks.data(), (const uint8_t*)nullptr }) {
+        for (float scale = ProxyCooker::PRUNE_ERROR_START; too_big(n) && scale <= ProxyCooker::PRUNE_ERROR_MAX; scale *= ProxyCooker::PRUNE_ERROR_GROWTH) {
+            n = meshopt_simplifyWithAttributes(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, lock, (size_t)hard * 3, std::max(src.radius, 1e-4f) * scale, meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPrune, &error);
+        }
     }
     if (too_big(n) || (n < 3 && index_count / 3 > hard)) {
         n = meshopt_simplifySloppy(simplified.data(), indices.data(), index_count, &positions[0].x, welded_count, sizeof(vec3), nullptr, (size_t)target * 3, FLT_MAX, &error);
         error *= std::max(src.radius, 1e-4f);
+        r_out.sloppy = true;
     }
     if (n < 3) {
-        if (index_count / 3 > hard) return {};
+        if (index_count / 3 > hard) return false;
         simplified = indices;
         n = index_count;
         error = 0.0f;
     }
     simplified.resize(n);
+    r_out.error = error;
+    return true;
+}
+
+std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, const ImportStep* p_step, Stats& r_stats)
+{
+    r_stats = {};
+    const bool skinned_input = !p_src.skin.empty() && p_src.skin.size() == p_src.positions.size();
+    std::vector<uint32_t> sdf_words;
+    SdfCooker::Field field;
+    if (!skinned_input) {
+        const ImportStep sdf_step = p_step ? p_step->sub(0.0f, SHARE_SDF) : ImportStep{};
+        SdfCooker::Stats sdf_stats;
+        sdf_words = SdfCooker::bake(p_src.positions, p_src.vertex_slots, p_src.indices, p_step ? &sdf_step : nullptr, sdf_stats, p_src.radius >= REMESH_MIN_RADIUS ? &field : nullptr);
+        if (p_step && p_step->cancelled()) return {};
+        if (!sdf_words.empty()) {
+            r_stats.sdf_voxel = sdf_stats.voxel;
+            r_stats.sdf_dims = sdf_stats.dims;
+            r_stats.sdf_words = sdf_stats.words;
+        }
+    }
+    const float share_base = skinned_input ? 0.0f : SHARE_SDF;
+    auto report = [&](float p_t) { if (p_step) p_step->report(share_base + (1.0f - share_base) * p_t); };
+
+    ProxySimplified simple;
+    const Source* chosen = &p_src;
+    const bool direct = _simplify(p_src, simple);
+    Source remeshed;
+    if ((!direct || simple.sloppy) && !field.dist.empty() && _remesh(field, std::max(field.voxel, p_src.radius * REMESH_CELL_RELATIVE), p_src.radius, remeshed)) {
+        ProxySimplified from_remesh;
+        if (_simplify(remeshed, from_remesh)) {
+            simple = std::move(from_remesh);
+            chosen = &remeshed;
+            r_stats.remesh_tris = (uint32_t)(remeshed.indices.size() / 3);
+        }
+    }
+    if (chosen == &p_src && !direct) return {};
+    const Source& src = *chosen;
+    r_stats.source_tris = (uint32_t)((src.indices.size() - src.indices.size() % 3) / 3);
+    const bool skinned = src.skin.size() == src.positions.size();
+    std::vector<ProxyWeldKey>& welded = simple.welded;
+    std::vector<vec3>& positions = simple.positions;
+    std::vector<vec3>& normals = simple.normals;
+    std::vector<uint32_t>& simplified = simple.indices;
+    const size_t welded_count = welded.size();
+    const float weights[3] = { NORMAL_WEIGHT, NORMAL_WEIGHT, NORMAL_WEIGHT };
+    const unsigned int flags = meshopt_SimplifyErrorAbsolute | meshopt_SimplifyLockBorder | meshopt_SimplifyPrune;
+    float error = simple.error;
+    if (simplified.size() < 3) return {};
     report(SHARE_SIMPLIFY);
 
     if (src.radius <= INTERIOR_MAX_RADIUS) {
@@ -701,7 +807,8 @@ std::vector<uint32_t> ProxyCooker::cook(const Source& p_src, const ImportStep* p
         const float lod_error = std::max(src.radius, 1e-4f) * LOD_ERROR_RELATIVE;
         std::vector<uint32_t> low(simplified.size());
         float low_error = 0.0f;
-        size_t ln = meshopt_simplifyWithAttributes(low.data(), simplified.data(), simplified.size(), &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)lod_target * 3, lod_error, flags | meshopt_SimplifySparse, &low_error);
+        size_t ln = meshopt_simplifyWithAttributes(low.data(), simplified.data(), simplified.size(), &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, simple.locks.data(), (size_t)lod_target * 3, lod_error, flags | meshopt_SimplifySparse, &low_error);
+        if (ln / 3 > lod_target * 2) ln = meshopt_simplifyWithAttributes(low.data(), simplified.data(), simplified.size(), &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)lod_target * 3, lod_error, flags | meshopt_SimplifySparse, &low_error);
         if (ln / 3 > lod_target * 2) ln = meshopt_simplifyWithAttributes(low.data(), simplified.data(), simplified.size(), &positions[0].x, welded_count, sizeof(vec3), &normals[0].x, sizeof(vec3), weights, 3, nullptr, (size_t)lod_target * 3, lod_error, meshopt_SimplifyErrorAbsolute | meshopt_SimplifySparse, &low_error);
         low.resize(ln);
         if (ln >= 3 && ln / 3 <= high_tris * 3 / 4) {

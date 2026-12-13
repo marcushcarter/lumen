@@ -1,4 +1,5 @@
 #include <core/rendering/features/lighting/screen_space_feature.h>
+#include <core/rendering/features/lighting/gi_cache_feature.h>
 #include <core/rendering/features/lighting/sdf_feature.h>
 #include <core/rendering/frame_data.h>
 #include <core/rendering/features/lighting/sun_shadow_feature.h>
@@ -106,6 +107,7 @@ void ScreenSpaceFeature::_create_passes()
         }
         SunShadowFeature::read(b);
         SdfFeature::read(b);
+        if (b.graph->buffer_resource("GiCache")) b.write_buffer("GiCache", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         _write_compute(b, "SS_RfSample");
     };
     rf_trace_pass.execute = [this](RenderGraph::CommandList& cl) {
@@ -133,14 +135,13 @@ void ScreenSpaceFeature::_create_passes()
             VkDeviceAddress materials;
             VkDeviceAddress shadows;
             VkDeviceAddress sdf;
+            VkDeviceAddress cache;
             uint32_t guide_depth;
             uint32_t surface_color;
             uint32_t motion_sampler;
-            uint32_t out_slot;
+            uint32_t out_normal;
             uint32_t frame;
-            uint32_t static_count;
-            uint32_t dynamic_count;
-            uint32_t normal_index;
+            uint32_t counts;
         } pc{};
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         const int32_t half_w = _min_width({ guide_img, out });
@@ -157,12 +158,12 @@ void ScreenSpaceFeature::_create_passes()
         if (trace && s_nodes && s_instances) {
             pc.static_nodes = s_nodes->device_address;
             pc.static_instances = s_instances->device_address;
-            pc.static_count = trace->static_count;
+            pc.counts |= std::min(trace->static_count, 0xFFFFu);
         }
         if (trace && d_nodes && d_instances) {
             pc.dynamic_nodes = d_nodes->device_address;
             pc.dynamic_instances = d_instances->device_address;
-            pc.dynamic_count = trace->dynamic_count;
+            pc.counts |= std::min(trace->dynamic_count, 0xFFFFu) << 16;
             if (auto* skinned = cl.graph->buffer("ProxySkinned")) pc.skinned = skinned->device_address;
         }
         if (auto* materials = cl.graph->buffer("ProxyMaterials")) pc.materials = materials->device_address;
@@ -170,9 +171,10 @@ void ScreenSpaceFeature::_create_passes()
         pc.guide_depth = (guide_img->bindless_sampled & 0xFFFFu) | (depth->bindless_sampled << 16);
         pc.surface_color = (surface->bindless_sampled & 0xFFFFu) | ((color_ready ? color->bindless_sampled : 0xFFFFu) << 16);
         pc.motion_sampler = (motion->bindless_sampled & 0xFFFFu) | (cl.dd->default_sampler.bindless_sampler << 16);
-        pc.out_slot = out->bindless_storage;
-        pc.frame = (frame & 0x7FFFFFFFu) | (ctx->frame->reflection_path ? 0x80000000u : 0u);
-        pc.normal_index = normal->bindless_sampled;
+        pc.out_normal = (out->bindless_storage & 0xFFFFu) | (normal->bindless_sampled << 16);
+        const bool cached = cache && cache->running && cl.graph->buffer("GiCache");
+        if (cached) pc.cache = cache->cache.device_address;
+        pc.frame = ((cached ? cache->frame : frame) & 0x7FFFFFFFu) | (ctx->frame->reflection_path ? 0x80000000u : 0u);
         pc.sdf = SdfFeature::address(cl);
         cl.dd->command_bind_pipeline(cl.cmd, rf_trace_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);

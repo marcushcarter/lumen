@@ -7,10 +7,12 @@
 namespace lumen {
 
 struct TraceSceneFeature;
+struct GiCacheFeature;
 
 struct ScreenSpaceFeature : Feature
 {
     const TraceSceneFeature* trace = nullptr;
+    const GiCacheFeature* cache = nullptr;
     RenderGraph::Pass guide_pass;
     RenderGraph::Pass rf_trace_pass;
     RenderGraph::Pass rf_temporal_pass;

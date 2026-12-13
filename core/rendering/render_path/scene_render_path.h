@@ -17,7 +17,7 @@ namespace lumen {
 
 struct SceneRenderPath : RenderPath
 {
-    static constexpr bool USE_GI_CACHE = false;
+    static constexpr bool USE_GI_CACHE = true;
 
     GeometryFeature geometry;
     TraceSceneFeature trace;
@@ -38,6 +38,7 @@ struct SceneRenderPath : RenderPath
         features.push_back(&trace);
         if constexpr (ADVANCED_LIGHTING) features.push_back(&sdf);
         features.push_back(&sun_shadow);
+        if constexpr (ADVANCED_LIGHTING && USE_GI_CACHE) features.push_back(&gi_cache);
         features.push_back(&screen_space);
         gi.trace = &trace;
         screen_space.trace = &trace;
@@ -45,9 +46,10 @@ struct SceneRenderPath : RenderPath
         if constexpr (USE_GI_CACHE) {
             gi.cache = &gi_cache;
             gi_late.cache = &gi_cache;
+            gi_cache.trace = &trace;
+            screen_space.cache = &gi_cache;
         }
         if constexpr (ADVANCED_LIGHTING) {
-            if constexpr (USE_GI_CACHE) features.push_back(&gi_cache);
             features.push_back(&gi);
             features.push_back(&gi_late);
         }

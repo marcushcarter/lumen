@@ -15,7 +15,8 @@ struct ProxyCooker
     static constexpr uint32_t MIN_TRIS = 12;
     static constexpr uint32_t MIN_BUDGET_TRIS = 512;
     static constexpr uint32_t MAX_TRIS = 32000;
-    static constexpr float BUDGET_TRIS_PER_METER = 4000.0f;
+    static constexpr float BUDGET_TRIS_PER_SQUARE_METER = 24.0f;
+    static constexpr float CREASE_DEGREES = 45.0f;
     static constexpr uint32_t HARD_CAP_SCALE = 3;
     static constexpr float CAP_ERROR_SCALE = 2.0f;
     static constexpr uint32_t SAH_MAX_DEPTH = 16;
@@ -65,7 +66,7 @@ struct ProxyCooker
         uint32_t sdf_words = 0;
     };
 
-    static uint32_t budget(float p_radius);
+    static uint32_t budget(float p_area);
     static std::vector<uint32_t> cook(const Source& p_src, const ImportStep* p_step, Stats& r_stats);
 };
 

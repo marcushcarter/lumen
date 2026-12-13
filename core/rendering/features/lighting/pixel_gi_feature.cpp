@@ -75,6 +75,7 @@ void PixelGIFeature::_create_passes()
             b.read_buffer("TerrainHeights", COMPUTE, STORAGE_READ);
         }
         SdfFeature::read(b);
+        SunShadowFeature::read(b);
     };
     pixel_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto* camera = cl.graph->buffer("Camera");

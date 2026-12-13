@@ -1,0 +1,78 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+
+#include "common/camera.glsl"
+#include "common/direct_light.glsl"
+#include "common/color.glsl"
+#include "common/sky.glsl"
+#include "common/gbuffer.glsl"
+#include "lighting/gi_common.glsl"
+#include "lighting/gi_cache.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
+layout(set = 0, binding = 0) uniform texture3D u_textures3d[];
+layout(set = 0, binding = 0) uniform utexture3D u_utextures3d[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
+
+#include "lighting/ss_common.glsl"
+
+#include "lighting/proxy_trace.glsl"
+#include "lighting/terrain_trace.glsl"
+#include "lighting/sdf_trace.glsl"
+#include "lighting/sun_shadow.glsl"
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer direct_light;
+    GeometryBuffer geometry;
+    TerrainBuffer terrain;
+    TlasNodeBuffer static_nodes;
+    TraceInstanceBuffer static_instances;
+    TlasNodeBuffer dynamic_nodes;
+    TraceInstanceBuffer dynamic_instances;
+    UintBuffer skinned;
+    UintBuffer materials;
+    GiCacheBuffer cache;
+    SdfClipmapBuffer sdf;
+    SunShadowBuffer shadows;
+    uint frame;
+    uint counts;
+    uint period;
+    uint active_frames;
+} pc;
+
+#include "lighting/gi_trace.glsl"
+
+const float WARM_SAMPLES = 16.0;
+const uint PIXEL_FED = 2u;
+const uvec2 R2_FIXED = uvec2(3242174889u, 2447445413u);
+
+void main() {
+    const uint slot = gl_GlobalInvocationID.x;
+    if (slot >= GI_CACHE_CAPACITY) return;
+    if (pc.cache.data[slot] == 0u) return;
+    if (pc.frame - pc.cache.data[gi_cache_entry(slot, GI_CACHE_LAST_FRAME)] > pc.active_frames) return;
+    if (pc.cache.data[gi_cache_entry(slot, GI_CACHE_FRAME_COUNT)] >= PIXEL_FED) return;
+    const uint phase = gi_hash(slot * 2654435761u);
+    const bool warm = uintBitsToFloat(pc.cache.data[gi_cache_entry(slot, GI_CACHE_VALUE_SAMPLES)]) >= WARM_SAMPLES;
+    if (warm && (pc.frame + phase) % max(pc.period, 1u) != 0u) return;
+    gi_trace_init();
+    const vec3 position = gi_cache_position(pc.cache, slot);
+    const vec3 normal = gi_cache_normal(pc.cache, slot);
+    const uint visit = pc.frame;
+    const uvec2 rotation = uvec2(phase, gi_hash(phase ^ 0x68bc21ebu));
+    const vec2 u = vec2((rotation + R2_FIXED * visit) >> 8u) * (1.0 / 16777216.0);
+    const vec3 dir = cosine_dir(normal, u.x, u.y);
+    const float view_distance = distance(pc.camera.position.xyz, position);
+    const vec3 origin = position + normal * ray_offset(position, view_distance);
+    gi_cache_accumulate(pc.cache, slot, radiance_clean(world_radiance(origin, dir, RAY_FAR)));
+}

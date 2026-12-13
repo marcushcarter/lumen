@@ -19,6 +19,7 @@ const uint GI_TILE_STRIDE = GI_TILE_HEADER + GI_TILE_CLUSTERS * GI_TILE_RECORD;
 const float GI_TILE_COUNT_MIN = 0.5;
 const float GI_TILE_GAP_RELATIVE = 0.1;
 const float GI_TILE_GAP_MIN = 0.25;
+const float GI_TILE_COUNT_FULL = 8.0;
 
 uint gi_tile_base(uvec2 p_tile, uvec2 p_tiles) {
     return (p_tile.y * p_tiles.x + p_tile.x) * GI_TILE_STRIDE;
@@ -81,7 +82,8 @@ bool gi_tile_sample(GiTileBuffer p_buf, uvec2 p_tiles, vec2 p_tile_coord, vec3 p
         const uint rec = gi_tile_record(tb, uint(c));
         const float gap = abs(distance(gi_tile_mean_position(p_buf, rec), p_eye) - d);
         const vec2 b = mix(1.0 - f, f, vec2(o));
-        const float w = b.x * b.y * exp(-gap / tolerance) + 1e-6;
+        const float count = p_buf.data[rec + GI_TILE_COUNT];
+        const float w = b.x * b.y * exp(-gap / tolerance) * smoothstep(GI_TILE_COUNT_MIN, GI_TILE_COUNT_FULL, count) + 1e-6;
         sum += gi_tile_eval(p_buf, rec, p_dir, p_band1) * w;
         wsum += w;
     }

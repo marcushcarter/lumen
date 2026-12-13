@@ -118,7 +118,7 @@ void main() {
             const ivec2 t = base + o;
             if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(uvec2(t), pc.half_size))) continue;
             const vec4 prev_position = texelFetch(u_textures[pc.prev_position_index], t, 0);
-            if (prev_position.w <= 0.0 || distance(prev_position.xyz, world) > tolerance) continue;
+            if (prev_position.w <= 0.0 || gi_depth_gap(pc.camera.curr_view_proj, pc.camera.prev_view_proj, world, prev_position.xyz) > 1.0) continue;
             const vec4 prev = texelFetch(u_textures[pc.prev_history_index], t, 0);
             if (prev.a <= 0.0 || !gi_finite(prev)) continue;
             const vec2 b = mix(1.0 - f, f, vec2(o));
@@ -140,3 +140,4 @@ void main() {
     if (!gi_finite(result)) result = vec4(0.0);
     imageStore(u_storage_rgba16f[pc.history_slot], h, result);
 }
+

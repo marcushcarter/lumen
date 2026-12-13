@@ -33,7 +33,7 @@ const float CONSTANT_RIDGE = 1e-3;
 const float MATCH_RELATIVE = 0.05;
 const float MATCH_MIN = 0.2;
 const float ANTILAG_MIN_COUNT = 4.0;
-const float ANTILAG_THRESHOLD = 0.5;
+const float ANTILAG_THRESHOLD = 1.0;
 const float ANTILAG_KEEP = 0.25;
 
 shared uint s_lo;

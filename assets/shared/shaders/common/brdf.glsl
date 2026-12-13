@@ -56,4 +56,35 @@ vec3 brdf_sample_half(vec3 p_n, float p_alpha, float p_u, float p_v) {
     return normalize(t * (sin_t * cos(phi)) + b * (sin_t * sin(phi)) + p_n * cos_t);
 }
 
+vec3 brdf_sample_vndf(vec3 p_n, vec3 p_v, float p_alpha, float p_u, float p_w) {
+    const vec3 up = abs(p_n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    const vec3 t = normalize(cross(up, p_n));
+    const vec3 b = cross(p_n, t);
+    const vec3 ve = vec3(dot(p_v, t), dot(p_v, b), max(dot(p_v, p_n), 1e-4));
+    const vec3 vh = normalize(vec3(p_alpha * ve.x, p_alpha * ve.y, ve.z));
+    const float lensq = vh.x * vh.x + vh.y * vh.y;
+    const vec3 t1 = lensq > 0.0 ? vec3(-vh.y, vh.x, 0.0) * inversesqrt(lensq) : vec3(1.0, 0.0, 0.0);
+    const vec3 t2 = cross(vh, t1);
+    const float r = sqrt(p_u);
+    const float phi = 2.0 * BRDF_PI * p_w;
+    const float d1 = r * cos(phi);
+    const float s = 0.5 * (1.0 + vh.z);
+    const float d2 = (1.0 - s) * sqrt(max(1.0 - d1 * d1, 0.0)) + s * r * sin(phi);
+    const vec3 nh = d1 * t1 + d2 * t2 + sqrt(max(1.0 - d1 * d1 - d2 * d2, 0.0)) * vh;
+    const vec3 ne = normalize(vec3(p_alpha * nh.x, p_alpha * nh.y, max(nh.z, 1e-6)));
+    return normalize(t * ne.x + b * ne.y + p_n * ne.z);
+}
+
+float brdf_ggx_d(float p_n_dot_h, float p_alpha) {
+    const float a2 = p_alpha * p_alpha;
+    const float den = p_n_dot_h * p_n_dot_h * (a2 - 1.0) + 1.0;
+    return a2 / (BRDF_PI * den * den);
+}
+
+float brdf_vndf_pdf(vec3 p_n, vec3 p_v, vec3 p_l, float p_alpha) {
+    const vec3 h = normalize(p_l + p_v);
+    const float n_dot_v = max(dot(p_n, p_v), 1e-4);
+    return brdf_ggx_d(max(dot(p_n, h), 0.0), p_alpha) * brdf_g1(n_dot_v, p_alpha) / (4.0 * n_dot_v);
+}
+
 #endif

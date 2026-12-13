@@ -10,15 +10,23 @@ const float SS_SAME_NORMAL = 0.85;
 const float SS_PI = 3.14159265359;
 
 const float SS_RF_ROUGH_MAX = 0.5;
-#ifdef SS_RF_QUARTER
-const int SS_SCALE = 4;
-#else
 const int SS_SCALE = 2;
-#endif
 const float SS_RF_DIELECTRIC_ROUGH = 0.3;
 const float SS_RF_FADE = 0.75;
 const float SS_SKIPPED = -1.0;
 const float SS_UNKNOWN = -2.0;
+const float SS_EMPTY = -3.0;
+const float SS_RF_MIRROR_ROUGH = 0.15;
+
+uint ss_rf_order(ivec2 p_h, uint p_frame) {
+    uint x = uint(p_h.x >> 1) * 73856093u ^ uint(p_h.y >> 1) * 19349663u;
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return p_frame + x;
+}
 
 const int SS_TRACE_MISS = 0;
 const int SS_TRACE_HIT = 1;

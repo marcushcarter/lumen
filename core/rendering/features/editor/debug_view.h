@@ -109,8 +109,8 @@ static constexpr DebugView DEBUG_VIEWS[] = {
 
     { nullptr, "Reflection Path", &DV_CAT_REFLECTIONS, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::REFLECTION_PATH, 0, !ADVANCED_LIGHTING },
     { nullptr, "SSR Samples", &DV_CAT_REFLECTIONS, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
-    { nullptr, "SSR Spatial", &DV_CAT_REFLECTIONS, "SS_RfFiltered", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
-    { nullptr, "SSR Final", &DV_CAT_REFLECTIONS, "SS_RfHistory", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
+    { nullptr, "SSR Resolved", &DV_CAT_REFLECTIONS, "SS_RfResolved", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
+    { nullptr, "SSR Final", &DV_CAT_REFLECTIONS, "SS_RfFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
     { nullptr, "SSR History Length", &DV_CAT_REFLECTIONS, "SS_RfHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
 
     { nullptr, "Triangles", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TRIANGLES, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },

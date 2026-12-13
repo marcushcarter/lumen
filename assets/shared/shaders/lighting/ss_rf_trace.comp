@@ -5,8 +5,6 @@
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_samplerless_texture_functions : require
 
-#define SS_RF_QUARTER
-
 #include "common/camera.glsl"
 #include "common/direct_light.glsl"
 #include "common/gbuffer.glsl"
@@ -58,6 +56,9 @@ const float RANGE = 1000.0;
 const float VERIFY_SDF_VOXELS = 2.0;
 const float BIAS_BASE = 0.005;
 const float BIAS_SCALE = 0.001;
+const float GRAZING_ERROR_SCALE = 0.005;
+const float GRAZING_COS_MIN = 0.05;
+const float GRAZING_T_MAX = 0.25;
 const float EDGE_FADE = 0.2;
 const uint RAYS = 1u;
 const bool PROXY_BLACK = false;
@@ -100,6 +101,8 @@ uint g_static_count;
 uint g_dynamic_count;
 uint g_out_slot;
 uint g_normal_index;
+float g_min_t = 0.0;
+uint g_visit = 0u;
 
 bool proxy_on() {
     return g_sdf || g_static_count + g_dynamic_count != 0u || any(notEqual(uvec2(pc.terrain), uvec2(0u)));
@@ -188,7 +191,7 @@ bool world_hit(vec3 p_o, vec3 p_d, float p_max, out vec3 r_radiance, out float r
 
 vec4 world_fallback(vec3 p_pos, vec3 p_origin, vec3 p_dir, float p_free_t, vec3 p_sky) {
     if (!proxy_on()) return vec4(p_sky, MISS_DISTANCE);
-    const vec3 start = p_origin + p_dir * max(p_free_t - max(PROXY_BACKOFF_MIN, p_free_t * PROXY_BACKOFF_SCALE), 0.0);
+    const vec3 start = p_origin + p_dir * max(p_free_t - max(PROXY_BACKOFF_MIN, p_free_t * PROXY_BACKOFF_SCALE), g_min_t);
     vec3 radiance;
     float t;
     if (!world_hit(start, p_dir, PROXY_FAR, radiance, t)) return vec4(p_sky, MISS_DISTANCE);
@@ -198,7 +201,7 @@ vec4 world_fallback(vec3 p_pos, vec3 p_origin, vec3 p_dir, float p_free_t, vec3 
 bool world_occluder(vec3 p_pos, vec3 p_origin, vec3 p_dir, float p_ss_t, out vec4 r_result) {
     r_result = vec4(0.0);
     if (!proxy_on()) return false;
-    const float start_t = PROXY_START_MIN + p_ss_t * PROXY_START_SCALE;
+    const float start_t = max(PROXY_START_MIN + p_ss_t * PROXY_START_SCALE, g_min_t);
     const float sdf_tolerance = g_sdf ? sdf_voxel_at(pc.sdf, p_origin + p_dir * p_ss_t) * VERIFY_SDF_VOXELS : 0.0;
     const float end_t = p_ss_t - max(max(VERIFY_TOLERANCE_MIN, p_ss_t * VERIFY_TOLERANCE_SCALE), sdf_tolerance);
     if (end_t <= start_t) return false;
@@ -224,16 +227,18 @@ vec4 fallback_tagged(vec3 p_pos, vec3 p_origin, vec3 p_dir, float p_free_t, vec3
 }
 
 vec4 trace_sample(ivec2 p_h, uint p_s, vec3 p_pos, vec3 p_n, vec3 p_v, float p_roughness, float p_depth) {
-    const vec2 u = ss_random(p_h, g_frame * RAYS + p_s, 3u);
-    const vec3 half_dir = brdf_sample_half(p_n, brdf_alpha(p_roughness, 0.0), u.x, u.y);
+    const vec2 u = ss_random(p_h, g_visit * RAYS + p_s, 3u);
+    const vec3 half_dir = brdf_sample_vndf(p_n, p_v, brdf_alpha(p_roughness, 0.0), u.x, u.y);
     vec3 dir = reflect(-p_v, half_dir);
     if (dot(dir, p_n) <= 0.0) dir = reflect(-p_v, p_n);
     const vec3 origin = p_pos + p_n * (BIAS_BASE + p_depth * BIAS_SCALE);
     const vec3 world_origin = g_sdf ? p_pos + p_n * max(BIAS_BASE + p_depth * BIAS_SCALE, sdf_voxel_at(pc.sdf, p_pos) * SDF_BIAS_VOXELS) : origin;
+    const float surface_error = p_depth * GRAZING_ERROR_SCALE + (g_sdf ? sdf_voxel_at(pc.sdf, p_pos) : 0.0);
+    g_min_t = min(surface_error / max(dot(dir, p_n), GRAZING_COS_MIN), p_depth * GRAZING_T_MAX);
     const float range = RANGE;
     const float ss_weight = 1.0 - smoothstep(TOWARD_CAMERA_START, TOWARD_CAMERA_END, dot(dir, p_v));
     if (ss_weight <= 0.0) return fallback_tagged(p_pos, world_origin, dir, 0.0, sky_fallback(dir));
-    const float jitter = ss_random(p_h, g_frame * RAYS + p_s, 4u).x;
+    const float jitter = ss_random(p_h, p_roughness < SS_RF_MIRROR_ROUGH ? p_s : g_visit * RAYS + p_s, 4u).x;
     vec2 uv;
     float free_t;
     bool clear;
@@ -275,8 +280,23 @@ void main() {
     g_sampler_index = pc.motion_sampler >> 16u;
     g_full = textureSize(u_textures[g_depth_index], 0);
     const ivec2 half_size = min(textureSize(u_textures[g_guide_index], 0), imageSize(u_storage_rgba16f[g_out_slot]));
-    const ivec2 h = ivec2(gl_GlobalInvocationID.xy);
-    if (any(greaterThanEqual(h, half_size))) return;
+    const ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(cell * 2, half_size))) return;
+    const uint order = ss_rf_order(cell * 2, g_frame);
+    const uint pick = order & 3u;
+    g_visit = order >> 2u;
+    const ivec2 h = min(cell * 2 + ivec2(pick & 1u, pick >> 1u), half_size - 1);
+    for (int k = 0; k < 4; k++) {
+        const ivec2 o = cell * 2 + ivec2(k & 1, k >> 1);
+        if (o == h || any(greaterThanEqual(o, half_size))) continue;
+        const vec4 og = texelFetch(u_textures[g_guide_index], o, 0);
+        bool skip = og.x == SS_DEPTH_SKY;
+        if (!skip) {
+            const vec2 os = texelFetch(u_textures[g_surface_index], ss_guide_pixel(o, og.w, g_full), 0).rg;
+            skip = ss_rf_weight(os.x, os.y) <= 0.0;
+        }
+        imageStore(u_storage_rgba16f[g_out_slot], o, vec4(0.0, 0.0, 0.0, skip ? SS_SKIPPED : SS_EMPTY));
+    }
     g_sdf = sdf_on(pc.sdf);
     g_scene.geometry = pc.geometry;
     g_scene.skinned = pc.skinned;

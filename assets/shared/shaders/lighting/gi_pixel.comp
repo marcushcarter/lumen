@@ -54,7 +54,6 @@ layout(push_constant, scalar) uniform Push {
     uint motion_position;
 } pc;
 
-const float METALLIC_MAX = 0.99;
 const float SHADING_NORMAL_MIN = 0.05;
 const uint SCREEN_STEPS = 12u;
 const float SCREEN_EXPONENT = 1.6;
@@ -209,10 +208,6 @@ void main() {
         imageStore(u_storage_rgba32f[g_out_slot], h, vec4(0.0));
         return;
     }
-    if (g_surface_index != SLOT16_NONE && texelFetch(u_textures[g_surface_index], ivec2(p), 0).y >= METALLIC_MAX) {
-        imageStore(u_storage_rgba32f[g_out_slot], h, vec4(0.0));
-        return;
-    }
     const vec3 position = gi_pixel_position(pc.camera.inv_view_proj, p, g_size, depth);
     const float view_distance = distance(pc.camera.position.xyz, position);
     const vec3 normal = depth_normal(ivec2(p), position, normalize(pc.camera.position.xyz - position));
@@ -238,3 +233,4 @@ void main() {
     if (cache_on()) gi_cache_insert(pc.cache, position, shading, pc.camera.position.xyz, radiance, pc.frame);
     imageStore(u_storage_rgba32f[g_out_slot], h, vec4(radiance, gi_guide_pack(gbuffer_encode_normal(dir))));
 }
+

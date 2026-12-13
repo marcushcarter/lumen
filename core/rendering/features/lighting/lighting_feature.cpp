@@ -63,10 +63,7 @@ void LightingFeature::_create_lighting_pass()
             _read_compute(b, "SS_Guide");
             if (b.graph->image_resource("SS_AoHistory")) _read_compute(b, "SS_AoHistory");
         }
-        if (b.graph->image_resource("SS_RfGuide") && b.graph->image_resource("SS_RfHistory")) {
-            _read_compute(b, "SS_RfGuide");
-            _read_compute(b, "SS_RfHistory");
-        }
+        if (b.graph->image_resource("SS_Guide") && b.graph->image_resource("SS_RfFinal")) _read_compute(b, "SS_RfFinal");
         if (b.graph->image_resource("Diffuse_GI")) _read_compute(b, "Diffuse_GI");
         if (b.graph->buffer_resource("GiTiles")) b.read_buffer("GiTiles", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.write_image("SceneColor", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -85,8 +82,8 @@ void LightingFeature::_create_lighting_pass()
         pc.gi_index = gi ? gi->bindless_sampled : UINT32_MAX;
         pc.gi_tiles = this->gi && cl.graph->buffer("GiTiles") ? this->gi->current_tiles() : 0;
         auto* ss_guide = cl.graph->image("SS_Guide");
-        auto* rf_guide = cl.graph->image_resource("SS_RfGuide") ? cl.graph->image("SS_RfGuide") : nullptr;
-        auto* rf = rf_guide && cl.graph->image_resource("SS_RfHistory") ? cl.graph->image("SS_RfHistory") : nullptr;
+        auto* rf_guide = ss_guide;
+        auto* rf = rf_guide && cl.graph->image_resource("SS_RfFinal") ? cl.graph->image("SS_RfFinal") : nullptr;
         pc.ss_guide_index = ss_guide ? ss_guide->bindless_sampled : UINT32_MAX;
         pc.rf_index = rf ? rf->bindless_sampled : UINT32_MAX;
         pc.rf_guide_index = rf_guide ? rf_guide->bindless_sampled : UINT32_MAX;

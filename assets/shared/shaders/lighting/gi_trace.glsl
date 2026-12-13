@@ -148,3 +148,4 @@ vec3 radiance_clean(vec3 p_radiance) {
 }
 
 #endif
+

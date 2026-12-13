@@ -15,7 +15,7 @@ struct ScreenSpaceFeature : Feature
     const GiCacheFeature* cache = nullptr;
     RenderGraph::Pass guide_pass;
     RenderGraph::Pass rf_trace_pass;
-    RenderGraph::Pass rf_guide_pass;
+    RenderGraph::Pass rf_resolve_pass;
     RenderGraph::Pass rf_temporal_pass;
     RenderGraph::Pass rf_filter_pass;
     RenderGraph::Pass capture_pass;
@@ -23,7 +23,7 @@ struct ScreenSpaceFeature : Feature
     RenderGraph::Pass ao_temporal_pass;
     drivers::DeviceDriverVulkan::Pipeline guide_pipe;
     drivers::DeviceDriverVulkan::Pipeline rf_trace_pipe;
-    drivers::DeviceDriverVulkan::Pipeline rf_guide_pipe;
+    drivers::DeviceDriverVulkan::Pipeline rf_resolve_pipe;
     drivers::DeviceDriverVulkan::Pipeline temporal_pipe;
     drivers::DeviceDriverVulkan::Pipeline filter_pipe;
     drivers::DeviceDriverVulkan::Pipeline capture_pipe;
@@ -31,7 +31,6 @@ struct ScreenSpaceFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline ao_temporal_pipe;
 
     drivers::DeviceDriverVulkan::Image guide[2];
-    drivers::DeviceDriverVulkan::Image rf_guide[2];
     drivers::DeviceDriverVulkan::Image rf_history[2];
     drivers::DeviceDriverVulkan::Image ao_history[2];
     drivers::DeviceDriverVulkan::Image prev_color;

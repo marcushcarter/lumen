@@ -82,3 +82,4 @@ void main() {
     const float frames = center_valid ? center.a : FILLED_FRAMES;
     imageStore(u_storage_rgba16f[pc.out_slot], h, vec4(sum / wsum, pc.final_pass != 0u ? dist : frames));
 }
+

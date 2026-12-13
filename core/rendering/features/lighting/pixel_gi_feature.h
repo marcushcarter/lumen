@@ -15,7 +15,7 @@ struct PixelGIFeature : Feature
     static constexpr float FRAMES_MAX = 12.0f;
     static constexpr uint32_t TILE_HALF = 16;
     static constexpr uint32_t TILE_STRIDE = 2 + 8 * 38;
-    static constexpr float TILE_DECAY = 0.85f;
+    static constexpr float TILE_DECAY = 0.9f;
 
     RenderGraph::Pass pixel_pass;
     RenderGraph::Pass tile_pass;
@@ -72,3 +72,4 @@ struct GiLateFeature : Feature
 };
 
 }
+

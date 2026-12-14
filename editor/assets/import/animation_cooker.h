@@ -23,7 +23,6 @@ struct AnimationCooker
         std::filesystem::path dst_lanim;
         std::filesystem::path content_bin;
         std::string clip;
-        bool loop = true;
         vec3 translation = vec3(0.0f);
         vec3 rotation = vec3(0.0f);
         float scale = 1.0f;
@@ -33,7 +32,6 @@ struct AnimationCooker
     struct Record {
         std::filesystem::path source;
         std::string clip;
-        bool loop = true;
         Guid skeleton;
         MeshCooker::CookSettings settings;
         std::string name;

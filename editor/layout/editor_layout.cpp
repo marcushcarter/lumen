@@ -112,16 +112,20 @@ void EditorLayout::_draw_well(EditorContext& ctx, DockZone p_zone, ImVec2 p_min,
     });
     const PanelTabResult r = panel_tab_bar(tabs, (int)count, p_min, header_max, true);
     if (r.clicked >= 0) active[(size_t)p_zone] = panels[r.clicked]->name();
-    if (r.menu) ImGui::OpenPopup("##well_menu");
+    if (r.menu || r.context >= 0) {
+        _menu_panel = r.context >= 0 ? panels[r.context] : current;
+        ImGui::OpenPopup("##well_menu");
+    }
 
     ui_menu_push_style();
     if (ImGui::BeginPopup("##well_menu")) {
+        Panel* target = _menu_panel ? _menu_panel : current;
         for (size_t z = 0; z < ZONES; z++) {
-            if (ImGui::MenuItem(ZONE_LABELS[z], nullptr, (DockZone)z == p_zone) && (DockZone)z != p_zone) pending = { current, (DockZone)z };
+            if (ImGui::MenuItem(ZONE_LABELS[z], nullptr, (DockZone)z == p_zone) && (DockZone)z != p_zone) pending = { target, (DockZone)z };
         }
-        if (current->closable()) {
+        if (target->closable()) {
             ImGui::Separator();
-            if (ImGui::MenuItem("Close")) close_request = current;
+            if (ImGui::MenuItem("Close")) close_request = target;
         }
         ImGui::EndPopup();
     }

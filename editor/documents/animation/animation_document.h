@@ -30,10 +30,10 @@ struct AnimationDocument : AssetDocument
     LAnimation clip;
     ClipPlayer player;
     RigPreview rig_preview;
+    static constexpr float FOLLOW_RATE = 8.0f;
+
     Guid preview_mesh;
-    Guid saved_preview_mesh;
     bool loop = true;
-    bool saved_loop = true;
     uint32_t missing_tracks = 0;
     std::vector<ClipEvent> events;
     std::vector<ClipEvent> saved_events;
@@ -63,10 +63,10 @@ struct AnimationDocument : AssetDocument
     float preview_scale() const { return _retarget.active() ? _retarget.scale : 1.0f; }
     float clip_speed_at(float p_time) const;
 
-    bool dirty() const override { return loop != saved_loop || preview_mesh != saved_preview_mesh || events != saved_events || curves != saved_curves; }
+    bool dirty() const override { return events != saved_events || curves != saved_curves; }
     Error create(EditorContext& ctx) override;
     Error save(EditorContext& ctx) override;
-    void on_update(EditorContext& ctx, float p_dt) override;
+    void tick(EditorContext& ctx, float p_dt) override;
 };
 
 }

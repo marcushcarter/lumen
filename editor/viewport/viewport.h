@@ -19,16 +19,17 @@ struct EditorPlay;
 
 enum class ViewOverlay : uint8_t { NONE, COLLISION, BONES, DEBUG_LINES, BUOYANCY, WATER_FLOW, COUNT };
 enum class ViewAction : uint8_t { SELECT, MOVE, ROTATE, SCALE, ALL, COUNT };
-enum class SimTool : uint8_t { SPAWN, GRAB, COUNT };
+enum class SimTool : uint8_t { SELECT, SPAWN, GRAB, COUNT };
 
 struct ViewportView
 {
     ViewOverlay overlay = ViewOverlay::NONE;
+    bool wireframe = false;
     int debug_view = 0;
     bool culling_paused = false;
     bool stats = false;
     ViewAction action = ViewAction::MOVE;
-    SimTool sim_tool = SimTool::GRAB;
+    SimTool sim_tool = SimTool::SELECT;
     SpawnShape spawn_shape = SpawnShape::RANDOM;
 };
 
@@ -49,7 +50,6 @@ struct Viewport
     drivers::CursorLockWin32 cursor_lock;
     CollisionMeshCache collision_meshes;
     std::vector<Entity> _view_selection;
-    std::vector<Entity> debug_entities;
     const EditorPlay* play = nullptr;
 
     bool gizmo_world = true;
@@ -103,6 +103,13 @@ struct Viewport
     void _draw_grab(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size) const;
     void _draw_cull_frustum(EditorContext& ctx);
     bool _draw_gizmo(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size, bool p_hover_ok);
+    static constexpr double SPEED_TOAST_S = 1.0;
+
+    bool axis_dragging = false;
+    bool axis_moved = false;
+    int axis_press = -1;
+
+    bool _draw_axis_gizmo(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size, bool p_hover_ok);
     static void draw_bar(ImVec2 p_min, ImVec2 p_max, bool p_overlay = true);
     static void draw_stats(EditorContext& ctx, ImVec2 p_pos);
     void _draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size);

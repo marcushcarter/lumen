@@ -1,5 +1,6 @@
 #include <editor/assets/content_browser_panel.h>
 #include <core/assets/lmaterial.h>
+#include <core/assets/llocomotion.h>
 #include <core/assets/lterrain.h>
 #include <core/base/jobs.h>
 #include <core/assets/lscene.h>
@@ -24,9 +25,6 @@
 #include <editor/documents/animation/animation_document.h>
 #include <editor/documents/material/material_document.h>
 #include <editor/documents/mesh/mesh_document.h>
-#include <editor/documents/terrain/terrain_document.h>
-#include <editor/documents/locomotion/locomotion_document.h>
-#include <editor/documents/texture/texture_document.h>
 #include <editor/ui/ui_style.h>
 #include <editor/ui/ui_widgets.h>
 #include <toml++/toml.hpp>
@@ -91,14 +89,14 @@ const char* ContentBrowserPanel::icon_for(const std::filesystem::path& p_path, b
 {
     if (p_is_dir) return ICON_FA_FOLDER;
     const std::filesystem::path ext = p_path.extension();
-    if (ext == ".ltexture") return TextureDocument::ICON;
+    if (ext == ".ltexture") return ICON_FA_IMAGE;
     if (ext == ".lmesh") return MeshDocument::ICON;
     if (ext == ".lmaterial") return MaterialDocument::ICON;
     if (ext == ".lanim") return AnimationDocument::ICON;
     if (ext == ".lscene") return ICON_FA_EARTH_AMERICAS;
-    if (ext == ".lterrain") return TerrainDocument::ICON;
+    if (ext == ".lterrain") return ICON_FA_MOUNTAIN_SUN;
     if (ext == ".ltemplate") return ICON_FA_BOX;
-    if (ext == ".llocomotion") return LocomotionDocument::ICON;
+    if (ext == ".llocomotion") return ICON_FA_PERSON_WALKING;
     return ICON_FA_FILE;
 }
 
@@ -123,12 +121,13 @@ bool ContentBrowserPanel::open_entry(EditorContext& ctx, const std::filesystem::
     const AssetInfo info = read_asset_info(p_path);
     if (!info.valid()) return false;
     switch (info.type) {
-        case AssetType::MESH: ctx.documents->open<MeshDocument>(info.guid)->path = p_path; break;
-        case AssetType::ANIMATION: ctx.documents->open<AnimationDocument>(info.guid)->path = p_path; break;
-        case AssetType::TERRAIN: ctx.documents->open<TerrainDocument>(info.guid)->path = p_path; break;
-        case AssetType::MATERIAL: ctx.documents->open<MaterialDocument>(info.guid)->path = p_path; break;
-        case AssetType::TEXTURE: ctx.documents->open<TextureDocument>(info.guid)->path = p_path; break;
-        case AssetType::LOCOMOTION: ctx.documents->open<LocomotionDocument>(info.guid)->path = p_path; break;
+        case AssetType::TEXTURE:
+        case AssetType::ANIMATION:
+        case AssetType::MESH:
+        case AssetType::MATERIAL:
+            if (!ctx.view_asset) return false;
+            ctx.view_asset(info.type, info.guid, p_path);
+            break;
         case AssetType::TEMPLATE:
             if (!ctx.scene_document) return false;
             ctx.scene_document->open_template(ctx, info.guid, p_path);
@@ -245,15 +244,15 @@ void ContentBrowserPanel::_clear_selection()
     anchor.clear();
 }
 
-void ContentBrowserPanel::_click(const std::filesystem::path& p_path, bool p_ctrl, bool p_shift)
+void ContentBrowserPanel::_click(const std::vector<std::filesystem::path>& p_order, const std::filesystem::path& p_path, bool p_ctrl, bool p_shift)
 {
-    const auto at = [&](const std::filesystem::path& p) { return (int)(std::find(_order.begin(), _order.end(), p) - _order.begin()); };
+    const auto at = [&](const std::filesystem::path& p) { return (int)(std::find(p_order.begin(), p_order.end(), p) - p_order.begin()); };
     const int to = at(p_path);
-    const int from = p_shift && !anchor.empty() ? at(anchor) : (int)_order.size();
-    if (from < (int)_order.size() && to < (int)_order.size()) {
+    const int from = p_shift && !anchor.empty() ? at(anchor) : (int)p_order.size();
+    if (from < (int)p_order.size() && to < (int)p_order.size()) {
         if (!p_ctrl) selection.clear();
         for (int k = ImMin(from, to); k <= ImMax(from, to); ++k) {
-            if (!_is_selected(_order[k])) selection.push_back(_order[k]);
+            if (!_is_selected(p_order[k])) selection.push_back(p_order[k]);
         }
         return;
     }
@@ -289,7 +288,6 @@ bool ContentBrowserPanel::_draw_row(EditorContext& ctx, const Entry& p_entry, ui
     const bool selected = _is_selected(p_entry.path);
     const bool renaming = rename_target == p_entry.path;
     const bool open = p_entry.is_dir && open_folders.contains(p_entry.path);
-    _order.push_back(p_entry.path);
 
     ImGui::PushID(p_entry.path.string().c_str());
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -302,7 +300,7 @@ bool ContentBrowserPanel::_draw_row(EditorContext& ctx, const Entry& p_entry, ui
     if (context && !selected) _select_only(p_entry.path);
     if (clicked && !renaming) {
         const ImGuiIO& io = ImGui::GetIO();
-        _click(p_entry.path, io.KeyCtrl, io.KeyShift);
+        _pending_click = { p_entry.path, io.KeyCtrl, io.KeyShift };
     }
     const bool activated = hovered && !renaming && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
     if (!p_entry.is_dir && !renaming && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !ImGui::GetDragDropPayload()) {
@@ -492,6 +490,19 @@ void ContentBrowserPanel::_draw_list(EditorContext& ctx, const char* p_id, ImVec
             }
         }
         ImGui::Dummy(ImVec2(0.0f, 0.0f));
+        if (!_pending_click.path.empty()) {
+            std::vector<std::filesystem::path> order;
+            if (p_results) {
+                order.reserve(results.size());
+                for (const Entry& e : results) order.push_back(e.path);
+            } else {
+                order.reserve(rows.size());
+                for (const Row& r : rows) order.push_back(r.entry->path);
+            }
+            const PendingClick click = std::move(_pending_click);
+            _pending_click = {};
+            _click(order, click.path, click.ctrl, click.shift);
+        }
         if (!p_results) {
             const ImRect area = ImGui::GetCurrentWindow()->Rect();
             if (ImGui::BeginDragDropTargetCustom(area, ImGui::GetID("##root_drop"))) {
@@ -525,7 +536,6 @@ void ContentBrowserPanel::draw_contents(EditorContext& ctx)
     registry = ctx.assets;
     if (root != ctx.project->assets_dir) _reset(ctx.project->assets_dir);
     _cache_tick(ImGui::GetTime());
-    _order.clear();
 
     const ImVec2 top = ImGui::GetCursorScreenPos();
     const float bar_h = _draw_import_bar(ctx, top);

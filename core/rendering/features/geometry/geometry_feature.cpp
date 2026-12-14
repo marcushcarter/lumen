@@ -904,7 +904,7 @@ void GeometryFeature::_create_visbuffer_compact_pass(RenderGraph::Pass& r_pass, 
                 VkDeviceAddress camera_addr;
                 VkDeviceAddress terrain_addr;
             } tp{ pc.camera_addr, cl.graph->buffer("Terrain")->device_address };
-            cl.dd->command_bind_pipeline(cl.cmd, terrain_pipe);
+            cl.dd->command_bind_pipeline(cl.cmd, wireframe ? terrain_wire_pipe : terrain_pipe);
             cl.dd->command_bind_push_constants(cl.cmd, sizeof(tp), &tp);
             cl.dd->command_bind_index_buffer(cl.cmd, t.quarter_indices.buffer, 0, VK_INDEX_TYPE_UINT16);
             cl.draw_indexed("Terrain", TERRAIN_QUARTER_INDICES, t.patch_count);
@@ -914,7 +914,7 @@ void GeometryFeature::_create_visbuffer_compact_pass(RenderGraph::Pass& r_pass, 
             cl.dd->command_bind_index_buffer(cl.cmd, indices->buffer, 0, VK_INDEX_TYPE_UINT32);
             for (uint32_t b = 0; b < RASTER_BIN_COUNT; b++) {
                 pc.bin = b;
-                cl.dd->command_bind_pipeline(cl.cmd, visbuffer_compact_pipes[b]);
+                cl.dd->command_bind_pipeline(cl.cmd, wireframe ? visbuffer_compact_wire_pipes[b] : visbuffer_compact_pipes[b]);
                 cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
                 cl.draw_indexed_indirect(p_late ? "Visbuffer 2" : "Visbuffer 1", *args, (pc.phase * RASTER_BIN_COUNT + b) * COMPACT_CMD_SIZE, 1, COMPACT_CMD_SIZE);
             }
@@ -944,7 +944,7 @@ void GeometryFeature::_create_visbuffer_compact_pass(RenderGraph::Pass& r_pass, 
             const uint32_t stride = std::max(1u, ref_capacity);
             for (uint32_t b = 0; b < RASTER_BIN_COUNT; b++) {
                 sp.bin = b;
-                cl.dd->command_bind_pipeline(cl.cmd, visbuffer_spill_pipes[b]);
+                cl.dd->command_bind_pipeline(cl.cmd, wireframe ? visbuffer_spill_wire_pipes[b] : visbuffer_spill_pipes[b]);
                 cl.dd->command_bind_push_constants(cl.cmd, sizeof(sp), &sp);
                 cl.draw_indirect_count(p_late ? "Visbuffer 2 spill" : "Visbuffer 1 spill", *spill, (VkDeviceSize)pc.phase * stride * COMPACT_SPILL_CMD_SIZE, *args, COMPACT_ARGS_SPILL_OFFSET + pc.phase * sizeof(uint32_t), stride, COMPACT_SPILL_CMD_SIZE);
             }
@@ -1446,6 +1446,17 @@ Error GeometryFeature::create_pipelines()
         pipeline_ci.fragment_shader = shaders[4 + variant + 1];
         pipeline_ci.name = SPILL_NAMES[b];
         visbuffer_spill_pipes[b] = ctx->dd->graphics_pipeline_create(pipeline_ci);
+        pipeline_ci.polygon_mode = VK_POLYGON_MODE_LINE;
+        pipeline_ci.cull_mode = VK_CULL_MODE_NONE;
+        pipeline_ci.vertex_shader = shaders[variant];
+        pipeline_ci.fragment_shader = shaders[variant + 1];
+        pipeline_ci.name = COMPACT_NAMES[b];
+        visbuffer_compact_wire_pipes[b] = ctx->dd->graphics_pipeline_create(pipeline_ci);
+        pipeline_ci.vertex_shader = shaders[4 + variant];
+        pipeline_ci.fragment_shader = shaders[4 + variant + 1];
+        pipeline_ci.name = SPILL_NAMES[b];
+        visbuffer_spill_wire_pipes[b] = ctx->dd->graphics_pipeline_create(pipeline_ci);
+        pipeline_ci.polygon_mode = VK_POLYGON_MODE_FILL;
     }
     for (VkShaderModule m : shaders) ctx->dd->shader_free(m);
 
@@ -1456,6 +1467,9 @@ Error GeometryFeature::create_pipelines()
     pipeline_ci.fragment_shader = terrain_fs;
     pipeline_ci.name = "raster/terrain";
     terrain_pipe = ctx->dd->graphics_pipeline_create(pipeline_ci);
+    pipeline_ci.polygon_mode = VK_POLYGON_MODE_LINE;
+    pipeline_ci.cull_mode = VK_CULL_MODE_NONE;
+    terrain_wire_pipe = ctx->dd->graphics_pipeline_create(pipeline_ci);
     ctx->dd->shader_free(terrain_vs);
     ctx->dd->shader_free(terrain_fs);
     }
@@ -1467,6 +1481,8 @@ void GeometryFeature::destroy_resources()
 {
     ctx->dd->pipeline_free(terrain_pipe);
     terrain_pipe = {};
+    ctx->dd->pipeline_free(terrain_wire_pipe);
+    terrain_wire_pipe = {};
     ctx->dd->pipeline_free(instance_cull_pipe);
     ctx->dd->pipeline_free(node_seed_pipe);
     ctx->dd->pipeline_free(node_traverse_pipe);
@@ -1480,6 +1496,8 @@ void GeometryFeature::destroy_resources()
     ctx->dd->pipeline_free(skin_clusters_pipe);
     for (drivers::DeviceDriverVulkan::Pipeline& p : visbuffer_compact_pipes) ctx->dd->pipeline_free(p);
     for (drivers::DeviceDriverVulkan::Pipeline& p : visbuffer_spill_pipes) ctx->dd->pipeline_free(p);
+    for (drivers::DeviceDriverVulkan::Pipeline& p : visbuffer_compact_wire_pipes) ctx->dd->pipeline_free(p);
+    for (drivers::DeviceDriverVulkan::Pipeline& p : visbuffer_spill_wire_pipes) ctx->dd->pipeline_free(p);
     ctx->dd->sampler_free(hiz_sampler);
     ctx->dd->sampler_free(material_sampler);
     ctx->dd->buffer_free(hiz_tail_buffer);

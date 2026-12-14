@@ -33,6 +33,7 @@ struct PanelTabResult
 {
     int clicked = -1;
     int closed = -1;
+    int context = -1;
     bool menu = false;
 };
 

@@ -200,6 +200,7 @@ void ScenePanel::draw_contents(EditorContext& ctx)
 
     if (selection.primary() != last_primary) {
         last_primary = selection.primary();
+        anchor = last_primary;
         if (last_primary != ENTITY_NULL) _reveal(ctx, last_primary);
     }
 

@@ -13,7 +13,9 @@ struct OrbitCamera
     static constexpr float MIN_SPEED = 0.05f;
     static constexpr float MAX_SPEED = 20.0f;
     static constexpr float FLY_SPEED = 8.0f;
-    static constexpr float FLY_WHEEL_STEP = 2.0f;
+    static constexpr float FLY_SPEED_STEP = 1.25f;
+    static constexpr float FLY_ACCEL = 30.0f;
+    static constexpr float FLY_DAMPING = 22.0f;
 
     struct Input {
         glm::vec2 rotate = glm::vec2(0.0f);
@@ -35,6 +37,8 @@ struct OrbitCamera
     float max_distance = 50.0f;
     bool keep_view = false;
     bool fly = false;
+    glm::vec3 velocity = glm::vec3(0.0f);
+    double speed_changed = -1.0;
 
     void rotate(float p_dx, float p_dy);
     void zoom(float p_wheel);
@@ -51,6 +55,11 @@ struct OrbitDrag
 {
     bool rotating = false;
     bool panning = false;
+    bool left_rotate = false;
+    bool can_pan = true;
+    bool can_zoom = true;
+    bool keys = true;
+    int pan_button = 0;
 
     OrbitCamera::Input update(bool p_hovered, bool p_can_start);
     void release() { rotating = panning = false; }

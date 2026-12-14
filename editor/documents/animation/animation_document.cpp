@@ -30,8 +30,6 @@ Error AnimationDocument::create(EditorContext& ctx)
         return FAILED;
     }
     auto section = tbl[asset_type_section(AssetType::ANIMATION)];
-    loop = section["loop"].value_or(true);
-    preview_mesh = Guid::from_string(section["preview_mesh"].value_or(std::string()));
     if (const toml::table* t = section.as_table()) {
         LAnimation authored;
         AnimationCooker::read_authored(*t, authored);
@@ -43,9 +41,7 @@ Error AnimationDocument::create(EditorContext& ctx)
     saved_curves = curves;
 
     _poll_clip(ctx, true);
-    if (!preview_mesh.valid()) preview_mesh = RigPreview::find_mesh(ctx, clip.skeleton);
-    saved_loop = loop;
-    saved_preview_mesh = preview_mesh;
+    preview_mesh = RigPreview::find_mesh(ctx, clip.skeleton);
 
     _create_layout();
     layout.add_panel<AnimationDetailsPanel>()->tab = this;
@@ -72,9 +68,6 @@ Error AnimationDocument::save(EditorContext& ctx)
     catch (const toml::parse_error&) { return FAILED; }
     toml::table* section = tbl[asset_type_section(AssetType::ANIMATION)].as_table();
     if (!section) return FAILED;
-    section->insert_or_assign("loop", loop);
-    if (preview_mesh.valid()) section->insert_or_assign("preview_mesh", preview_mesh.to_string());
-    else section->erase("preview_mesh");
     LAnimation authored;
     authored.events = events;
     authored.curves = curves;
@@ -93,17 +86,14 @@ Error AnimationDocument::save(EditorContext& ctx)
         if (clip.save_cooked(ctx.project->content_path(guid)) != OK) log_write("Animation: failed to write the clip of '%s'.", path.string().c_str());
     }
 
-    saved_loop = loop;
-    saved_preview_mesh = preview_mesh;
     saved_events = events;
     saved_curves = curves;
     _refresh_title();
     return OK;
 }
 
-void AnimationDocument::on_update(EditorContext& ctx, float p_dt)
+void AnimationDocument::tick(EditorContext& ctx, float p_dt)
 {
-    _draw_layout(ctx);
     _update_orbit();
     _poll_clip(ctx, false);
     _sync_preview(ctx);
@@ -115,9 +105,13 @@ void AnimationDocument::on_update(EditorContext& ctx, float p_dt)
 
     vec3 center;
     float radius;
-    if (!_framed && ctx.renderer && rig_preview.bounds(ctx.renderer->geometry, preview_mesh, center, radius)) {
-        orbit.frame(center, radius);
-        _framed = true;
+    if (ctx.renderer && rig_preview.bounds(ctx.renderer->geometry, preview_mesh, center, radius)) {
+        if (!_framed) {
+            orbit.frame(center, radius);
+            _framed = true;
+        } else {
+            orbit.target = glm::mix(orbit.target, center, 1.0f - std::exp(-p_dt * FOLLOW_RATE));
+        }
     }
     orbit.update();
 }

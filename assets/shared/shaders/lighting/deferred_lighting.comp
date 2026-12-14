@@ -49,6 +49,7 @@ layout(push_constant, scalar) uniform Push {
 } pc;
 
 #include "lighting/ss_common.glsl"
+#include "lighting/contact_shadow.glsl"
 
 const float SS_PLANE_TOLERANCE = 0.03;
 const float GI_NORMAL_POWER = 8.0;
@@ -153,12 +154,6 @@ const vec3 DEV_GROUND = vec3(0.45);
 layout(constant_id = 0) const uint TILE_TYPE = SHADING_TILE_MIXED;
 layout(constant_id = 1) const bool DEV = false;
 
-const uint CONTACT_STEPS = 12u;
-const float CONTACT_LENGTH = 0.3;
-const float CONTACT_LENGTH_SLOPE = 0.004;
-const float CONTACT_LENGTH_MAX = 1.0;
-const float CONTACT_THICKNESS = 0.02;
-const float CONTACT_OFFSET = 0.01;
 
 float sun_shadow_maps(vec3 p_world, vec3 p_n) {
     if (all(equal(uvec2(pc.shadows), uvec2(0u)))) return 1.0;
@@ -167,14 +162,7 @@ float sun_shadow_maps(vec3 p_world, vec3 p_n) {
 
 float contact_shadow(ivec2 p_pixel, vec3 p_world, vec3 p_n, vec3 p_l) {
     if (pc.contact == 0u) return 1.0;
-    const float d = distance(pc.camera.position.xyz, p_world);
-    const float len = min(CONTACT_LENGTH + d * CONTACT_LENGTH_SLOPE, CONTACT_LENGTH_MAX);
-    const float jitter = fract(52.9829189 * fract(dot(vec2(p_pixel) + float(pc.frame & 63u) * 5.588238, vec2(0.06711056, 0.00583715))));
-    vec2 uv;
-    float free_t;
-    bool clear;
-    const int r = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, pc.depth_index, ivec2(pc.width, pc.height), p_world + p_n * (CONTACT_OFFSET + d * 0.0005), p_l, len, CONTACT_STEPS, 1.0, CONTACT_THICKNESS + d * 0.002, jitter, uv, free_t, clear);
-    return r == SS_TRACE_HIT ? 0.0 : 1.0;
+    return contact_shadow_trace(pc.camera, pc.depth_index, ivec2(pc.width, pc.height), pc.frame, p_pixel, p_world, p_n, p_l);
 }
 
 vec3 dev_world(ivec2 p_pixel, float p_depth) {

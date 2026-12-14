@@ -16,7 +16,6 @@ struct MeshDocument : AssetDocument
     static constexpr DocumentKind KIND = DocumentKind::MESH;
     static constexpr const char* ICON = ICON_FA_CUBE;
     static constexpr double STATS_POLL_S = 1.0;
-    static constexpr float BONE_PICK_PX = 12.0f;
 
     LMeshStats mesh_stats;
     RigPreview rig_preview;
@@ -32,7 +31,6 @@ struct MeshDocument : AssetDocument
     CollisionView collision;
     int32_t selected_shape = -1;
 
-    int32_t selected_bone = -1;
 
     std::vector<Guid> materials;
     std::vector<Guid> saved_materials;
@@ -60,13 +58,11 @@ struct MeshDocument : AssetDocument
     int32_t free_source(CollisionType p_type) const;
     void _frame(EditorContext& ctx);
 
-    void _pick_bone(EditorContext& ctx);
-    void _draw_bones(DebugDraw& r_draw) const;
     bool materials_dirty() const { return materials != saved_materials; }
     bool dirty() const override { return shapes_dirty() || materials_dirty(); }
     Error create(EditorContext& ctx) override;
     Error save(EditorContext& ctx) override;
-    void on_update(EditorContext& ctx, float p_dt) override;
+    void tick(EditorContext& ctx, float p_dt) override;
 };
 
 }

@@ -51,6 +51,7 @@ struct EditorLayout
     ImVec2 area_max = ImVec2(0.0f, 0.0f);
 
     Panel* close_request = nullptr;
+    Panel* _menu_panel = nullptr;
 
     void add(Panel* p_panel, DockZone p_zone, bool p_open = true);
     void set_document(const std::vector<Slot>& p_slots, bool p_locked);

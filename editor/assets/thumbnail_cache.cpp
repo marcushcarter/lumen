@@ -336,11 +336,7 @@ const ThumbnailCache::ParsedAnimation* ThumbnailCache::_parsed_animation(EditorC
         p.stamp = r_stamp;
         p.mesh = {};
         if (p.clip.load_cooked(_content_file(ctx, p_guid)) != Error::OK) p.clip = LAnimation{};
-        toml::table tbl;
-        try { tbl = toml::parse_file(file.string()); }
-        catch (const toml::parse_error&) {}
-        p.mesh = Guid::from_string(tbl[asset_type_section(AssetType::ANIMATION)]["preview_mesh"].value_or(std::string()));
-        if (!p.mesh.valid()) p.mesh = RigPreview::find_mesh(ctx, p.clip.skeleton);
+        p.mesh = RigPreview::find_mesh(ctx, p.clip.skeleton);
     }
     return p.clip.frame_count && p.mesh.valid() ? &p : nullptr;
 }
@@ -365,10 +361,7 @@ Guid ThumbnailCache::_clip_preview_mesh(EditorContext& ctx, Guid p_clip)
     toml::table tbl;
     try { tbl = toml::parse_file(file.string()); }
     catch (const toml::parse_error&) { return {}; }
-    auto section = tbl[asset_type_section(AssetType::ANIMATION)];
-    const Guid mesh = Guid::from_string(section["preview_mesh"].value_or(std::string()));
-    if (mesh.valid()) return mesh;
-    return RigPreview::find_mesh(ctx, Guid::from_string(section["skeleton"].value_or(std::string())));
+    return RigPreview::find_mesh(ctx, Guid::from_string(tbl[asset_type_section(AssetType::ANIMATION)]["skeleton"].value_or(std::string())));
 }
 
 const ThumbnailCache::ParsedMesh* ThumbnailCache::_parsed_mesh(EditorContext& ctx, Guid p_guid, uint64_t& r_stamp)

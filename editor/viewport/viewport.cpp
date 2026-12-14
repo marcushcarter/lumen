@@ -188,7 +188,6 @@ void Viewport::_submit_debug_draw(EditorContext& ctx, bool p_live)
 {
     const ViewportView& view = viewport_view();
     if (view.culling_paused) _draw_cull_frustum(ctx);
-    debug_entities.clear();
     if (p_live && view.overlay == ViewOverlay::BUOYANCY) play->physics_system.physics.debug_draw_buoyancy(debug_draw(), play->physics_system.focus, BUOYANCY_DEBUG_RADIUS);
     if (!ctx.renderer) return;
     const Scene* scene = p_live ? &play->runtime : ctx.scene;
@@ -198,17 +197,8 @@ void Viewport::_submit_debug_draw(EditorContext& ctx, bool p_live)
         if (p_live) play->physics_system.water.debug_draw_flow(debug_draw(), ctx.renderer->main_view.camera.position);
     }
 
-    if (ctx.selection) {
-        std::vector<Entity> sub;
-        for (const Entity e : ctx.selection->entities) {
-            const Entity root = p_live ? play->to_runtime(e) : e;
-            scene->subtree(root, sub);
-            for (const Entity s : sub) if (std::find(debug_entities.begin(), debug_entities.end(), s) == debug_entities.end()) debug_entities.push_back(s);
-        }
-    }
     const EntityDebugSource source{ .renderer = *ctx.renderer, .project = ctx.project, .meshes = &collision_meshes };
-    const uint32_t kinds = view_overlay_kinds(view.overlay);
-    if (kinds) debug_draw_entities(debug_draw(), *scene, debug_entities, source, kinds);
+    debug_draw_nearby(debug_draw(), *scene, source, view_overlay_kinds(view.overlay), ctx.renderer->main_view.camera);
 }
 
 void Viewport::_draw_cull_frustum(EditorContext& ctx)
@@ -331,10 +321,10 @@ void Viewport::draw_bar(ImVec2 p_min, ImVec2 p_max, bool p_overlay)
         }
         bar.end_combo();
     }
-    if (p_overlay && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Debug drawn for the selected entity.");
+    if (p_overlay && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Debug drawn for everything nearby in view.");
 
     if (p_overlay) {
-        static constexpr const char* SIM_TOOL_NAMES[] = { "Shape Spawn", "Physics Debugging" };
+        static constexpr const char* SIM_TOOL_NAMES[] = { "Select", "Shape Spawn", "Physics Debugging" };
         static_assert(std::size(SIM_TOOL_NAMES) == (size_t)SimTool::COUNT);
         if (bar.combo("##sim_tool", SIM_TOOL_NAMES[(int)view.sim_tool], combo_w * 1.4f)) {
             for (int i = 0; i < (int)SimTool::COUNT; i++) {
@@ -352,6 +342,7 @@ void Viewport::draw_bar(ImVec2 p_min, ImVec2 p_max, bool p_overlay)
     }
 
     if (bar.toggle("##freeze_culling", ICON_FA_SNOWFLAKE "  Freeze Culling", view.culling_paused ? "Culling is frozen where you paused it" : "Freeze culling", view.culling_paused)) view.culling_paused = !view.culling_paused;
+    if (bar.toggle("##wireframe", ICON_FA_CUBE "  Wireframe", "Draw geometry as wireframe", view.wireframe)) view.wireframe = !view.wireframe;
     if (bar.toggle("##stats", "IM", "Frame stats", view.stats)) view.stats = !view.stats;
     ImGui::Dummy(ImVec2(0.0f, 0.0f));
     ImGui::EndChild();
@@ -412,6 +403,7 @@ void Viewport::_draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size)
     const bool live = play && play->active();
     const bool playing = play && play->game();
     const bool sim_mode = live && play->playing() && !playing;
+    const bool selecting = !playing && (!sim_mode || view.sim_tool == SimTool::SELECT);
 
     uint32_t picked = PickFeature::NONE;
     float picked_depth = 0.0f;
@@ -427,7 +419,7 @@ void Viewport::_draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size)
         if (world.has<EntityIdComponent>(e)) ctx.selection->select(e);
     }
 
-    const bool outline_on = !playing && !sim_mode;
+    const bool outline_on = selecting;
     if (ctx.render_path) ctx.render_path->outline.enabled = outline_on;
     if (outline_on && ctx.render_path && ctx.selection) {
         if (live) {
@@ -476,25 +468,38 @@ void Viewport::_draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size)
     const ImVec2 p_end(p_pos.x + p_size.x, p_pos.y + p_size.y);
     ImGui::SetCursorScreenPos(p_pos);
     ImGui::InvisibleButton("##scene_image", p_size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
-    const bool image_clicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
-    const bool image_hovered = ImGui::IsItemHovered();
+    const bool item_hovered = ImGui::IsItemHovered();
     if (set) dl->AddImage((ImTextureID)set, p_pos, p_end, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
     else dl->AddRectFilled(p_pos, p_end, ui.color.viewport_back);
+    const bool axis_hot = !playing && _draw_axis_gizmo(ctx, p_pos, p_size, item_hovered && !popup_open_last_frame && !camera_drag.active() && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle));
+    const bool image_hovered = item_hovered && !axis_hot;
+    const bool image_clicked = image_hovered && ImGui::IsItemClicked(ImGuiMouseButton_Left);
 
     const bool gizmo_hover_ok = image_hovered && !popup_open_last_frame && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle);
     const uint8_t gizmo_parts = view_action_gizmo_parts(view.action);
     gizmo.parts = gizmo_parts;
     shape_gizmo.gizmo.parts = gizmo_parts;
     const bool gizmo_on = !playing && !sim_mode && gizmo_parts != 0;
+    ImGui::PushClipRect(p_pos, p_end, true);
     const bool gizmo_hot = gizmo_on && set && _draw_gizmo(ctx, p_pos, p_size, gizmo_hover_ok);
+    ImGui::PopClipRect();
     if (!gizmo_on) {
         gizmo.reset();
         shape_gizmo.reset();
     }
-    const bool pick_click = !playing && !sim_mode && !gizmo_hot && image_clicked;
+    const bool pick_click = selecting && !gizmo_hot && image_clicked;
     const ImVec2 mouse = ImGui::GetMousePos();
     if (!playing) _asset_drop(ctx, p_pos, p_size);
     if (view.stats) draw_stats(ctx, p_pos);
+    if (ctx.editor_camera && ctx.editor_camera->fly && ImGui::GetTime() - ctx.editor_camera->speed_changed < SPEED_TOAST_S) {
+        const float style_pad = ImGui::GetStyle().FramePadding.x;
+        char text[32];
+        std::snprintf(text, sizeof(text), "Speed %.2fx", ctx.editor_camera->speed);
+        const ImVec2 ts = ImGui::CalcTextSize(text);
+        const ImVec2 at(ImFloor(p_pos.x + (p_size.x - ts.x) * 0.5f), ImFloor(p_pos.y + p_size.y - ts.y - style_pad * 2.0f));
+        dl->AddRectFilled(ImVec2(at.x - style_pad, at.y - style_pad * 0.5f), ImVec2(at.x + ts.x + style_pad, at.y + ts.y + style_pad * 0.5f), ui_with_alpha(ui.color.viewport_back, 0.75f));
+        dl->AddText(at, ui.color.text_hi, text);
+    }
 
     if (pick_click && ctx.render_path && !popup_open_last_frame) ctx.render_path->pick.request((mouse.x - p_pos.x) / p_size.x, 1.0f - (mouse.y - p_pos.y) / p_size.y);
     if (playing && !game_captured) {
@@ -516,7 +521,9 @@ void Viewport::_draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size)
     if (sim_mode && view.sim_tool == SimTool::SPAWN && !popup_open_last_frame && image_hovered && image_clicked) _spawn_at_mouse(ctx, p_pos, p_size);
     if (sim_mode && view.sim_tool == SimTool::GRAB) {
         _physics_grab(ctx, p_pos, p_size, image_hovered && !popup_open_last_frame && !camera_drag.active(), image_clicked && !popup_open_last_frame);
+        ImGui::PushClipRect(p_pos, ImVec2(p_pos.x + p_size.x, p_pos.y + p_size.y), true);
         _draw_grab(ctx, p_pos, p_size);
+        ImGui::PopClipRect();
     } else {
         grab = {};
     }
@@ -526,7 +533,9 @@ void Viewport::_draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size)
     camera_input = playing ? OrbitCamera::Input{} : camera_drag.update(image_hovered, camera_ok);
     if (!camera_ok && !camera_drag.active()) camera_input.keys = false;
     if (!game_captured) {
-        if (camera_drag.active() && !cursor_lock.active) cursor_lock.begin();
+        if (camera_drag.active() && !cursor_lock.active) {
+            cursor_lock.begin();
+        }
         if (!camera_drag.active() && cursor_lock.active) cursor_lock.end();
         if (cursor_lock.active) {
             float dx = 0.0f;
@@ -540,7 +549,7 @@ void Viewport::_draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size)
     camera_view_height = p_size.y;
     if (ctx.render_path) {
         const bool mouse_free = !ImGui::IsAnyMouseDown() && !camera_drag.active() && !cursor_lock.active;
-        const bool hover_on = outline_on && image_hovered && mouse_free && !sim_mode && !gizmo_hot && !popup_open_last_frame && !drop.active;
+        const bool hover_on = outline_on && image_hovered && mouse_free && selecting && !gizmo_hot && !popup_open_last_frame && !drop.active;
         ctx.render_path->outline.set_hover(hover_on, vec2((mouse.x - p_pos.x) / p_size.x, 1.0f - (mouse.y - p_pos.y) / p_size.y));
     }
     popup_open_last_frame = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
@@ -548,6 +557,7 @@ void Viewport::_draw_image(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size)
     if (ctx.render_path) {
         ctx.render_path->geometry.freeze = view.culling_paused;
         ctx.render_path->geometry.collect_stats = view.stats;
+        ctx.render_path->geometry.wireframe = view.wireframe;
         ctx.renderer->terrain.freeze = view.culling_paused;
         ctx.render_path->debug.view = (uint32_t)std::clamp(view.debug_view, 0, DEBUG_VIEW_COUNT - 1);
     }
@@ -733,6 +743,95 @@ void Viewport::_finish_drop(EditorContext& ctx, float p_depth, bool p_hit)
     const vec3 position = drop.origin + drop.direction * distance;
     if (drop.is_template) editor_spawn_template(ctx, drop.guid, ENTITY_NULL, &position);
     else editor_spawn(ctx, SpawnType::MESH, ENTITY_NULL, drop.guid, &position);
+}
+
+bool Viewport::_draw_axis_gizmo(EditorContext& ctx, ImVec2 p_pos, ImVec2 p_size, bool p_hover_ok)
+{
+    static constexpr float RADIUS = 46.0f;
+    static constexpr float MARGIN = 10.0f;
+    static constexpr float BALL = 9.0f;
+    static constexpr float NEG_BALL = 7.0f;
+    static constexpr float AXIS_LEN = 0.78f;
+    static constexpr float DRAG_PX = 3.0f;
+
+    OrbitCamera* orbit = ctx.editor_camera;
+    if (!orbit || p_size.x < RADIUS * 3.0f || p_size.y < RADIUS * 3.0f) return false;
+    const UiStyle& ui = ui_style();
+    const ImVec2 c(ImFloor(p_pos.x + p_size.x - MARGIN - RADIUS), ImFloor(p_pos.y + MARGIN + RADIUS));
+    const ImVec2 mouse = ImGui::GetMousePos();
+    const float mdx = mouse.x - c.x;
+    const float mdy = mouse.y - c.y;
+    const bool over = mdx * mdx + mdy * mdy <= RADIUS * RADIUS;
+
+    const glm::mat3 rot = glm::mat3(ctx.renderer->main_view.camera.view());
+    const glm::vec3 axes[3] = { glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f) };
+    const ImU32 colors[3] = { ui.color.axis_x, ui.color.axis_y, ui.color.axis_z };
+    static const char* labels[3] = { "X", "Y", "Z" };
+
+    struct Ball { ImVec2 p; float depth; int axis; bool positive; };
+    Ball balls[6];
+    for (int i = 0; i < 3; i++) {
+        const glm::vec3 v = rot * axes[i];
+        const float len = RADIUS - BALL - 2.0f;
+        balls[i * 2] = { ImVec2(c.x + v.x * len, c.y - v.y * len), v.z, i, true };
+        balls[i * 2 + 1] = { ImVec2(c.x - v.x * len, c.y + v.y * len), -v.z, i, false };
+    }
+    std::sort(std::begin(balls), std::end(balls), [](const Ball& a, const Ball& b) { return a.depth < b.depth; });
+
+    int hot = -1;
+    if (over && p_hover_ok) {
+        float best = FLT_MAX;
+        for (int i = 0; i < 6; i++) {
+            const float r = balls[i].positive ? BALL : NEG_BALL;
+            const float dx = mouse.x - balls[i].p.x;
+            const float dy = mouse.y - balls[i].p.y;
+            const float d = dx * dx + dy * dy;
+            if (d <= (r + 2.0f) * (r + 2.0f) && d <= best) {
+                best = d;
+                hot = i;
+            }
+        }
+    }
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if ((over && p_hover_ok) || axis_dragging) dl->AddCircleFilled(c, RADIUS, ui_with_alpha(ui.color.text_hi, 0.12f), 48);
+    for (int i = 0; i < 6; i++) {
+        const Ball& b = balls[i];
+        const ImU32 col = colors[b.axis];
+        const bool lit = i == hot;
+        if (b.positive) {
+            const ImVec2 end(c.x + (b.p.x - c.x) * AXIS_LEN, c.y + (b.p.y - c.y) * AXIS_LEN);
+            dl->AddLine(c, end, col, 2.0f);
+            dl->AddCircleFilled(b.p, BALL, col, 24);
+            if (lit) dl->AddCircle(b.p, BALL, ui.color.text_hi, 24, 1.5f);
+            const ImVec2 ts = ImGui::CalcTextSize(labels[b.axis]);
+            dl->AddText(ImVec2(ImFloor(b.p.x - ts.x * 0.5f), ImFloor(b.p.y - ts.y * 0.5f)), lit ? ui.color.text_hi : IM_COL32(0, 0, 0, 255), labels[b.axis]);
+        } else {
+            dl->AddCircleFilled(b.p, NEG_BALL, ui_with_alpha(col, lit ? 0.9f : 0.35f), 24);
+            dl->AddCircle(b.p, NEG_BALL, col, 24, 1.0f);
+        }
+    }
+
+    if (over && p_hover_ok && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        axis_dragging = true;
+        axis_moved = false;
+        axis_press = hot >= 0 ? balls[hot].axis * 2 + (balls[hot].positive ? 0 : 1) : -1;
+    }
+    if (axis_dragging) {
+        const ImGuiIO& io = ImGui::GetIO();
+        if (io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] >= DRAG_PX * DRAG_PX) axis_moved = true;
+        if (axis_moved && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) orbit->rotate(io.MouseDelta.x, io.MouseDelta.y);
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            if (!axis_moved && axis_press >= 0) {
+                const glm::vec3 dir = axes[axis_press / 2] * (axis_press % 2 ? -1.0f : 1.0f);
+                orbit->look_from(orbit->target + dir * orbit->distance, orbit->target);
+            }
+            axis_dragging = false;
+            axis_press = -1;
+        }
+        return true;
+    }
+    return over && p_hover_ok;
 }
 
 void Viewport::draw(EditorContext& ctx, ImVec2 p_min, ImVec2 p_max)

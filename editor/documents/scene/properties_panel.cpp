@@ -5,6 +5,7 @@
 #include <editor/assets/asset_drag_payload.h>
 #include <editor/assets/asset_registry.h>
 #include <editor/assets/asset_field.h>
+#include <editor/assets/resource_viewer_panel.h>
 #include <editor/documents/scene/editor_selection.h>
 #include <editor/documents/scene/scene_document.h>
 #include <editor/documents/scene/template_document.h>
@@ -108,9 +109,34 @@ static const char* _mesh_collision_status(EditorContext& ctx, const Scene& p_wor
     return c.status;
 }
 
+void PropertiesPanel::_draw_asset(EditorContext& ctx)
+{
+    const UiStyle& ui = ui_style();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ui.panel.padding);
+    const bool shown = ImGui::BeginChild("##asset_properties", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleVar();
+    if (shown) {
+        ResourceViewerPanel& viewer = *ctx.resource_viewer;
+        viewer.draw_properties(ctx);
+        if (viewer.document) {
+            ui_spacing();
+            const bool dirty = viewer.dirty();
+            if (!dirty) ImGui::BeginDisabled();
+            if (ImGui::Button(ICON_FA_FLOPPY_DISK "  Save", ImVec2(-FLT_MIN, 0.0f))) viewer.save(ctx);
+            if (!dirty) ImGui::EndDisabled();
+        }
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+    }
+    ImGui::EndChild();
+}
+
 void PropertiesPanel::draw_contents(EditorContext& ctx)
 {
     const UiStyle& ui = ui_style();
+    if (ctx.resource_viewer && ctx.resource_viewer->inspecting) {
+        _draw_asset(ctx);
+        return;
+    }
     if (!ctx.template_doc && ctx.scene_document && !ctx.scene_document->has_world()) return;
     if (!ctx.scene || !ctx.selection) return;
     Scene& world = *ctx.scene;

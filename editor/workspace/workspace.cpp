@@ -1,9 +1,12 @@
 #include <editor/viewport/viewport.h>
+#include <core/assets/asset_common.h>
 #include <editor/viewport/viewport_windows.h>
 #include <editor/workspace/workspace.h>
 #include <core/rendering/renderer.h>
 #include <core/project/project.h>
 #include <editor/documents/document_manager.h>
+#include <editor/documents/asset_document.h>
+#include <editor/assets/asset_registry.h>
 #include <editor/layout/document_layout.h>
 #include <editor/play/editor_play.h>
 #include <editor/tools/settings/editor_settings_tool.h>
@@ -32,13 +35,59 @@ void Workspace::initialize()
     project_settings = std::make_unique<ToolPanel>(std::make_unique<ProjectSettingsTool>(), "Project Settings", ICON_FA_WRENCH);
     layout.add(&gpu_profiler, DockZone::BOTTOM, false);
     layout.add(&memory, DockZone::BOTTOM, false);
+    layout.add(&graph_view, DockZone::BOTTOM);
+    layout.add(&build, DockZone::RIGHT_BOTTOM);
+    layout.add(&resource_viewer, DockZone::RIGHT_BOTTOM, false);
+    _default_slots = layout.slots;
     layout.add(version_control.get(), DockZone::RIGHT_BOTTOM, false);
     layout.add(editor_settings.get(), DockZone::RIGHT_BOTTOM, false);
     layout.add(project_settings.get(), DockZone::RIGHT_BOTTOM, false);
 }
 
+bool Workspace::view_asset(EditorContext& ctx, AssetType p_type, Guid p_guid, const std::filesystem::path& p_path)
+{
+    bool ok = false;
+    switch (p_type) {
+        case AssetType::TEXTURE: ok = resource_viewer.open_texture(ctx, p_guid, p_path); break;
+        case AssetType::ANIMATION: ok = resource_viewer.open_document(ctx, ViewerKind::ANIMATION, p_guid, p_path); break;
+        case AssetType::MESH: ok = resource_viewer.open_document(ctx, ViewerKind::MESH, p_guid, p_path); break;
+        case AssetType::MATERIAL: ok = resource_viewer.open_document(ctx, ViewerKind::MATERIAL, p_guid, p_path); break;
+        default: break;
+    }
+    if (!ok) return false;
+    layout.open(&resource_viewer);
+    resource_viewer.inspect(ctx);
+    for (const EditorLayout::Slot& s : layout.document_slots) {
+        if (s.panel == &scene.properties) layout.active[(size_t)s.zone] = scene.properties.name();
+    }
+    return true;
+}
+
+bool Workspace::confirm_discard_viewer(EditorContext& ctx)
+{
+    if (!resource_viewer.dirty()) return true;
+    if (!DocumentManager::_confirm_discard(ctx, *resource_viewer.document)) return false;
+    resource_viewer.release(ctx);
+    return true;
+}
+
+void Workspace::reset_layout()
+{
+    const EditorLayout fresh;
+    layout.left_w = fresh.left_w;
+    layout.right_w = fresh.right_w;
+    layout.bottom_h = fresh.bottom_h;
+    layout.left_split_y = fresh.left_split_y;
+    layout.right_split_y = fresh.right_split_y;
+    layout.slots = _default_slots;
+    layout.document_zones.clear();
+    layout.active = {};
+    layout.pending = {};
+}
+
 void Workspace::_release_tools(EditorContext& ctx)
 {
+    resource_viewer.release(ctx);
     version_control->release(ctx);
     editor_settings->release(ctx);
     project_settings->release(ctx);
@@ -62,6 +111,7 @@ void Workspace::reset(EditorContext& ctx)
 
 std::string Workspace::document_name() const
 {
+    if (!active_document && resource_viewer.inspecting && resource_viewer.document) return resource_viewer.path.filename().string();
     if (active_document) {
         if (const std::filesystem::path* p = active_document->asset_path()) return p->filename().string();
         return active_document->title();
@@ -71,19 +121,36 @@ std::string Workspace::document_name() const
 
 bool Workspace::dirty() const
 {
+    if (!active_document && resource_viewer.inspecting && resource_viewer.dirty()) return true;
     return active_document ? active_document->dirty() : scene.dirty();
 }
 
 Error Workspace::save(EditorContext& ctx)
 {
     if (active_document) return active_document->locked(ctx) ? Error::OK : active_document->save(ctx);
+    if (resource_viewer.inspecting && resource_viewer.dirty()) return resource_viewer.save(ctx);
     return scene.save(ctx);
 }
 
 void Workspace::tick(EditorContext& ctx)
 {
     _sync_documents(ctx);
+    _restore_viewer_asset(ctx);
+    resource_viewer.sync_inspect(ctx);
     scene.tick(ctx);
+}
+
+void Workspace::_restore_viewer_asset(EditorContext& ctx)
+{
+    if (!_restore_viewer.valid() || !ctx.assets || ctx.assets->dirty) return;
+    const Guid guid = _restore_viewer;
+    _restore_viewer = {};
+    const AssetRegistry::Entry* e = ctx.assets->find(guid);
+    if (!e) return;
+    const bool inspect = resource_viewer.inspecting;
+    const std::filesystem::path path = e->path;
+    if (!view_asset(ctx, e->type, guid, path)) return;
+    if (!inspect) resource_viewer.inspecting = false;
 }
 
 void Workspace::_sync_documents(EditorContext& ctx)
@@ -378,6 +445,7 @@ void Workspace::draw(EditorContext& ctx)
     _sync_document_panels(ctx);
     layout.center = [this](EditorContext& r_ctx, ImVec2 p_min, ImVec2 p_max) { _draw_center(r_ctx, p_min, p_max); };
     layout.draw(ctx, [this](EditorContext& r_ctx, ImVec2 p_min, ImVec2 p_max) { _draw_toolbar(r_ctx, p_min, p_max); });
+    if (resource_viewer.kind != ViewerKind::NONE && !layout.is_open(&resource_viewer) && !resource_viewer.close(ctx)) layout.open(&resource_viewer);
     scene.end_frame();
 }
 

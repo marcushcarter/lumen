@@ -333,11 +333,7 @@ uint32_t ModelCooker::_import_animations(const Job& p_job, const aiScene* p_scen
         job.rotation = p_job.settings.mesh_settings.rotation;
         job.scale = p_job.settings.mesh_settings.scale;
         std::error_code ec;
-        if (std::filesystem::exists(dst, ec)) {
-            try { job.loop = toml::parse_file(dst.string())[asset_type_section(AssetType::ANIMATION)]["loop"].value_or(true); }
-            catch (const toml::parse_error&) {}
-            AnimationCooker::read_authored(dst, clip);
-        }
+        if (std::filesystem::exists(dst, ec)) AnimationCooker::read_authored(dst, clip);
         clip_analyze(clip, skeleton, AnimationCooker::asset_name(dst));
         std::filesystem::path content_bin;
         if (AssetImportTracker::resolve_import(*p_job.project, AssetType::ANIMATION, dst, clip.guid, content_bin) != Error::OK) {

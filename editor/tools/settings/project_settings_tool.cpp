@@ -2,7 +2,6 @@
 #include <editor/assets/asset_field.h>
 #include <editor/assets/import/icon_cooker.h>
 #include <editor/assets/import/splash_cooker.h>
-#include <editor/export/project_exporter.h>
 #include <editor/ui/toolbar_row.h>
 #include <editor/ui/ui_widgets.h>
 #include <core/project/project.h>
@@ -22,7 +21,6 @@ Error ProjectSettingsTool::create(EditorContext& ctx)
     _title = "Project Settings";
     layout.add("Game", [this](EditorContext& r_ctx) { _draw_game(r_ctx); });
     layout.add("Window", [this](EditorContext& r_ctx) { _draw_window(r_ctx); });
-    layout.add("Export", [this](EditorContext& r_ctx) { _draw_export(r_ctx); });
     return OK;
 }
 
@@ -32,6 +30,8 @@ Error ProjectSettingsTool::save(EditorContext& ctx)
     Project& project = *ctx.project;
     const bool icon_changed = edit.window_icon != project.settings.window_icon;
     const bool splash_changed = edit.splash_image != project.settings.splash_image;
+    edit.export_folder = project.settings.export_folder;
+    edit.export_exe = project.settings.export_exe;
     project.settings = edit;
     if (project.save() != OK) {
         log_write("Project Settings: failed to save '%s'.", project.root.string().c_str());
@@ -83,19 +83,6 @@ void ProjectSettingsTool::_draw_window(EditorContext& ctx)
     if (ImGui::Button("Reset##h")) edit.height = ProjectSettings::DEFAULT_HEIGHT;
     asset_field(ctx, "Icon", "###window_icon", edit.window_icon, AssetType::TEXTURE);
     asset_field(ctx, "Splash Image", "###splash_image", edit.splash_image, AssetType::TEXTURE);
-}
-
-void ProjectSettingsTool::_draw_export(EditorContext& ctx)
-{
-    Project& project = *ctx.project;
-    const std::string default_name = project.default_export_name();
-    const std::string default_exe = default_name + ".exe";
-    _text_setting("Folder##export", default_name.c_str(), "Name of the folder the export is written to", export_folder_buf, edit.export_folder);
-    _text_setting("Executable##export", default_exe.c_str(), "Name of the exported game executable", export_exe_buf, edit.export_exe);
-    ui_spacing();
-    if (ImGui::Button(dirty() ? "Save and Export..." : "Export Project...", ImVec2(-FLT_MIN, 0.0f))) {
-        if (!dirty() || save(ctx) == Error::OK) ProjectExporter::run_with_dialog(project);
-    }
 }
 
 }

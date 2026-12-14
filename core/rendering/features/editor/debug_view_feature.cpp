@@ -298,7 +298,7 @@ void DebugViewFeature::_create_viewport_resolve_pass()
             return;
         }
 
-        if (pc.op == (uint32_t)DebugViewOp::SUN_SHADOW || pc.op == (uint32_t)DebugViewOp::SHADOW_CASCADES) {
+        if (pc.op == (uint32_t)DebugViewOp::SUN_SHADOW || pc.op == (uint32_t)DebugViewOp::SHADOW_CASCADES || pc.op == (uint32_t)DebugViewOp::CONTACT_SHADOW) {
             struct {
                 VkDeviceAddress camera;
                 VkDeviceAddress light;
@@ -309,6 +309,7 @@ void DebugViewFeature::_create_viewport_resolve_pass()
                 uint32_t op;
                 uint32_t width;
                 uint32_t height;
+                uint32_t frame;
             } shadow_pc{};
             auto* light = cl.graph->buffer("DirectLight");
             auto* depth = cl.graph->image("G_Depth");
@@ -323,6 +324,7 @@ void DebugViewFeature::_create_viewport_resolve_pass()
             shadow_pc.op = pc.op;
             shadow_pc.width = pc.width;
             shadow_pc.height = pc.height;
+            shadow_pc.frame = (uint32_t)cl.graph->epoch;
             cl.dd->command_bind_pipeline(cl.cmd, shadow_debug_pipe);
             cl.dd->command_bind_push_constants(cl.cmd, sizeof(shadow_pc), &shadow_pc);
             cl.dispatch("Shadow debug", gx, gy);

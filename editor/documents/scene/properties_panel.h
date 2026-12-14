@@ -16,6 +16,7 @@ struct PropertiesPanel : Panel
     ImVec2 window_padding() const override { return ImVec2(0.0f, 0.0f); }
     ImGuiWindowFlags window_flags() const override { return ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse; }
 
+    void _draw_asset(EditorContext& ctx);
     void draw_contents(EditorContext& ctx) override;
 };
 

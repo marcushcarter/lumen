@@ -331,7 +331,6 @@ Error AnimationCooker::cook(const Job& p_job, const LAnimation& p_clip)
             { "scale", static_cast<double>(p_job.scale) } }},
         { std::string(asset_type_section(AssetType::ANIMATION)), toml::table{
             { "skeleton", p_clip.skeleton.to_string() },
-            { "loop", p_job.loop },
             { "duration", static_cast<double>(p_clip.duration) },
             { "frames", static_cast<int64_t>(p_clip.frame_count) },
             { "tracks", static_cast<int64_t>(p_clip.track_count()) } }},
@@ -366,7 +365,6 @@ bool AnimationCooker::load_record(const std::filesystem::path& p_lanim, Record& 
     const toml::node_view<toml::node> anim = tbl[asset_type_section(AssetType::ANIMATION)];
     r_record.source = std::filesystem::path(source);
     r_record.clip = rec["clip"].value_or(std::string());
-    r_record.loop = anim["loop"].value_or(true);
     r_record.skeleton = Guid::from_string(anim["skeleton"].value_or(std::string()));
     r_record.settings.translation = _read_vec3(rec["translation"], r_record.settings.translation);
     r_record.settings.rotation = _read_vec3(rec["rotation"], r_record.settings.rotation);
@@ -459,7 +457,6 @@ Error AnimationCooker::reimport(EditorContext& ctx, const std::filesystem::path&
     job.dst_lanim = staged.asset;
     job.content_bin = staged.content_bin;
     job.clip = record.clip;
-    job.loop = record.loop;
     job.translation = record.settings.translation;
     job.rotation = record.settings.rotation;
     job.scale = record.settings.scale;

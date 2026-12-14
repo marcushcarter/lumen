@@ -58,7 +58,8 @@ struct ContentBrowserPanel : Panel
 
     std::vector<std::filesystem::path> selection;
     std::filesystem::path anchor;
-    std::vector<std::filesystem::path> _order;
+    struct PendingClick { std::filesystem::path path; bool ctrl = false; bool shift = false; };
+    PendingClick _pending_click;
     AssetDragPayload drag_payload;
 
     bool delete_requested = false;
@@ -87,7 +88,7 @@ struct ContentBrowserPanel : Panel
     bool _is_selected(const std::filesystem::path& p_path) const;
     void _select_only(const std::filesystem::path& p_path);
     void _clear_selection();
-    void _click(const std::filesystem::path& p_path, bool p_ctrl, bool p_shift);
+    void _click(const std::vector<std::filesystem::path>& p_order, const std::filesystem::path& p_path, bool p_ctrl, bool p_shift);
 
     void _draw_list(EditorContext& ctx, const char* p_id, ImVec2 p_size, bool p_results);
     bool _draw_row(EditorContext& ctx, const Entry& p_entry, uint16_t p_depth, float p_row_h, bool p_show_path, uint64_t p_lines = 0, bool p_last = true);

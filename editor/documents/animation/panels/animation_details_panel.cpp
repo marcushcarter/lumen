@@ -1,6 +1,5 @@
 #include <editor/documents/animation/panels/animation_details_panel.h>
 #include <core/base/strings.h>
-#include <editor/assets/asset_field.h>
 #include <editor/assets/asset_registry.h>
 #include <editor/ui/ui_widgets.h>
 #include <imgui.h>
@@ -158,14 +157,12 @@ void AnimationDetailsPanel::draw_contents(EditorContext& ctx)
     if (!tab) return;
     ui_field_push_style();
 
-    tab->draw_import();
-
     const LAnimation& clip = tab->clip;
     const ClipMeta& meta = clip.meta;
 
     if (ui_category("Info")) {
         const AssetRegistry::Entry* skeleton = ctx.assets ? ctx.assets->find(clip.skeleton) : nullptr;
-        if (tab->disk_size) ImGui::Text("Disk Size: %s", fmt_bytes(tab->disk_size));
+        tab->draw_info();
         ImGui::Text("Skeleton: %s", skeleton ? skeleton->name.c_str() : "None");
         ImGui::Text("Duration: %.2fs", clip.duration);
         ImGui::Text("Frames: %u @ %.0f fps", clip.frame_count, clip.sample_rate);
@@ -225,11 +222,6 @@ void AnimationDetailsPanel::draw_contents(EditorContext& ctx)
 
     if (ui_category("Events")) _draw_events();
     if (ui_category("Curves")) _draw_curves();
-
-    if (ui_category("Preview")) {
-        asset_field(ctx, "Preview Mesh", "###animation_preview_mesh", tab->preview_mesh, AssetType::MESH);
-        ImGui::Checkbox("Loop", &tab->loop);
-    }
 
     ui_category_flush();
     _draw_warnings(ctx);

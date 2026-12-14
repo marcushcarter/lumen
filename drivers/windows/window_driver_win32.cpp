@@ -1,4 +1,5 @@
 #include <drivers/windows/window_driver_win32.h>
+#include <drivers/windows/cursor_lock_win32.h>
 #include <backends/imgui_impl_win32.h>
 #include <dwmapi.h>
 #include <windowsx.h>
@@ -498,6 +499,7 @@ LRESULT CALLBACK WindowDriverWin32::_wnd_proc(HWND p_hwnd, UINT p_msg, WPARAM p_
     auto* window = reinterpret_cast<Window*>(GetWindowLongPtrW(p_hwnd, GWLP_USERDATA));
     if (!window) return DefWindowProcW(p_hwnd, p_msg, p_wparam, p_lparam);
 
+    if (p_msg == WM_INPUT) CursorLockWin32::on_raw_input((int64_t)p_lparam);
     if (window->imgui && ImGui_ImplWin32_WndProcHandler(p_hwnd, p_msg, p_wparam, p_lparam))
         return true;
 

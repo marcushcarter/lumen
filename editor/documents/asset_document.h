@@ -41,7 +41,7 @@ struct AssetDocument : EditorDocument
     void _update_orbit();
     void _refresh_title();
     void _draw_layout(EditorContext& ctx);
-    void draw_import() const;
+    void draw_info() const;
 
     const char* title() const override { return _title.c_str(); }
     const char* tooltip() const override { return _tooltip.empty() ? nullptr : _tooltip.c_str(); }
@@ -52,6 +52,9 @@ struct AssetDocument : EditorDocument
     bool locked(const EditorContext& ctx) const override;
     void destroy(EditorContext& ctx) override;
     void on_tick(EditorContext& ctx) override;
+    void on_update(EditorContext& ctx, float p_dt) override;
+    virtual void tick(EditorContext& ctx, float p_dt) = 0;
+    Panel* details() const { return layout.panels.empty() ? nullptr : layout.panels.front().get(); }
 };
 
 }

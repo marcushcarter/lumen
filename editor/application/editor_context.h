@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <vector>
 #include <drivers/windows/window_driver_win32.h>
+#include <core/assets/guid.h>
 
 namespace lumen {
 
@@ -29,6 +30,8 @@ struct ReferencesDialog;
 struct ThumbnailCache;
 struct OrbitCamera;
 struct FrameStats;
+struct ResourceViewerPanel;
+enum class AssetType : uint32_t;
 
 struct EditorContext
 {
@@ -61,11 +64,13 @@ struct EditorContext
     ImportDialog* import_dialog = nullptr;
     ReferencesDialog* references_dialog = nullptr;
     ThumbnailCache* thumbnails = nullptr;
+    ResourceViewerPanel* resource_viewer = nullptr;
 
     std::function<void(const std::filesystem::path&)> open_project_callback;
     std::function<void()> close_project_callback;
     std::function<void()> save_all_callback;
     std::function<void(const std::vector<std::filesystem::path>&)> reload_asset_documents;
+    std::function<bool(AssetType, Guid, const std::filesystem::path&)> view_asset;
     std::function<void(std::function<void()>)> reload_project_callback;
 
     std::function<bool(const std::filesystem::path&)> run_is_running;

@@ -382,11 +382,6 @@ static constexpr float SUN_NEAR_FIELD_STEP = 0.25f;
 static constexpr float SUN_NEAR_FIELD_MARGIN = 1.0f;
 static constexpr float SUN_NEAR_FIELD_RECEIVER = 8.0f;
 static constexpr float SUN_NEAR_FIELD_MIN_RADIUS = 1.0f;
-static constexpr float SUN_FIT_MARGIN = 1.15f;
-static constexpr float SUN_FIT_PAD = 2.0f;
-static constexpr float SUN_FIT_MIN = 8.0f;
-static constexpr float SUN_FIT_STEPS_PER_OCTAVE = 4.0f;
-static constexpr uint32_t SUN_FIT_SHRINK_FRAMES = 30;
 static constexpr float SUN_STATIC_RECENTER = 0.2f;
 static constexpr float SUN_STATIC_BACK = 600.0f;
 static constexpr float SUN_STATIC_SUN_COS[3] = { 0.99999391f, 0.99996192f, 0.99996192f };
@@ -512,29 +507,6 @@ static void _sun_near_field(FrameData& r_frame)
     _sun_cascade_ortho(r_frame, SUN_NEAR_FIELD, center, radius, radius + SUN_NEAR_FIELD_MARGIN, radius + SUN_NEAR_FIELD_RECEIVER);
 }
 
-static float _sun_depth_fit(FrameData& r_frame)
-{
-    if (r_frame.sun_depth_max <= 0.0f || !std::isfinite(r_frame.sun_depth_max)) {
-        r_frame.sun_fit_far = 0.0f;
-        r_frame.sun_fit_shrink_frames = 0;
-        return 0.0f;
-    }
-    const float want = std::max(r_frame.sun_depth_max * SUN_FIT_MARGIN + SUN_FIT_PAD, SUN_FIT_MIN);
-    const float target = std::exp2(std::ceil(std::log2(want) * SUN_FIT_STEPS_PER_OCTAVE) / SUN_FIT_STEPS_PER_OCTAVE);
-    if (r_frame.sun_fit_far <= 0.0f || target > r_frame.sun_fit_far) {
-        r_frame.sun_fit_far = target;
-        r_frame.sun_fit_shrink_frames = 0;
-    } else if (target < r_frame.sun_fit_far) {
-        if (++r_frame.sun_fit_shrink_frames >= SUN_FIT_SHRINK_FRAMES) {
-            r_frame.sun_fit_far = target;
-            r_frame.sun_fit_shrink_frames = 0;
-        }
-    } else {
-        r_frame.sun_fit_shrink_frames = 0;
-    }
-    return r_frame.sun_fit_far;
-}
-
 static bool _sun_static_dirty(const FrameData& p_frame, uint32_t p_cascade, uint32_t p_slot, const vec3& p_camera, float p_radius)
 {
     const SunCascadeCache& c = p_frame.sun_cache[p_cascade];
@@ -617,13 +589,11 @@ static void _sun_cascade_fit(FrameData& r_frame, const Camera& p_camera, const S
     const float tan_y = std::tan(p_camera.fov_y * 0.5f);
     const float k2 = tan_y * tan_y * (1.0f + r_frame.aspect * r_frame.aspect);
     const vec3 forward = p_camera.forward();
-    const float fit = _sun_depth_fit(r_frame);
-    const float fit_scale = fit > 0.0f ? std::min(1.0f, fit / r_frame.shadow.dynamic_splits[SUN_DYNAMIC_COUNT - 1]) : 1.0f;
     for (uint32_t d = 0; d < SUN_DYNAMIC_COUNT; d++) {
         const uint32_t c = SUN_DYNAMIC0 + d;
         if (!enabled[c]) continue;
         const float n = p_camera.near_z;
-        const float f = std::max(r_frame.shadow.dynamic_splits[d] * fit_scale, n + 1.0f);
+        const float f = std::max(r_frame.shadow.dynamic_splits[d], n + 1.0f);
         const float z = std::min(0.5f * (n + f) * (1.0f + k2), f);
         float radius = std::sqrt(std::max((f - z) * (f - z) + f * f * k2, (z - n) * (z - n) + n * n * k2));
         radius = std::ceil(radius / SUN_CASCADE_RADIUS_STEP) * SUN_CASCADE_RADIUS_STEP;

@@ -320,14 +320,17 @@ SplitterState ui_edge_splitter(const char* p_id, SplitAxis p_axis, ImVec2 p_min,
         ImGui::KeepAliveID(id);
         if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             s.active = true;
-            s.delta = p_axis == SplitAxis::X ? g.IO.MouseDelta.x : g.IO.MouseDelta.y;
+            const float mouse = p_axis == SplitAxis::X ? g.IO.MousePos.x : g.IO.MousePos.y;
+            const float edge = p_axis == SplitAxis::X ? p_min.x : p_min.y;
+            s.delta = mouse - window->StateStorage.GetFloat(id) - edge;
         } else {
             ImGui::ClearActiveID();
         }
-    } else if (g.ActiveId == 0 && ImGui::IsMouseHoveringRect(a, b, false) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
+    } else if (g.ActiveId == 0 && ImGui::IsMouseHoveringRect(a, b, false) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_NoPopupHierarchy)) {
         s.hovered = true;
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             ImGui::SetActiveID(id, window);
+            window->StateStorage.SetFloat(id, p_axis == SplitAxis::X ? g.IO.MousePos.x - p_min.x : g.IO.MousePos.y - p_min.y);
             s.active = true;
             s.activated = true;
         }

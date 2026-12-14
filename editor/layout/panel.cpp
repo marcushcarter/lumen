@@ -63,6 +63,7 @@ PanelTabResult panel_tab_bar(const PanelTab* p_tabs, int p_count, ImVec2 p_min, 
                 else result.clicked = i;
             }
             const bool hovered = ImGui::IsItemHovered();
+            if (hovered && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) result.context = i;
             if (t.active) dl->AddRectFilled(a, b, ui.color.toolbar);
             else if (hovered) dl->AddRectFilled(a, b, ui.color.tool_hover);
             float label_x1 = b.x - btn_pad;

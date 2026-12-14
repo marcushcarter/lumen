@@ -398,29 +398,6 @@ void SunShadowFeature::_create_receiver_passes()
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(addr), &addr);
         cl.dispatch("Sun receiver pyramid", SUN_CASCADE_COUNT);
     };
-
-    depth_feedback_pass.name = "SunDepthFeedback";
-    depth_feedback_pass.category = PASS_CATEGORY_SHADOWS;
-    depth_feedback_pass.never_cull = true;
-    depth_feedback_pass.setup = [](RenderGraph::Builder& b) {
-        b.read_buffer("SunReceivers", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-        b.write_buffer("SunDepthFeedback", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    };
-    depth_feedback_pass.execute = [](RenderGraph::CommandList& cl) {
-        auto* receivers = cl.graph->buffer("SunReceivers");
-        auto* dst = cl.graph->buffer("SunDepthFeedback");
-        if (!receivers || !dst) return;
-        cl.dd->command_copy_buffer(cl.cmd, *receivers, *dst, sizeof(uint32_t), (VkDeviceSize)SUN_CASCADE_COUNT * SUN_RECEIVER_CELLS * sizeof(uint32_t), 0);
-        VkMemoryBarrier2 mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
-        mb.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-        mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-        mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-        VkDependencyInfo dep{ VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-        dep.memoryBarrierCount = 1;
-        dep.pMemoryBarriers = &mb;
-        vkCmdPipelineBarrier2(cl.cmd, &dep);
-    };
 }
 
 void SunShadowFeature::_cascade_bases(uint32_t p_cascade, uint32_t* r_base) const
@@ -497,12 +474,6 @@ Error SunShadowFeature::create_resources()
 
     cascade_work.resize(ctx->graph->frame_count);
     cascade_feedback.resize(ctx->graph->frame_count);
-    depth_feedback.resize(ctx->graph->frame_count);
-    for (CascadeFeedback& fb : depth_feedback) {
-        fb = {};
-        fb.buffer = ctx->dd->buffer_create({ .size = sizeof(uint32_t), .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = false, .host_visible = true, .cpu_read = true, .pool = ctx->dd->readback_pool, .name = "sun_depth_feedback" });
-        LUMEN_ERR_FAIL_COND_V(!fb.buffer.buffer, Error::FAILED);
-    }
     for (auto& frame : cascade_feedback) {
         for (CascadeFeedback& fb : frame) {
             fb = {};
@@ -621,10 +592,6 @@ void SunShadowFeature::destroy_resources()
         }
     }
     cascade_feedback.clear();
-    for (CascadeFeedback& fb : depth_feedback) {
-        if (fb.buffer.buffer) ctx->dd->buffer_free(fb.buffer);
-    }
-    depth_feedback.clear();
     for (auto& frame : cascade_work) {
         for (CascadeWork& w : frame) {
             if (w.buffer.buffer) ctx->dd->buffer_free(w.buffer);
@@ -695,6 +662,7 @@ void SunShadowFeature::_cascade_casters(uint32_t p_cascade)
         if (!mesh) continue;
         const bool skinned = inst.skin_id != SKIN_NONE && inst.skin_id < f.skins_scratch.size();
         if (c == SUN_NEAR_FIELD && base + j != f.player_instance) continue;
+        if (c != SUN_NEAR_FIELD && base + j == f.player_instance && f.direct_light.cascade_params[SUN_NEAR_FIELD].z != 0.0f) continue;
         vec3 lo, hi;
         if (skinned) {
             const SkinInstance& skin = f.skins_scratch[inst.skin_id];
@@ -796,28 +764,10 @@ void SunShadowFeature::build(RenderGraph& g)
     bool receivers = false;
     for (uint32_t c = SUN_DYNAMIC0; c <= SUN_DYNAMIC1; c++) receivers = receivers || (f->sun_cascade_render[c] && cascade_images[c].image);
     receivers = receivers && g.image_resource("G_Depth");
-    if (!depth_feedback.empty()) {
-        CascadeFeedback& fb = depth_feedback[g.current_frame % depth_feedback.size()];
-        if (fb.written && fb.buffer.mapped) {
-            uint32_t bits = 0;
-            ctx->dd->buffer_invalidate(fb.buffer, 0, sizeof(bits));
-            std::memcpy(&bits, fb.buffer.mapped, sizeof(bits));
-            std::memcpy(&f->sun_depth_max, &bits, sizeof(bits));
-        } else if (!receivers) {
-            f->sun_depth_max = 0.0f;
-        }
-        fb.written = false;
-    }
     if (receivers) {
         g.add(&receiver_clear_pass);
         g.add(&receiver_mask_pass);
         g.add(&receiver_pyramid_pass);
-        if (!depth_feedback.empty()) {
-            CascadeFeedback& fb = depth_feedback[g.current_frame % depth_feedback.size()];
-            g.import_buffer("SunDepthFeedback", &fb.buffer, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT, true);
-            g.add(&depth_feedback_pass);
-            fb.written = true;
-        }
     }
     bool any = false;
     for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {

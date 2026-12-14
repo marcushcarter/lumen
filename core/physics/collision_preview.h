@@ -17,6 +17,8 @@ struct CollisionMeshCache
 
     struct Entry {
         LCollision data;
+        mutable std::vector<uint32_t> edges;
+        mutable bool edges_built = false;
         std::filesystem::file_time_type time{};
         std::chrono::steady_clock::time_point poll{};
         bool loaded = false;

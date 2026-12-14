@@ -50,7 +50,6 @@ struct SunShadowFeature : Feature
     uint32_t cascade_demand[SUN_CASCADE_COUNT][CASCADE_KINDS] = {};
     uint32_t cascade_spilled[SUN_CASCADE_COUNT][CASCADE_KINDS] = {};
     std::vector<std::array<CascadeFeedback, SUN_CASCADE_COUNT>> cascade_feedback;
-    std::vector<CascadeFeedback> depth_feedback;
     std::string cascade_names[SUN_CASCADE_COUNT][NAME_COUNT];
     drivers::DeviceDriverVulkan::Image cascade_images[SUN_CASCADE_COUNT];
     bool cascade_terrain[SUN_CASCADE_COUNT] = {};
@@ -70,7 +69,6 @@ struct SunShadowFeature : Feature
     RenderGraph::Pass receiver_clear_pass;
     RenderGraph::Pass receiver_mask_pass;
     RenderGraph::Pass receiver_pyramid_pass;
-    RenderGraph::Pass depth_feedback_pass;
     RenderGraph::Pass maps_pass;
     drivers::DeviceDriverVulkan::Pipeline cascade_select_pipe;
     drivers::DeviceDriverVulkan::Pipeline cascade_args_pipe;

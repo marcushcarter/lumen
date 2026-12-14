@@ -9,6 +9,7 @@
 namespace lumen {
 
 static constexpr const char* LINES_FALLBACK_TARGET = "Viewport";
+static constexpr uint32_t ALL_CATEGORIES = (uint32_t)DebugCategory::GENERAL | (uint32_t)DebugCategory::COLLISION | (uint32_t)DebugCategory::BONES;
 
 uint32_t DebugLinesFeature::_upload(drivers::DeviceDriverVulkan::Buffer& r_buffer)
 {
@@ -20,9 +21,14 @@ uint32_t DebugLinesFeature::_upload(drivers::DeviceDriverVulkan::Buffer& r_buffe
 
     DebugLine* dst = (DebugLine*)r_buffer.mapped;
     uint32_t written = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        if ((src[i].flags & mask & DebugDraw::CATEGORY_MASK) == 0) continue;
-        dst[written++] = src[i];
+    if ((mask & ALL_CATEGORIES) == ALL_CATEGORIES) {
+        std::memcpy(dst, src.data(), (size_t)count * sizeof(DebugLine));
+        written = count;
+    } else {
+        for (uint32_t i = 0; i < count; i++) {
+            if ((src[i].flags & mask & DebugDraw::CATEGORY_MASK) == 0) continue;
+            dst[written++] = src[i];
+        }
     }
     if (written) ctx->dd->buffer_flush(r_buffer, 0, (VkDeviceSize)written * sizeof(DebugLine));
     return written;

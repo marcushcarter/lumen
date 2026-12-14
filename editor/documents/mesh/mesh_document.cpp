@@ -28,8 +28,6 @@ Error MeshDocument::create(EditorContext& ctx)
     layout.add_panel<MeshDetailsPanel>()->tab = this;
     viewport.debug_lines = [this](DebugDraw& r_draw) {
         _draw_collision(r_draw);
-        if (!rig_preview.skinned) return;
-        _draw_bones(r_draw);
     };
 
     _create_preview();
@@ -67,9 +65,8 @@ Error MeshDocument::save(EditorContext& ctx)
     return OK;
 }
 
-void MeshDocument::on_update(EditorContext& ctx, float)
+void MeshDocument::tick(EditorContext& ctx, float)
 {
-    _draw_layout(ctx);
     _edit_selected_shape(ctx);
     _update_orbit();
     _refresh_stats(ctx);
@@ -83,7 +80,6 @@ void MeshDocument::on_update(EditorContext& ctx, float)
         ctx.renderer->mesh_slots.set(_preview_model, guid, _preview_materials);
     }
     rig_preview.refresh(ctx, guid);
-    _pick_bone(ctx);
     if (rig_preview.version != _applied_version) {
         rig_preview.apply(preview, _preview_entity);
         _applied_version = rig_preview.version;
@@ -258,21 +254,5 @@ void MeshDocument::_draw_collision(DebugDraw& r_draw) const
     }
 }
 
-void MeshDocument::_pick_bone(EditorContext& ctx)
-{
-    if (!viewport.picked || !rig_preview.skinned || rig_preview._global.empty() || locked(ctx)) return;
-    std::vector<vec3> joints(rig_preview._global.size());
-    for (size_t i = 0; i < joints.size(); i++) joints[i] = vec3(rig_preview._global[i][3]);
-    selected_bone = viewport.pick_point(ctx, joints.data(), joints.size(), BONE_PICK_PX);
-}
-
-void MeshDocument::_draw_bones(DebugDraw& r_draw) const
-{
-    const LSkeleton& skeleton = rig_preview.skeleton_data();
-    if (skeleton.joint_count() == 0) return;
-    std::vector<float> weights(skeleton.joint_count(), 0.0f);
-    if (selected_bone >= 0 && selected_bone < (int32_t)weights.size()) weights[selected_bone] = 1.0f;
-    rig_preview.draw_bones(r_draw, weights.data());
-}
 
 }

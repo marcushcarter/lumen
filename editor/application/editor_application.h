@@ -81,8 +81,6 @@ struct EditorApplication : Application
     void on_background_tick() override;
 
     void _tick_imports();
-    EditorDocument* _open_document(DocumentKind p_kind, Guid p_guid);
-    void _reload_document(EditorDocument* p_document);
     Error open_project(const std::filesystem::path& p_root);
     bool close_project();
     bool _confirm_cancel_imports(const wchar_t* p_action);

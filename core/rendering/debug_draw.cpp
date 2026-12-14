@@ -38,9 +38,39 @@ void DebugDraw::_push(const vec3& p_a, const vec3& p_b, uint32_t p_color, uint32
     frame_lines.push_back(l);
 }
 
+struct CircleTable
+{
+    vec2 points[DebugDraw::CIRCLE_SEGMENTS + 1];
+
+    CircleTable()
+    {
+        for (uint32_t i = 0; i <= DebugDraw::CIRCLE_SEGMENTS; i++) {
+            const float t = two_pi<float>() * (float)i / (float)DebugDraw::CIRCLE_SEGMENTS;
+            points[i] = vec2(std::cos(t), std::sin(t));
+        }
+    }
+};
+
+static const CircleTable CIRCLE_TABLE;
+
 void DebugDraw::_arc(const vec3& p_center, const vec3& p_x, const vec3& p_y, float p_radius, float p_from, float p_to, uint32_t p_segments, const Style& p_style)
 {
     const uint32_t flags = _flags(p_style);
+    const bool full = p_from == 0.0f && p_to == two_pi<float>() && p_segments == CIRCLE_SEGMENTS;
+    const bool half = p_from == 0.0f && p_to == pi<float>() && p_segments * 2u == CIRCLE_SEGMENTS;
+    if ((full || half) && p_style.duration <= 0.0f) {
+        if (frame_lines.size() + p_segments > MAX_LINES) return;
+        const vec3 x = p_x * p_radius;
+        const vec3 y = p_y * p_radius;
+        vec3 prev = p_center + x;
+        for (uint32_t i = 1; i <= p_segments; i++) {
+            const vec2 cs = CIRCLE_TABLE.points[i];
+            const vec3 next = p_center + x * cs.x + y * cs.y;
+            frame_lines.push_back({ prev, p_style.color, next, flags });
+            prev = next;
+        }
+        return;
+    }
     const float step = (p_to - p_from) / (float)p_segments;
     vec3 prev = p_center + (p_x * std::cos(p_from) + p_y * std::sin(p_from)) * p_radius;
     for (uint32_t i = 1; i <= p_segments; i++) {
@@ -71,6 +101,36 @@ void DebugDraw::line(const vec3& p_a, const vec3& p_b, const Style& p_style)
 {
     std::lock_guard lock(mutex);
     _push(p_a, p_b, p_style.color, _flags(p_style), p_style.duration);
+}
+
+void DebugDraw::lines(const vec3* p_points, uint32_t p_count, const mat4& p_transform, const Style& p_style)
+{
+    const uint32_t pairs = p_count / 2u;
+    if (pairs == 0) return;
+    const uint32_t flags = _flags(p_style);
+    std::lock_guard lock(mutex);
+    if (p_style.duration > 0.0f) {
+        for (uint32_t i = 0; i < pairs; i++) _push(vec3(p_transform * vec4(p_points[i * 2], 1.0f)), vec3(p_transform * vec4(p_points[i * 2 + 1], 1.0f)), p_style.color, flags, p_style.duration);
+        return;
+    }
+    const size_t base = frame_lines.size();
+    const uint32_t n = (uint32_t)std::min<size_t>(pairs, MAX_LINES - std::min<size_t>(base, MAX_LINES));
+    frame_lines.resize(base + n);
+    DebugLine* out = frame_lines.data() + base;
+    for (uint32_t i = 0; i < n; i++) out[i] = { vec3(p_transform * vec4(p_points[i * 2], 1.0f)), p_style.color, vec3(p_transform * vec4(p_points[i * 2 + 1], 1.0f)), flags };
+}
+
+void DebugDraw::indexed_lines(const vec3* p_vertices, const uint32_t* p_indices, uint32_t p_index_count, const mat4& p_transform, const Style& p_style)
+{
+    const uint32_t pairs = p_index_count / 2u;
+    if (pairs == 0) return;
+    const uint32_t flags = _flags(p_style);
+    std::lock_guard lock(mutex);
+    const size_t base = frame_lines.size();
+    const uint32_t n = (uint32_t)std::min<size_t>(pairs, MAX_LINES - std::min<size_t>(base, MAX_LINES));
+    frame_lines.resize(base + n);
+    DebugLine* out = frame_lines.data() + base;
+    for (uint32_t i = 0; i < n; i++) out[i] = { vec3(p_transform * vec4(p_vertices[p_indices[i * 2]], 1.0f)), p_style.color, vec3(p_transform * vec4(p_vertices[p_indices[i * 2 + 1]], 1.0f)), flags };
 }
 
 void DebugDraw::box(const mat4& p_transform, const vec3& p_half_extents, const Style& p_style)
@@ -187,9 +247,7 @@ void DebugDraw::axes(const mat4& p_transform, float p_size, const Style& p_style
 void DebugDraw::consume(std::vector<DebugLine>& r_out, float p_dt)
 {
     std::lock_guard lock(mutex);
-    r_out.clear();
-    r_out.reserve(frame_lines.size() + timed_lines.size());
-    r_out.insert(r_out.end(), frame_lines.begin(), frame_lines.end());
+    r_out.swap(frame_lines);
     r_out.insert(r_out.end(), timed_lines.begin(), timed_lines.end());
     frame_lines.clear();
 

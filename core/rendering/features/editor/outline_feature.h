@@ -44,6 +44,7 @@ struct OutlineFeature : Feature
     uint64_t source_version = UINT64_MAX;
 
     glm::vec4 color = glm::vec4(1.0f, 0.54f, 0.16f, 1.0f);
+
     glm::vec4 hover_color = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
     int radius = 2;
     float hidden_alpha = 0.35f;

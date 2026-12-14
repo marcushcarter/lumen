@@ -77,8 +77,9 @@ void debug_draw_entity_bones(DebugDraw& r_draw, const Scene& p_world, const Rend
     for (size_t j = 0; j < count; j++) {
         const int32_t s = map[j];
         if (s == SKELETON_NO_JOINT || s >= (int32_t)joint_count) continue;
-        const mat4 global = model * pose->skin[j] * inverse(rig->inverse_binds[j]);
-        joints[s] = vec3(global[3]);
+        const mat4& ib = rig->inverse_binds[j];
+        const vec3 bind = -(inverse(mat3(ib)) * vec3(ib[3]));
+        joints[s] = vec3(model * (pose->skin[j] * vec4(bind, 1.0f)));
         valid[s] = 1;
     }
 

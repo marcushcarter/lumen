@@ -36,11 +36,9 @@ void MeshDetailsPanel::draw_contents(EditorContext& ctx)
     if (!tab) return;
     ui_field_push_style();
 
-    tab->draw_import();
-
     if (ui_category("Info")) {
         const LMeshStats& s = tab->mesh_stats;
-        if (tab->disk_size) ImGui::Text("Disk Size: %s", fmt_bytes(tab->disk_size));
+        tab->draw_info();
         ImGui::Text("Vertices: %s", fmt_count(s.vertices));
         ImGui::Text("Triangles: %s", fmt_count(s.triangles));
         ImGui::Text("Material Slots: %u", s.slots);

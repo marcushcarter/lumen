@@ -30,7 +30,8 @@ void OrbitCamera::rotate(float p_dx, float p_dy)
 void OrbitCamera::zoom(float p_wheel)
 {
     if (fly) {
-        target -= _offset(yaw, pitch) * p_wheel * FLY_WHEEL_STEP * speed;
+        speed = glm::clamp(speed * std::pow(FLY_SPEED_STEP, p_wheel), MIN_SPEED, MAX_SPEED);
+        speed_changed = ImGui::GetTime();
         return;
     }
     distance = glm::clamp(distance * std::pow(1.0f - zoom_step, p_wheel), min_distance, max_distance);
@@ -47,14 +48,22 @@ void OrbitCamera::pan(float p_dx, float p_dy, float p_view_height)
 
 void OrbitCamera::move(const glm::vec3& p_axes, float p_dt)
 {
-    if (glm::dot(p_axes, p_axes) <= 0.0f || p_dt <= 0.0f) return;
+    if (p_dt <= 0.0f) return;
     if (fly) {
-        const glm::vec3 look = -_offset(yaw, pitch);
-        const glm::vec3 side = glm::normalize(glm::vec3(-look.z, 0.0f, look.x));
-        const glm::vec3 dir = side * p_axes.x + glm::vec3(0.0f, 1.0f, 0.0f) * p_axes.y + look * p_axes.z;
-        target += glm::normalize(dir) * FLY_SPEED * speed * p_dt;
+        glm::vec3 wish(0.0f);
+        if (glm::dot(p_axes, p_axes) > 0.0f) {
+            const glm::vec3 look = -_offset(yaw, pitch);
+            const glm::vec3 side = glm::normalize(glm::vec3(-look.z, 0.0f, look.x));
+            const glm::vec3 dir = side * p_axes.x + glm::vec3(0.0f, 1.0f, 0.0f) * p_axes.y + look * p_axes.z;
+            if (glm::dot(dir, dir) > 1e-6f) wish = glm::normalize(dir) * FLY_SPEED * speed;
+        }
+        const float rate = glm::dot(wish, wish) > 0.0f ? FLY_ACCEL : FLY_DAMPING;
+        velocity = glm::mix(velocity, wish, 1.0f - std::exp(-rate * p_dt));
+        if (glm::dot(velocity, velocity) < 1e-6f) velocity = glm::vec3(0.0f);
+        target += velocity * p_dt;
         return;
     }
+    if (glm::dot(p_axes, p_axes) <= 0.0f) return;
     const glm::vec3 forward(-std::sin(yaw), 0.0f, -std::cos(yaw));
     const glm::vec3 right(-forward.z, 0.0f, forward.x);
     const glm::vec3 dir = right * p_axes.x + glm::vec3(0.0f, 1.0f, 0.0f) * p_axes.y + forward * p_axes.z;
@@ -67,8 +76,8 @@ void OrbitCamera::control(const Input& p_input, float p_view_height, float p_dt)
     if (p_input.pan != glm::vec2(0.0f)) pan(p_input.pan.x, p_input.pan.y, p_view_height);
     if (p_input.wheel != 0.0f) zoom(p_input.wheel);
     const ImGuiIO& io = ImGui::GetIO();
-    if (!p_input.keys || io.WantTextInput || io.KeyCtrl || io.KeyAlt) return;
-    const auto key = [](ImGuiKey p_key) { return ImGui::IsKeyDown(p_key) ? 1.0f : 0.0f; };
+    const bool keys = p_input.keys && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt;
+    const auto key = [keys](ImGuiKey p_key) { return keys && ImGui::IsKeyDown(p_key) ? 1.0f : 0.0f; };
     move(glm::vec3(key(ImGuiKey_D) - key(ImGuiKey_A), key(ImGuiKey_E) - key(ImGuiKey_Q), key(ImGuiKey_W) - key(ImGuiKey_S)), p_dt);
 }
 
@@ -92,6 +101,7 @@ void OrbitCamera::look_from(glm::vec3 p_position, glm::vec3 p_target)
     const glm::vec3 offset = p_position - p_target;
     const float len = glm::length(offset);
     if (len < 1e-4f) return;
+    velocity = glm::vec3(0.0f);
     const glm::vec3 dir = offset / len;
     target = p_target;
     distance = glm::clamp(len, min_distance, max_distance);
@@ -116,15 +126,22 @@ void OrbitCamera::update()
 OrbitCamera::Input OrbitDrag::update(bool p_hovered, bool p_can_start)
 {
     const ImGuiIO& io = ImGui::GetIO();
-    if (p_hovered && p_can_start && !panning && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) rotating = true;
-    if (p_hovered && p_can_start && !rotating && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) panning = true;
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) rotating = false;
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) panning = false;
+    const ImGuiMouseButton rotate_button = left_rotate ? ImGuiMouseButton_Left : ImGuiMouseButton_Right;
+    const bool start = p_hovered && p_can_start && !rotating && !panning;
+    if (start && ImGui::IsMouseClicked(rotate_button)) rotating = true;
+    if (start && can_pan) {
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+            panning = true;
+            pan_button = ImGuiMouseButton_Middle;
+        }
+    }
+    if (!ImGui::IsMouseDown(rotate_button)) rotating = false;
+    if (panning && !ImGui::IsMouseDown(pan_button)) panning = false;
     OrbitCamera::Input input;
     if (rotating) input.rotate = glm::vec2(io.MouseDelta.x, io.MouseDelta.y);
     if (panning) input.pan = glm::vec2(io.MouseDelta.x, io.MouseDelta.y);
-    input.wheel = p_hovered ? io.MouseWheel : 0.0f;
-    input.keys = p_hovered || active();
+    input.wheel = p_hovered && can_zoom ? io.MouseWheel : 0.0f;
+    input.keys = keys && (p_hovered || active());
     return input;
 }
 

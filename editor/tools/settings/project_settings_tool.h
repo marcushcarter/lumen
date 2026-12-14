@@ -20,8 +20,6 @@ struct ProjectSettingsTool : EditorDocument
     SettingsLayout layout;
     std::string _title;
     char title_buf[MAX_TEXT] = {};
-    char export_folder_buf[MAX_TEXT] = {};
-    char export_exe_buf[MAX_TEXT] = {};
 
     const char* title() const override { return _title.c_str(); }
     bool dirty() const override { return !(edit == saved); }
@@ -32,7 +30,6 @@ struct ProjectSettingsTool : EditorDocument
     bool _text_setting(const char* p_label, const char* p_hint, const char* p_tooltip, char* r_buf, std::string& r_value);
     void _draw_game(EditorContext& ctx);
     void _draw_window(EditorContext& ctx);
-    void _draw_export(EditorContext& ctx);
 };
 
 }

@@ -54,11 +54,15 @@ const uint MASK_HIDDEN = 1u;
 const uint MASK_VISIBLE = 2u;
 const float MASK_HIDDEN_RATIO = 1.02;
 
+bool selection_contains_id(uint p_id) {
+    return p_id != 0u && selection_contains(pc.mask, p_id - 1u);
+}
+
 uint mask_state(ivec2 p_pixel) {
     const ivec2 mp = ivec2((vec2(p_pixel) + 0.5) * vec2(pc.mask_size) / vec2(pc.size));
     const float md = texelFetch(u_textures[nonuniformEXT(pc.mask_index)], mp, 0).r;
-    if (md == 0.0) return 0u;
     const ivec2 sp = ivec2((vec2(p_pixel) + 0.5) * vec2(pc.vis_size) / vec2(pc.size));
+    if (md == 0.0) return selection_contains_id(entity_at(sp)) ? MASK_VISIBLE : 0u;
     const float sd = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], sp, 0).r;
     return sd > md * MASK_HIDDEN_RATIO ? MASK_HIDDEN : MASK_VISIBLE;
 }

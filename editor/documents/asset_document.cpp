@@ -12,6 +12,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <toml++/toml.hpp>
+#include <core/base/strings.h>
 #include <cstdio>
 
 namespace lumen {
@@ -114,6 +115,12 @@ void AssetDocument::_draw_layout(EditorContext& ctx)
     }
 }
 
+void AssetDocument::on_update(EditorContext& ctx, float p_dt)
+{
+    _draw_layout(ctx);
+    tick(ctx, p_dt);
+}
+
 void AssetDocument::destroy(EditorContext& ctx)
 {
     viewport.release();
@@ -137,11 +144,13 @@ void AssetDocument::on_tick(EditorContext& ctx)
     _refresh_info(ctx);
 }
 
-void AssetDocument::draw_import() const
+void AssetDocument::draw_info() const
 {
-    ImGui::TextUnformatted("Source:");
+    ImGui::Text("Name: %s", path.filename().string().c_str());
+    ImGui::Text("Type: %s", _type_name());
+    if (disk_size) ImGui::Text("Disk Size: %s", fmt_bytes(disk_size));
     ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextDisabled("%s", source.empty() ? "Unknown" : source.c_str());
+    ImGui::TextDisabled("Source: %s", source.empty() ? "None" : source.c_str());
     ImGui::PopTextWrapPos();
 }
 

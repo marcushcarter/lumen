@@ -11,15 +11,10 @@
 #include <editor/assets/content_cooker.h>
 #include <editor/assets/import/icon_cooker.h>
 #include <editor/assets/import/splash_cooker.h>
-#include <editor/export/project_exporter.h>
 #include <editor/documents/material/material_document.h>
-#include <editor/documents/texture/texture_document.h>
 #include <editor/tools/settings/editor_settings_tool.h>
 #include <editor/tools/settings/project_settings_tool.h>
 #include <editor/documents/mesh/mesh_document.h>
-#include <editor/documents/animation/animation_document.h>
-#include <editor/documents/terrain/terrain_document.h>
-#include <editor/documents/locomotion/locomotion_document.h>
 #include <editor/tools/version_control/version_control_tool.h>
 #include <editor/documents/asset_document.h>
 #include <core/scene/template.h>
@@ -125,14 +120,12 @@ Error EditorApplication::on_init()
     _ctx.import_dialog = &import_dialog;
     _ctx.references_dialog = &references_dialog;
     _ctx.reload_asset_documents = [this](const std::vector<std::filesystem::path>& p_paths) {
-        std::vector<EditorDocument*> reload;
-        for (auto& w : documents.documents) {
-            const std::filesystem::path* path = w->asset_path();
-            if (path && std::find(p_paths.begin(), p_paths.end(), *path) != p_paths.end()) reload.push_back(w.get());
-        }
-        for (EditorDocument* w : reload) _reload_document(w);
+        ResourceViewerPanel& viewer = workspace.resource_viewer;
+        if (viewer.document && std::find(p_paths.begin(), p_paths.end(), viewer.path) != p_paths.end()) viewer.reload(_context());
     };
+    _ctx.view_asset = [this](AssetType p_type, Guid p_guid, const std::filesystem::path& p_path) { return workspace.view_asset(_context(), p_type, p_guid, p_path); };
     _ctx.thumbnails = &thumbnails;
+    _ctx.resource_viewer = &workspace.resource_viewer;
     _ctx.open_project_callback = [this](const std::filesystem::path& p_root) { open_project(p_root); };
     _ctx.close_project_callback = [this] { close_project(); };
     _ctx.save_all_callback = [this] { save_all(); };
@@ -433,56 +426,11 @@ void EditorApplication::_tick_imports()
                 break;
         }
     }
-    std::vector<EditorDocument*> reload;
-    for (auto& w : documents.documents) {
-        const std::filesystem::path* path = w->asset_path();
-        if (!path) continue;
-        const bool hit = std::any_of(imports.completed.begin(), imports.completed.end(), [&](const AssetImportTracker::Completed& c) { return c.dst == *path || c.guid == w->guid; });
-        if (hit) reload.push_back(w.get());
-    }
+    ResourceViewerPanel& viewer = workspace.resource_viewer;
+    const bool viewer_hit = viewer.document && std::any_of(imports.completed.begin(), imports.completed.end(), [&](const AssetImportTracker::Completed& c) { return c.dst == viewer.path || c.guid == viewer.guid; });
     imports.completed.clear();
     imports_notified = 0;
-    for (EditorDocument* w : reload) _reload_document(w);
-}
-
-EditorDocument* EditorApplication::_open_document(DocumentKind p_kind, Guid p_guid)
-{
-    switch (p_kind) {
-        case DocumentKind::MATERIAL: return documents.open<MaterialDocument>(p_guid);
-        case DocumentKind::TEXTURE: return documents.open<TextureDocument>(p_guid);
-        case DocumentKind::MESH: return documents.open<MeshDocument>(p_guid);
-        case DocumentKind::ANIMATION: return documents.open<AnimationDocument>(p_guid);
-        case DocumentKind::TERRAIN: return documents.open<TerrainDocument>(p_guid);
-        case DocumentKind::LOCOMOTION: return documents.open<LocomotionDocument>(p_guid);
-        default: return nullptr;
-    }
-}
-
-void EditorApplication::_reload_document(EditorDocument* p_document)
-{
-    EditorContext& ctx = _context();
-    const size_t index = documents._index_of(p_document->kind, p_document->guid);
-    if (index == DocumentManager::NPOS || !p_document->asset_path()) return;
-
-    const DocumentKind kind = p_document->kind;
-    const Guid guid = p_document->guid;
-    const AssetDocument* old = static_cast<const AssetDocument*>(p_document);
-    const OrbitCamera orbit = old->orbit;
-    const std::filesystem::path path = old->path;
-    const bool was_active = workspace.active_document == p_document;
-
-    documents._remove_at(ctx, index);
-    if (was_active) workspace.active_document = nullptr;
-    EditorDocument* fresh = _open_document(kind, guid);
-    if (!fresh) return;
-    fresh->_focus_request = was_active;
-    if (was_active) workspace.active_document = fresh;
-    std::unique_ptr<EditorDocument> moved = std::move(documents.documents.back());
-    documents.documents.pop_back();
-    documents.documents.insert(documents.documents.begin() + (std::ptrdiff_t)std::min(index, documents.documents.size()), std::move(moved));
-    AssetDocument* asset = static_cast<AssetDocument*>(fresh);
-    asset->path = path;
-    asset->restore_view(orbit);
+    if (viewer_hit) viewer.reload(_context());
 }
 
 Error EditorApplication::open_project(const std::filesystem::path& p_root)
@@ -545,13 +493,13 @@ bool EditorApplication::_confirm_cancel_imports(const wchar_t* p_action)
 bool EditorApplication::on_close_requested()
 {
     EditorContext& ctx = _context();
-    return workspace.scene.confirm_discard_all(ctx) && documents.confirm_discard_all(ctx) && _confirm_cancel_imports(L"Closing the editor");
+    return workspace.scene.confirm_discard_all(ctx) && documents.confirm_discard_all(ctx) && workspace.confirm_discard_viewer(ctx) && _confirm_cancel_imports(L"Closing the editor");
 }
 
 bool EditorApplication::close_project()
 {
     EditorContext& ctx = _context();
-    if (!workspace.scene.confirm_discard_all(ctx) || !documents.confirm_discard_all(ctx) || !_confirm_cancel_imports(L"Closing the project")) return false;
+    if (!workspace.scene.confirm_discard_all(ctx) || !documents.confirm_discard_all(ctx) || !workspace.confirm_discard_viewer(ctx) || !_confirm_cancel_imports(L"Closing the project")) return false;
     session_project.clear();
     play.stop();
     pending_transition = [this]{
@@ -578,6 +526,7 @@ void EditorApplication::save_all()
     for (auto& w : documents.documents) {
         if (w->dirty() && !w->locked(ctx)) w->save(ctx);
     }
+    if (workspace.resource_viewer.dirty()) workspace.resource_viewer.save(ctx);
 }
 
 void EditorApplication::reload_project(std::function<void()> p_while_closed)
@@ -598,11 +547,8 @@ static const char* _document_kind_name(DocumentKind p_kind)
         case DocumentKind::EDITOR_SETTINGS: return "editor_settings";
         case DocumentKind::PROJECT_SETTINGS: return "project_settings";
         case DocumentKind::MATERIAL: return "material";
-        case DocumentKind::TEXTURE: return "texture";
         case DocumentKind::MESH: return "mesh";
         case DocumentKind::ANIMATION: return "animation";
-        case DocumentKind::TERRAIN: return "terrain";
-        case DocumentKind::LOCOMOTION: return "locomotion";
         case DocumentKind::VERSION_CONTROL: return "version_control";
         case DocumentKind::GPU_PROFILER: return "gpu_profiler";
         case DocumentKind::MEMORY: return "memory";
@@ -612,7 +558,7 @@ static const char* _document_kind_name(DocumentKind p_kind)
 
 static bool _document_kind_from_string(const std::string& p_name, DocumentKind& r_kind)
 {
-    static constexpr DocumentKind ALL[] = { DocumentKind::EDITOR_SETTINGS, DocumentKind::PROJECT_SETTINGS, DocumentKind::MATERIAL, DocumentKind::TEXTURE, DocumentKind::MESH, DocumentKind::ANIMATION, DocumentKind::TERRAIN, DocumentKind::LOCOMOTION, DocumentKind::VERSION_CONTROL, DocumentKind::GPU_PROFILER, DocumentKind::MEMORY };
+    static constexpr DocumentKind ALL[] = { DocumentKind::EDITOR_SETTINGS, DocumentKind::PROJECT_SETTINGS, DocumentKind::MATERIAL, DocumentKind::MESH, DocumentKind::ANIMATION, DocumentKind::VERSION_CONTROL, DocumentKind::GPU_PROFILER, DocumentKind::MEMORY };
     for (DocumentKind k : ALL) {
         if (p_name != _document_kind_name(k)) continue;
         r_kind = k;
@@ -629,6 +575,7 @@ uint64_t EditorApplication::_documents_hash() const
         h = hash_fnv_step(h, w->guid.value);
     }
     h = hash_fnv_step(h, workspace.scene.guid.value);
+    h = hash_fnv_step(h, workspace.resource_viewer.guid.value);
     h = hash_fnv_step(h, (uint64_t)(workspace.layout.left_w * 4.0f));
     h = hash_fnv_step(h, (uint64_t)(workspace.layout.right_w * 4.0f));
     h = hash_fnv_step(h, (uint64_t)(workspace.layout.left_split_y * 1000.0f));
@@ -642,10 +589,6 @@ uint64_t EditorApplication::_documents_hash() const
 void EditorApplication::_restore_documents()
 {
     if (_saved_scene.valid()) workspace.scene.open(_saved_scene);
-    for (const SavedDocument& s : _saved_documents) {
-        EditorDocument* opened = s.guid.valid() ? _open_document(s.kind, s.guid) : nullptr;
-        if (opened) opened->_focus_request = false;
-    }
 }
 
 void EditorApplication::_queue_last_project(const std::filesystem::path& p_last)
@@ -794,6 +737,7 @@ toml::table EditorApplication::_project_state_write()
     toml::table root;
     root.insert_or_assign("layout", std::move(layout));
     root.insert_or_assign("scene", workspace.scene.guid.to_string());
+    if (workspace.resource_viewer.guid.valid()) root.insert_or_assign("viewer", workspace.resource_viewer.guid.to_string());
     root.insert_or_assign("documents", std::move(open));
     return root;
 }
@@ -823,6 +767,7 @@ void EditorApplication::_project_state_read(const toml::table& p_tbl)
     }
 
     _saved_scene = Guid::from_string(p_tbl["scene"].value_or(std::string{}));
+    workspace._restore_viewer = Guid::from_string(p_tbl["viewer"].value_or(std::string{}));
     if (!_saved_scene.valid()) {
         if (const toml::array* list = p_tbl.at_path("tabs.open").as_array()) {
             for (const toml::node& n : *list) {
@@ -993,9 +938,7 @@ void EditorApplication::_titlebar_menus()
 {
     if (_topbar_menu("File")) {
         if (ImGui::MenuItem("Save", "Ctrl+S")) _save_focused();
-        if (ImGui::MenuItem("Save All", nullptr, false, workspace.scene.any_dirty() || documents.any_dirty())) save_all();
-        ImGui::Separator();
-        if (ImGui::MenuItem("Export Project...")) ProjectExporter::run_with_dialog(project);
+        if (ImGui::MenuItem("Save All", nullptr, false, workspace.scene.any_dirty() || documents.any_dirty() || workspace.resource_viewer.dirty())) save_all();
         ImGui::Separator();
         if (ImGui::MenuItem("Close Project")) close_project();
         if (ImGui::MenuItem("Quit", "Alt+F4")) win32.window_request_close(main_window);
@@ -1034,11 +977,17 @@ void EditorApplication::_titlebar_menus()
             ImGui::EndMenu();
         }
         ImGui::Separator();
+        if (ImGui::MenuItem("Reset Layout")) {
+            workspace.reset_layout();
+            settings.dirty = true;
+        }
         if (ImGui::MenuItem("Take Screenshot")) screenshot_request();
         _topbar_menu_end();
     }
 
     if (_topbar_menu("Tools")) {
+        if (ImGui::MenuItem("Build")) workspace.layout.open(&workspace.build);
+        if (ImGui::MenuItem("Resource Viewer")) workspace.layout.open(&workspace.resource_viewer);
         if (ImGui::MenuItem("Version Control")) workspace.layout.open(workspace.version_control.get());
         if (ImGui::MenuItem("GPU Profiler")) workspace.layout.open(&workspace.gpu_profiler);
         if (ImGui::MenuItem("Memory")) workspace.layout.open(&workspace.memory);

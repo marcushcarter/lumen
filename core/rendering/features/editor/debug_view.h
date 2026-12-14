@@ -31,6 +31,7 @@ enum class DebugViewOp : uint32_t {
     SDF_TRACE = 24,
     SDF_LIT = 25,
     SDF_LIT_ACCUM = 26,
+    CONTACT_SHADOW = 27,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -94,6 +95,7 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Velocity", &DV_CAT_BUFFERS, "G_Motion", DebugViewOp::VELOCITY, DebugViewInputs::SOURCE },
 
     { nullptr, "Sun Shadow", &DV_CAT_LIGHTING, nullptr, DebugViewOp::SUN_SHADOW, DebugViewInputs::SHADOWS | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
+    { nullptr, "Contact Shadow", &DV_CAT_LIGHTING, nullptr, DebugViewOp::CONTACT_SHADOW, DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
     { nullptr, "Shadow Cascades", &DV_CAT_LIGHTING, nullptr, DebugViewOp::SHADOW_CASCADES, DebugViewInputs::SHADOWS | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
 
     { nullptr, "Ambient Occlusion", &DV_CAT_GI, "SS_AoHistory", DebugViewOp::AO, DebugViewInputs::SOURCE | DebugViewInputs::LIT },

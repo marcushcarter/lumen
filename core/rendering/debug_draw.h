@@ -71,6 +71,8 @@ struct DebugDraw
     void _arc(const vec3& p_center, const vec3& p_x, const vec3& p_y, float p_radius, float p_from, float p_to, uint32_t p_segments, const Style& p_style);
 
     void line(const vec3& p_a, const vec3& p_b, const Style& p_style = {});
+    void lines(const vec3* p_points, uint32_t p_count, const mat4& p_transform, const Style& p_style = {});
+    void indexed_lines(const vec3* p_vertices, const uint32_t* p_indices, uint32_t p_index_count, const mat4& p_transform, const Style& p_style = {});
     void point(const vec3& p_position, float p_radius_px, const Style& p_style = {});
     void square(const vec3& p_position, float p_size_px, const Style& p_style = {});
     void box(const mat4& p_transform, const vec3& p_half_extents, const Style& p_style = {});

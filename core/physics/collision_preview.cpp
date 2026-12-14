@@ -1,4 +1,6 @@
 #include <core/physics/collision_preview.h>
+#include <glm/gtc/constants.hpp>
+#include <cmath>
 #include <core/assets/lmesh.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -22,6 +24,7 @@ const CollisionMeshCache::Entry* CollisionMeshCache::get(Guid p_mesh, const std:
     }
     if (t == e.time) return e.loaded ? &e : nullptr;
     e.time = t;
+    e.edges_built = false;
     std::vector<uint8_t> payload;
     e.loaded = lmesh_read_collision(p_bin, payload) && e.data.from_payload(payload.data(), payload.size()) == Error::OK;
     return e.loaded ? &e : nullptr;
@@ -98,13 +101,23 @@ PhysicsShape physics_shape(const LCollisionShape& p_shape)
     }
 }
 
-static void _rings(DebugDraw& r_draw, const mat4& p_m, float p_scale, float p_half_height, float p_top, float p_bottom, const DebugDraw::Style& p_style)
+static void _ring(DebugDraw& r_draw, const mat4& p_m, float p_y, float p_radius, const DebugDraw::Style& p_style)
 {
-    const vec3 up = normalize(vec3(p_m[1]));
-    const vec3 top(p_m * vec4(0.0f, p_half_height, 0.0f, 1.0f));
-    const vec3 bottom(p_m * vec4(0.0f, -p_half_height, 0.0f, 1.0f));
-    r_draw.circle(top, up, p_top * p_scale, p_style);
-    r_draw.circle(bottom, up, p_bottom * p_scale, p_style);
+    static constexpr uint32_t SEGMENTS = 24;
+    vec3 points[SEGMENTS * 2];
+    for (uint32_t i = 0; i < SEGMENTS; i++) {
+        const float a0 = glm::two_pi<float>() * (float)i / (float)SEGMENTS;
+        const float a1 = glm::two_pi<float>() * (float)(i + 1) / (float)SEGMENTS;
+        points[i * 2] = vec3(std::cos(a0) * p_radius, p_y, std::sin(a0) * p_radius);
+        points[i * 2 + 1] = vec3(std::cos(a1) * p_radius, p_y, std::sin(a1) * p_radius);
+    }
+    r_draw.lines(points, SEGMENTS * 2, p_m, p_style);
+}
+
+static void _rings(DebugDraw& r_draw, const mat4& p_m, float p_half_height, float p_top, float p_bottom, const DebugDraw::Style& p_style)
+{
+    _ring(r_draw, p_m, p_half_height, p_top, p_style);
+    _ring(r_draw, p_m, -p_half_height, p_bottom, p_style);
     const vec3 sides[4] = { vec3(1.0f, 0.0f, 0.0f), vec3(-1.0f, 0.0f, 0.0f), vec3(0.0f, 0.0f, 1.0f), vec3(0.0f, 0.0f, -1.0f) };
     for (const vec3& d : sides) r_draw.line(vec3(p_m * vec4(d * p_top + vec3(0.0f, p_half_height, 0.0f), 1.0f)), vec3(p_m * vec4(d * p_bottom - vec3(0.0f, p_half_height, 0.0f), 1.0f)), p_style);
 }
@@ -133,12 +146,12 @@ void debug_draw_physics_shape(DebugDraw& r_draw, const mat4& p_transform, const 
             return;
         case PhysicsShapeType::CYLINDER:
         case PhysicsShapeType::TAPERED_CYLINDER:
-            _rings(r_draw, m, scale, p_shape.half_height, p_shape.top_radius, p_shape.radius, p_style);
+            _rings(r_draw, m, p_shape.half_height, p_shape.top_radius, p_shape.radius, p_style);
             return;
         case PhysicsShapeType::TAPERED_CAPSULE:
             r_draw.sphere(vec3(m * vec4(0.0f, p_shape.half_height, 0.0f, 1.0f)), p_shape.top_radius * scale, p_style);
             r_draw.sphere(vec3(m * vec4(0.0f, -p_shape.half_height, 0.0f, 1.0f)), p_shape.radius * scale, p_style);
-            _rings(r_draw, m, scale, p_shape.half_height, p_shape.top_radius, p_shape.radius, p_style);
+            _rings(r_draw, m, p_shape.half_height, p_shape.top_radius, p_shape.radius, p_style);
             return;
         case PhysicsShapeType::WEDGE:
             _wedge(r_draw, m, p_shape.half_extents, p_style);

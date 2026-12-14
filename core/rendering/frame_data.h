@@ -104,9 +104,6 @@ struct FrameData
     SunCascadeCache sun_cache[SUN_CASCADE_COUNT];
     uint64_t sun_frame = 0;
     bool sun_contact = false;
-    float sun_depth_max = 0.0f;
-    float sun_fit_far = 0.0f;
-    uint32_t sun_fit_shrink_frames = 0;
     bool plain_materials = false;
     bool reflections = true;
     bool dev = false;

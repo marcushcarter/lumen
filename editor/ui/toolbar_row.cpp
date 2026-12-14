@@ -90,7 +90,11 @@ bool ToolbarRow::menu(const char* p_label, bool p_enabled)
     const ImU32 col = p_enabled ? ui.color.pulldown_text : ui_with_alpha(ui.color.pulldown_text, ui.alpha.disabled);
     ui_text_centered(dl, p, bmax, col, p_label, label_end);
 
-    ImGui::SetNextWindowPos(ImVec2(p.x, bmax.y + ui.menu.popup_offset), ImGuiCond_Always);
+    const ImGuiViewport* vp = ImGui::GetWindowViewport();
+    const float below = vp->WorkPos.y + vp->WorkSize.y - bmax.y;
+    const float above = p.y - vp->WorkPos.y;
+    if (below < above) ImGui::SetNextWindowPos(ImVec2(p.x, p.y - ui.menu.popup_offset), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+    else ImGui::SetNextWindowPos(ImVec2(p.x, bmax.y + ui.menu.popup_offset), ImGuiCond_Always);
     ui_menu_push_style();
     const bool open = ImGui::BeginPopupEx(popup_id, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     if (!open) {
@@ -138,7 +142,11 @@ bool ToolbarRow::dropdown(const char* p_id, const char* p_preview, float p_width
     ImGui::PopStyleColor();
     ui_chevron(dl, ImVec2(ImFloor(bmax.x - pad - arrow * 0.5f) + 0.5f, ImFloor(p.y + h * 0.5f) + 0.5f), arrow * 2.0f, ImGuiDir_Down, ui_with_alpha(text, 0.8f), ui.stroke.thin);
 
-    ImGui::SetNextWindowPos(ImVec2(p.x, bmax.y + ui.menu.popup_offset), ImGuiCond_Always);
+    const ImGuiViewport* vp = ImGui::GetWindowViewport();
+    const float below = vp->WorkPos.y + vp->WorkSize.y - bmax.y;
+    const float above = p.y - vp->WorkPos.y;
+    if (below < above) ImGui::SetNextWindowPos(ImVec2(p.x, p.y - ui.menu.popup_offset), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+    else ImGui::SetNextWindowPos(ImVec2(p.x, bmax.y + ui.menu.popup_offset), ImGuiCond_Always);
     ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0.0f), ImVec2(FLT_MAX, FLT_MAX));
     ui_dropdown_push_style();
     const bool open = ImGui::BeginPopupEx(popup_id, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);

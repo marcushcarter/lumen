@@ -87,6 +87,7 @@ struct GeometryFeature : Feature
     bool hiz_build_frame = true;
     bool freeze = false;
     bool collect_stats = false;
+    bool wireframe = false;
     bool frozen = false;
     bool frozen_ready = false;
     bool frozen_has_skin = false;
@@ -178,6 +179,9 @@ struct GeometryFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline draw_compact_pipe;
     drivers::DeviceDriverVulkan::Pipeline visbuffer_compact_pipes[RASTER_BIN_COUNT];
     drivers::DeviceDriverVulkan::Pipeline visbuffer_spill_pipes[RASTER_BIN_COUNT];
+    drivers::DeviceDriverVulkan::Pipeline visbuffer_compact_wire_pipes[RASTER_BIN_COUNT];
+    drivers::DeviceDriverVulkan::Pipeline visbuffer_spill_wire_pipes[RASTER_BIN_COUNT];
+    drivers::DeviceDriverVulkan::Pipeline terrain_wire_pipe;
     drivers::DeviceDriverVulkan::Pipeline material_resolve_pipe;
     drivers::DeviceDriverVulkan::Pipeline skin_clusters_pipe;
     drivers::DeviceDriverVulkan::Pipeline terrain_pipe;

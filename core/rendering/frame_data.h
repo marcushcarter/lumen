@@ -108,6 +108,7 @@ struct FrameData
     float sun_fit_far = 0.0f;
     uint32_t sun_fit_shrink_frames = 0;
     bool plain_materials = false;
+    bool reflections = true;
     bool dev = false;
     bool lit = true;
     bool ray_tracing = true;

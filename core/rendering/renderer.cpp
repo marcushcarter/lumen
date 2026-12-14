@@ -880,6 +880,7 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
         frame.direct_light.illuminance = EnvironmentSettings::SUN_COLOR * glm::pi<float>();
         frame.camera.pre_exposure = EnvironmentSettings::EXPOSURE;
         frame.plain_materials = p_world.environment.plain_materials || r_view.dev;
+        frame.reflections = p_world.environment.reflections;
     }
     ShadowSettings shadows = p_world.shadows;
     frame.dev = r_view.dev;

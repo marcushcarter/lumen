@@ -161,6 +161,9 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
             _name("Plain (white, no maps)");
             ImGui::Checkbox("##plain_materials", &world.environment.plain_materials);
             _live("%s", live ? (live->environment.plain_materials ? "On" : "Off") : "-");
+            _name("Reflections");
+            ImGui::Checkbox("##reflections", &world.environment.reflections);
+            _live("%s", live ? (live->environment.reflections ? "On" : "Off") : "-");
         }
         if (_section("Shadows")) {
             _name("Near Field (characters)");

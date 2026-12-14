@@ -44,6 +44,9 @@ const float FIREFLY_RATIO = 8.0;
 const float FIREFLY_REFERENCE_MIN = 1e-4;
 const float RECON_KERNEL[2] = float[2](1.0, 0.5);
 const float RECON_MIN_WEIGHT = 0.05;
+const float ANTILAG_LO = 0.2;
+const float ANTILAG_HI = 0.5;
+const float ANTILAG_FRAMES = 2.0;
 
 void main() {
     const ivec2 h = ivec2(gl_GlobalInvocationID.xy);
@@ -131,6 +134,12 @@ void main() {
     if (weight > MIN_WEIGHT) {
         prior = history / weight;
         if (HISTORY_CLAMP && count >= CLAMP_MIN_COUNT) prior.rgb = clamp(prior.rgb, m1 - extent, m1 + extent);
+        if (recon.w > RECON_MIN_WEIGHT) {
+            const float cur_l = gi_luminance(recon.rgb / recon.w);
+            const float hist_l = gi_luminance(prior.rgb);
+            const float change = abs(cur_l - hist_l) / (cur_l + hist_l + 1e-3);
+            prior.a = min(prior.a, mix(pc.frames_max, ANTILAG_FRAMES, smoothstep(ANTILAG_LO, ANTILAG_HI, change)));
+        }
     }
     vec4 result = prior;
     if (recon.w > RECON_MIN_WEIGHT && prior.a > 0.0) {

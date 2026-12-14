@@ -488,7 +488,7 @@ void ScreenSpaceFeature::build(RenderGraph& g)
         g.add(&ao_trace_pass);
         g.add(&ao_temporal_pass);
     }
-    if (!rf_enabled) {
+    if (!rf_enabled || !f->reflections) {
         captured = color_ready = false;
         return;
     }

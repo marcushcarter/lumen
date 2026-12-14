@@ -33,7 +33,8 @@ const float CONSTANT_RIDGE = 1e-3;
 const float MATCH_RELATIVE = 0.05;
 const float MATCH_MIN = 0.2;
 const float ANTILAG_MIN_COUNT = 4.0;
-const float ANTILAG_THRESHOLD = 1.0;
+const float ANTILAG_LO = 0.5;
+const float ANTILAG_HI = 0.8;
 const float ANTILAG_KEEP = 0.25;
 
 shared uint s_lo;
@@ -208,7 +209,8 @@ void main() {
         if (n >= ANTILAG_MIN_COUNT && hn >= GI_TILE_COUNT_MIN) {
             const float cur_l = gi_luminance(vec3(sums[GI_TILE_XTY], sums[GI_TILE_XTY + 1u], sums[GI_TILE_XTY + 2u]) / n);
             const float hist_l = gi_luminance(vec3(history[GI_TILE_XTY], history[GI_TILE_XTY + 1u], history[GI_TILE_XTY + 2u]) / hn);
-            if (abs(cur_l - hist_l) / (cur_l + hist_l + 1e-3) > ANTILAG_THRESHOLD) keep *= ANTILAG_KEEP;
+            const float change = abs(cur_l - hist_l) / (cur_l + hist_l + 1e-3);
+            keep *= mix(1.0, ANTILAG_KEEP, smoothstep(ANTILAG_LO, ANTILAG_HI, change));
         }
         for (uint f = 0u; f < GI_TILE_SUMS; f++) sums[f] += history[f] * keep;
     }

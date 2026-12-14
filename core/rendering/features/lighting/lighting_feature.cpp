@@ -15,7 +15,7 @@ struct LightingPush {
     uint32_t out_slot;
     uint32_t width;
     uint32_t height;
-    uint32_t _pad;
+    uint32_t reflections;
     VkDeviceAddress shadows_addr;
     uint32_t frame;
     uint32_t contact;
@@ -105,6 +105,7 @@ void LightingFeature::_create_lighting_pass()
         pc.shadows_addr = SunShadowFeature::address(cl);
         pc.frame = frame;
         pc.contact = ctx->frame->sun_contact ? 1u : 0u;
+        pc.reflections = ctx->frame->reflections ? 1u : 0u;
         static const char* NAMES[SHADING_TILE_TYPES] = { "Deferred lighting (sky)", "Deferred lighting (lit)", "Deferred lighting (mixed)" };
         for (uint32_t t = 0; t < SHADING_TILE_TYPES; t++) {
             cl.dd->command_bind_pipeline(cl.cmd, lighting_pipes[t]);

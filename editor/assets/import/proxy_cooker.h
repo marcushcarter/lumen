@@ -33,8 +33,11 @@ struct ProxyCooker
     static constexpr float PRUNE_ERROR_START = 0.005f;
     static constexpr float PRUNE_ERROR_MAX = 0.08f;
     static constexpr float PRUNE_ERROR_GROWTH = 2.0f;
-    static constexpr float REMESH_MIN_RADIUS = 4.0f;
-    static constexpr float REMESH_CELL_RELATIVE = 0.01f;
+    static constexpr float ROUGH_MIN_RADIUS = 0.3f;
+    static constexpr float ROUGH_CLOSE_RADIUS = 0.25f;
+    static constexpr float ROUGH_ERROR = 0.25f;
+    static constexpr float ROUGH_LOD_ERROR = 0.75f;
+    static constexpr float ROUGH_TRIS_PER_SQUARE_METER = 1.0f;
     static constexpr float REMESH_ISO_CELLS = 0.5f;
     static constexpr float REMESH_QEF_BIAS = 0.05f;
     static constexpr float SHARE_SDF = 0.7f;

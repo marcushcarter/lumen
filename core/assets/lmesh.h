@@ -184,8 +184,11 @@ struct LMeshProxyHeader
     uint32_t refit_offset;
     uint32_t lod_offset;
     uint32_t sdf_offset;
-    uint32_t _pad[2];
+    uint32_t flags;
+    uint32_t _pad;
 };
+
+static constexpr uint32_t LMESH_PROXY_FLAG_CLOSED = 1u;
 
 static_assert(sizeof(LMeshProxyHeader) == LMESH_PROXY_HEADER_WORDS * 4, "LMeshProxyHeader layout changed");
 

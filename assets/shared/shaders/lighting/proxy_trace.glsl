@@ -18,12 +18,16 @@ struct ProxyScene {
     ProxyTlas tlas[2];
 };
 
+const uint PROXY_HEADER_FLAGS = 10u;
+const uint PROXY_FLAG_CLOSED = 1u;
+
 struct ProxyMeshView {
     UintBuffer topology;
     UintBuffer shape;
     uint tris;
     uint nodes;
     uint vertices;
+    float cull;
 };
 
 struct ProxyHit {
@@ -98,14 +102,14 @@ uvec4 proxy_triangle(UintBuffer p_words, uint p_tris, uint p_tri) {
     return uvec4(w0 & 0xFFFFu, w0 >> 16u, w1 & 0xFFFFu, w1 >> 16u);
 }
 
-bool proxy_ray_triangle(vec3 p_o, vec3 p_d, vec3 p_a, vec3 p_b, vec3 p_c, float p_max, out float r_t, out vec2 r_bary) {
+bool proxy_ray_triangle(vec3 p_o, vec3 p_d, vec3 p_a, vec3 p_b, vec3 p_c, float p_max, float p_cull, out float r_t, out vec2 r_bary) {
     const vec3 e1 = p_b - p_a;
     const vec3 e2 = p_c - p_a;
     const vec3 pv = cross(p_d, e2);
     const float det = dot(e1, pv);
     r_t = 0.0;
     r_bary = vec2(0.0);
-    if (abs(det) < 1e-12) return false;
+    if (abs(det) < 1e-12 || det * p_cull < 0.0) return false;
     const float inv = 1.0 / det;
     const vec3 tv = p_o - p_a;
     const float u = dot(tv, pv) * inv;
@@ -125,6 +129,7 @@ ProxyMeshView proxy_mesh_view(ProxyScene p_scene, uint p_base, uint p_skinned) {
     ProxyMeshView v;
     v.topology = words;
     v.tris = p_base + words.data[p_base + 4u];
+    v.cull = (words.data[p_base + PROXY_HEADER_FLAGS] & PROXY_FLAG_CLOSED) != 0u ? 1.0 : 0.0;
     if (p_skinned == TRACE_SKINNED_NONE) {
         v.shape = words;
         v.nodes = p_base + words.data[p_base + 3u];
@@ -147,7 +152,7 @@ bool proxy_trace_leaf(ProxyMeshView p_view, vec3 p_o, vec3 p_d, uint p_child, ui
         const uvec4 tri = proxy_triangle(topology, p_view.tris, t);
         float th;
         vec2 bary;
-        if (proxy_ray_triangle(p_o, p_d, proxy_vertex_position(shape, p_view.vertices, tri.x), proxy_vertex_position(shape, p_view.vertices, tri.y), proxy_vertex_position(shape, p_view.vertices, tri.z), r_hit.t, th, bary)) {
+        if (proxy_ray_triangle(p_o, p_d, proxy_vertex_position(shape, p_view.vertices, tri.x), proxy_vertex_position(shape, p_view.vertices, tri.y), proxy_vertex_position(shape, p_view.vertices, tri.z), r_hit.t, p_view.cull, th, bary)) {
             r_hit.t = th;
             r_hit.tlas = p_tlas;
             r_hit.instance = p_instance;
@@ -233,7 +238,9 @@ vec3 proxy_normal_to_world(TraceInstance p_inst, vec3 p_n) {
 bool proxy_trace_instance(ProxyScene p_scene, uint p_tlas, uint p_index, vec3 p_origin, vec3 p_dir, bool p_any, inout ProxyHit r_hit) {
     const TraceInstance inst = p_scene.tlas[p_tlas].instances.data[p_index];
     if (inst.proxy == PROXY_NONE) return false;
-    return proxy_trace_mesh(proxy_mesh_view(p_scene, inst.proxy, inst.skinned), proxy_to_local(inst, p_origin), proxy_dir_to_local(inst, p_dir), p_tlas, p_index, inst.mesh_id, p_any, r_hit);
+    ProxyMeshView view = proxy_mesh_view(p_scene, inst.proxy, inst.skinned);
+    if (determinant(mat3(inst.rows[0].xyz, inst.rows[1].xyz, inst.rows[2].xyz)) < 0.0) view.cull = -view.cull;
+    return proxy_trace_mesh(view, proxy_to_local(inst, p_origin), proxy_dir_to_local(inst, p_dir), p_tlas, p_index, inst.mesh_id, p_any, r_hit);
 }
 
 bool proxy_trace_tlas(ProxyScene p_scene, uint p_tlas, vec3 p_origin, vec3 p_dir, vec3 p_inv, bool p_any, inout ProxyHit r_hit) {

@@ -1,4 +1,5 @@
 #include <core/rendering/renderer.h>
+#include <core/rendering/atmosphere.h>
 #include <core/base/jobs.h>
 #include <core/rendering/render_path/render_path.h>
 #include <core/scene/scene.h>
@@ -369,6 +370,9 @@ static void _world_box(const LMesh& p_mesh, const mat4& p_model, vec3& r_min, ve
     _box_transform(p_mesh.pos_min, p_mesh.pos_extent, p_model, r_min, r_max);
 }
 
+static constexpr float DEV_SUN_ILLUMINANCE = 9.5f;
+static constexpr float LIGHT_SCALE_REFERENCE = 0.3f;
+static constexpr float LIGHT_SCALE_MAX = 1.0e7f;
 static constexpr float PLAYER_LOD_STEPS = 4.0f;
 static constexpr float PLAYER_LOD_MIN_DISTANCE = 0.1f;
 
@@ -382,6 +386,8 @@ static constexpr float SUN_NEAR_FIELD_STEP = 0.25f;
 static constexpr float SUN_NEAR_FIELD_MARGIN = 1.0f;
 static constexpr float SUN_NEAR_FIELD_RECEIVER = 8.0f;
 static constexpr float SUN_NEAR_FIELD_MIN_RADIUS = 1.0f;
+static constexpr float SUN_NEAR_FIELD_RECEIVER_MAX = 48.0f;
+static constexpr float SUN_NEAR_FIELD_MIN_ELEVATION_SIN = 0.035f;
 static constexpr float SUN_STATIC_RECENTER = 0.2f;
 static constexpr float SUN_STATIC_BACK = 600.0f;
 static constexpr float SUN_STATIC_SUN_COS[3] = { 0.99999391f, 0.99996192f, 0.99996192f };
@@ -504,7 +510,9 @@ static void _sun_near_field(FrameData& r_frame)
     float radius = std::ceil(length(hi - lo) * 0.5f / SUN_NEAR_FIELD_STEP) * SUN_NEAR_FIELD_STEP;
     radius = std::clamp(radius, SUN_NEAR_FIELD_MIN_RADIUS, r_frame.shadow.near_field_radius_max);
     if (!std::isfinite(radius) || !std::isfinite(center.x + center.y + center.z)) return;
-    _sun_cascade_ortho(r_frame, SUN_NEAR_FIELD, center, radius, radius + SUN_NEAR_FIELD_MARGIN, radius + SUN_NEAR_FIELD_RECEIVER);
+    const float elevation_sin = std::max(-normalize(r_frame.direct_light.direction).y, SUN_NEAR_FIELD_MIN_ELEVATION_SIN);
+    const float reach = std::clamp((hi.y - lo.y) / elevation_sin, SUN_NEAR_FIELD_RECEIVER, SUN_NEAR_FIELD_RECEIVER_MAX);
+    _sun_cascade_ortho(r_frame, SUN_NEAR_FIELD, center, radius, radius + SUN_NEAR_FIELD_MARGIN, radius + reach);
 }
 
 static bool _sun_static_dirty(const FrameData& p_frame, uint32_t p_cascade, uint32_t p_slot, const vec3& p_camera, float p_radius)
@@ -845,12 +853,29 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
 
     // Environment.
     {
-        frame.direct_light.direction = normalize(EnvironmentSettings::SUN_DIRECTION);
-        frame.direct_light.angular_radius = EnvironmentSettings::SUN_ANGULAR_RADIUS;
-        frame.direct_light.illuminance = EnvironmentSettings::SUN_COLOR * glm::pi<float>();
-        frame.camera.pre_exposure = EnvironmentSettings::EXPOSURE;
-        frame.plain_materials = p_world.environment.plain_materials || r_view.dev;
-        frame.reflections = p_world.environment.reflections;
+        const EnvironmentSettings& env = p_world.environment;
+        frame.environment = env;
+        DirectLight& light = frame.direct_light;
+        const bool moon = env.moon_casts();
+        light.sky_sun_direction = env.sun_direction();
+        light.moon_direction = env.moon_direction();
+        light.sun_disk_radius = EnvironmentSettings::SUN_ANGULAR_RADIUS;
+        light.moon_disk_radius = EnvironmentSettings::MOON_ANGULAR_RADIUS;
+        const float scale = r_view.dev || frame.light_reference <= 0.0f ? 1.0f : std::clamp(LIGHT_SCALE_REFERENCE / frame.light_reference, 1.0f, LIGHT_SCALE_MAX);
+        light.light_scale = scale;
+        const mat3 stars = env.star_frame();
+        for (uint32_t i = 0; i < 3; i++) light.star_frame[i] = vec4(stars[0][i], stars[1][i], stars[2][i], 0.0f);
+        light.sun_toa = vec3(std::max(env.sun_intensity, 0.0f) * scale);
+        light.moon_toa = light.sun_toa * env.moon_illumination();
+        light.direction = moon ? light.moon_direction : light.sky_sun_direction;
+        light.angular_radius = moon ? EnvironmentSettings::MOON_ANGULAR_RADIUS : EnvironmentSettings::SUN_ANGULAR_RADIUS;
+        light.haze = std::max(env.haze, 0.0f);
+        light.camera_radius = Atmosphere::camera_radius(camera.position.y);
+        const vec3 toa = moon ? light.moon_toa : light.sun_toa;
+        light.illuminance = r_view.dev ? vec3(DEV_SUN_ILLUMINANCE) : toa * Atmosphere::sun_transmittance(light.camera_radius, -light.direction, light.haze);
+        frame.camera.pre_exposure = r_view.dev ? FrameData::DEFAULT_EXPOSURE : frame.exposure / scale;
+        frame.plain_materials = env.plain_materials || r_view.dev;
+        frame.reflections = env.reflections;
     }
     ShadowSettings shadows = p_world.shadows;
     frame.dev = r_view.dev;

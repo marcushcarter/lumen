@@ -61,7 +61,7 @@ const float GI_MIN_CONFIDENCE = 0.05;
 #include "lighting/gi_upsample.glsl"
 
 vec3 gi_irradiance(ivec2 p_pixel, vec3 p_world, vec3 p_n) {
-    if (pc.gi_index == 0xFFFFFFFFu) return sky_ambient(p_n);
+    if (pc.gi_index == 0xFFFFFFFFu) return sky_ambient(pc.direct_light, p_n);
     vec3 irradiance;
     gi_upsample(pc.gi_index, p_pixel, distance(pc.camera.position.xyz, p_world), irradiance);
     return irradiance;
@@ -221,7 +221,7 @@ void main() {
         const vec2 ndc = (vec2(p) + 0.5) * (2.0 / vec2(pc.width, pc.height)) - 1.0;
         const vec4 h = pc.camera.inv_view_proj * vec4(ndc, 1.0, 1.0);
         const vec3 dir = normalize(h.xyz / h.w - pc.camera.position.xyz);
-        imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(min(sky_radiance(dir, pc.direct_light.illuminance, true) * pc.camera.pre_exposure, vec3(HDR_MAX)), 1.0));
+        imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(min(sky_background(pc.direct_light, dir) * pc.camera.pre_exposure, vec3(HDR_MAX)), 1.0));
         return;
     }
 
@@ -234,10 +234,16 @@ void main() {
     const float metallic = surface.y;
     const uint bits = gbuffer_unpack_bits(surface.w);
     vec3 emissive = vec3(0.0);
-    if ((bits & GB_FLAG_EMISSIVE) != 0u && pc.emissive_index != SS_NONE) emissive = gbuffer_unpack_rgb9e5(texelFetch(u_utextures[nonuniformEXT(pc.emissive_index)], p, 0).x);
+    if ((bits & GB_FLAG_EMISSIVE) != 0u && pc.emissive_index != SS_NONE) emissive = gbuffer_unpack_rgb9e5(texelFetch(u_utextures[nonuniformEXT(pc.emissive_index)], p, 0).x) * pc.direct_light.light_scale;
 
     if ((bits & GB_MODEL_UNLIT) != 0u) {
-        imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(min((albedo + emissive) * pc.camera.pre_exposure, vec3(HDR_MAX)), 1.0));
+        {
+            const vec2 uv_ap = (vec2(p) + 0.5) / vec2(pc.width, pc.height);
+            const vec2 ndc_ap = uv_ap * 2.0 - 1.0;
+            const vec4 h_ap = pc.camera.inv_view_proj * vec4(ndc_ap, depth, 1.0);
+            const vec3 lit_ap = sky_apply_aerial(pc.direct_light, (albedo + emissive) * pc.camera.pre_exposure, uv_ap, distance(h_ap.xyz / h_ap.w, pc.camera.position.xyz), pc.camera.pre_exposure);
+            imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(min(lit_ap, vec3(HDR_MAX)), 1.0));
+        }
         return;
     }
 
@@ -273,10 +279,13 @@ void main() {
     vec3 ss_ao = vec3(1.0);
     if (pc.ao_index != SS_NONE && !ss_upsample(pc.ao_index, pc.ss_guide_index, SS_SCALE, p, linear_depth, world, n, false, ss_ao)) ss_ao = vec3(1.0);
     const float occlusion = clamp(min(ao, ss_ao.r), 0.0, 1.0);
-    const vec3 specular_source = rf < 1.0 ? rough_specular(p, world, reflect(-v, n), roughness, irradiance) : irradiance;
+    const vec3 r_dir = reflect(-v, n);
+    const float sky_visible = clamp(sky_luminance(irradiance) / max(sky_luminance(sky_ambient(pc.direct_light, n)), 1e-6), 0.0, 1.0);
+    const vec3 sky_fallback = sky_specular(pc.direct_light, r_dir, roughness) * sky_visible;
+    const vec3 specular_source = rf < 1.0 ? rough_specular(p, world, r_dir, roughness, sky_fallback) : sky_fallback;
     const vec3 occluded_specular = specular_source * specular_occlusion(n_dot_v, occlusion, roughness);
     const vec3 specular_light = has_rf ? mix(occluded_specular, reflected, rf) : occluded_specular;
     const vec3 ambient = diffuse * irradiance * ao_multi_bounce(occlusion, albedo) + (pc.reflections != 0u ? brdf_env(f0, roughness, n_dot_v) * specular_light : vec3(0.0));
-    vec3 color = (direct + ambient + emissive) * pc.camera.pre_exposure;
+    vec3 color = sky_apply_aerial(pc.direct_light, (direct + ambient + emissive) * pc.camera.pre_exposure, (vec2(p) + 0.5) / vec2(pc.width, pc.height), distance(world, pc.camera.position.xyz), pc.camera.pre_exposure);
     imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(min(color, vec3(HDR_MAX)), 1.0));
 }

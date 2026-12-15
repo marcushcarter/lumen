@@ -169,7 +169,7 @@ vec3 surface_sun(WorldSurface p_s) {
 }
 
 vec3 sky_ambient_hit(vec3 p_normal) {
-    return sky_radiance(normalize(p_normal + vec3(0.0, 1.0, 0.0)), pc.direct_light.illuminance, false) * AMBIENT_SKY;
+    return sky_radiance(pc.direct_light, normalize(p_normal + vec3(0.0, 1.0, 0.0))) * AMBIENT_SKY;
 }
 
 vec3 hit_indirect(WorldSurface p_s) {
@@ -185,7 +185,7 @@ bool world_hit(vec3 p_o, vec3 p_d, float p_max, out vec3 r_radiance, out float r
     r_t = s.t;
     if (!hit) return false;
     if (PROXY_BLACK && !g_sdf) return true;
-    r_radiance = s.emissive + hit_indirect(s) + surface_sun(s);
+    r_radiance = s.emissive * pc.direct_light.light_scale + hit_indirect(s) + surface_sun(s);
     return true;
 }
 
@@ -214,7 +214,7 @@ bool world_occluder(vec3 p_pos, vec3 p_origin, vec3 p_dir, float p_ss_t, out vec
 }
 
 vec3 sky_fallback(vec3 p_dir) {
-    return sky_radiance(p_dir, pc.direct_light.illuminance, false);
+    return sky_radiance(pc.direct_light, p_dir);
 }
 
 vec4 path_tag(vec4 p_result, vec3 p_color) {

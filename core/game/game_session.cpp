@@ -1,6 +1,7 @@
 #include <core/game/game_session.h>
 #include <core/base/cpu_profiler.h>
 #include <core/scene/scene.h>
+#include <cmath>
 
 namespace lumen {
 
@@ -38,6 +39,8 @@ void GameSession::update(float p_dt)
     if (mode != Mode::PLAYING || !world) return;
     time += p_dt;
     frame++;
+    EnvironmentSettings& env = world->environment;
+    if (env.day_cycle_speed != 0.0f) env.time_of_day = std::fmod(std::fmod(env.time_of_day + p_dt * env.day_cycle_speed, 24.0f) + 24.0f, 24.0f);
     CpuProfiler& cpu = cpu_profiler();
     cpu.zone_begin("Game Update");
     for (GameSystem* s : systems) {

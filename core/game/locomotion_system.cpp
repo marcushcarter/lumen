@@ -1434,7 +1434,7 @@ void LocomotionSystem::update(GameSession& r_session, float p_dt)
     Scene& world = *r_session.world;
     for (auto& [k, c] : characters) c.seen = false;
     _view = relevance_view(r_session.camera);
-    _view.shadow = normalize(EnvironmentSettings::SUN_DIRECTION);
+    _view.shadow = world.environment.light_direction();
 
     _work.clear();
     std::vector<Entity> entities;

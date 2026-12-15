@@ -7,6 +7,7 @@
 
 #include "water/draw.glsl"
 #include "common/color.glsl"
+#include "common/sky.glsl"
 
 layout(set = 0, binding = 0) uniform texture2D u_textures[];
 layout(set = 0, binding = 2) uniform sampler u_samplers[];
@@ -103,17 +104,6 @@ vec3 flow_detail(uint p_tex, vec2 p_p, vec2 p_vel, float p_freq, vec2 p_dx, vec2
     return vec3(s.x, transpose(p_frame) * vec2(s.yz));
 }
 
-vec3 sky_color(vec3 p_d, vec3 p_sun_dir, vec3 p_sun_col) {
-    const float t = clamp(p_d.y, 0.0, 1.0);
-    const vec3 hor = vec3(0.78, 0.84, 0.90);
-    vec3 c = mix(hor, vec3(0.22, 0.42, 0.78), pow(t, 0.55));
-    if (p_d.y < 0.0) c = mix(hor, vec3(0.45, 0.47, 0.48), clamp(-p_d.y * 3.0, 0.0, 1.0));
-    const float s = max(dot(p_d, p_sun_dir), 0.0);
-    const float s2 = s * s, s4 = s2 * s2, s8 = s4 * s4, s16 = s8 * s8, s32 = s16 * s16;
-    c += p_sun_col * (0.06 * s2 * s4 + 0.25 * s32 * s32);
-    return c * 1.15;
-}
-
 vec2 sample_gradient(WaterItem p_it, uint p_index) {
     return unpackHalf2x16(floatBitsToUint(p_it.samples.v[SURFACE_SAMPLES * 4u + p_index]));
 }
@@ -176,7 +166,8 @@ void main() {
 
     vec3 r = reflect(-v, n);
     r.y = abs(r.y);
-    vec3 refl = sky_color(r, sun_dir, sun_col);
+    vec3 refl = sky_radiance(pc.light, r);
+    const vec3 sky_up = sky_ambient(pc.light, vec3(0.0, 1.0, 0.0));
     const float sd = max(dot(r, sun_dir), 0.0);
     const float sd90 = pow(sd, 90.0);
     const float sd180 = sd90 * sd90, sd360 = sd180 * sd180, sd720 = sd360 * sd360;
@@ -203,7 +194,7 @@ void main() {
     }
 
     const vec3 trans = exp(-ABSORB * thick * 1.4);
-    vec3 scatter = SCATTER * (sun_col * max(sun_dir.y, 0.0) + vec3(0.4, 0.5, 0.6));
+    vec3 scatter = SCATTER * (sun_col * max(sun_dir.y, 0.0) + sky_up);
     scatter *= 1.0 + 1.5 * foam_amt;
     const vec3 refr = bg * trans + scatter * exposure * (1.0 - trans);
     vec3 col = mix(refr, refl * exposure, fresnel);
@@ -228,7 +219,7 @@ void main() {
         float fm = smoothstep(0.62 - 0.5 * foam_amt, 0.78 - 0.45 * foam_amt, nz) * smoothstep(0.02, 0.35, foam_amt);
         const float shore = 1.0 - smoothstep(0.0, 0.10, thick);
         fm = max(fm, shore * smoothstep(0.45, 0.75, nz) * SHORE_FOAM_OPACITY);
-        const vec3 foam_col = vec3(FOAM_ALBEDO) * (sun_col * max(dot(base_n, sun_dir), 0.0) + vec3(0.42, 0.52, 0.62));
+        const vec3 foam_col = vec3(FOAM_ALBEDO) * (sun_col * max(dot(base_n, sun_dir), 0.0) + sky_up);
         const float lace = smoothstep(0.55, 0.95, 1.0 - abs(fn2 * 2.0 - 1.0));
         const float agitation = smoothstep(0.35, 0.9, foam_amt);
         const float density = mix(FOAM_WISP_FLOOR + (1.0 - FOAM_WISP_FLOOR) * lace, 1.0, agitation);

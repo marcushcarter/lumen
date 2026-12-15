@@ -124,7 +124,7 @@ float hit_sun(vec3 p_p, vec3 p_n, vec3 p_l) {
 
 vec3 hit_radiance(HitSurface p_x) {
     const vec3 diffuse = p_x.base * (1.0 - p_x.metallic);
-    vec3 radiance = p_x.emissive;
+    vec3 radiance = p_x.emissive * pc.direct_light.light_scale;
     if (cache_on()) {
         vec4 cached;
         const bool found = gi_cache_lookup_smooth(pc.cache, p_x.position, p_x.normal, pc.camera.position.xyz, g_seed, pc.frame, cached);
@@ -139,7 +139,7 @@ vec3 hit_radiance(HitSurface p_x) {
 vec3 world_radiance(vec3 p_origin, vec3 p_dir, float p_max) {
     HitSurface x;
     if (trace_hit(p_origin, p_dir, p_max, x)) return hit_radiance(x);
-    return sky_radiance(p_dir, pc.direct_light.illuminance, false);
+    return sky_radiance(pc.direct_light, p_dir);
 }
 
 vec3 radiance_clean(vec3 p_radiance) {

@@ -56,7 +56,7 @@ vec3 shade(vec3 p_base, vec3 p_normal, vec3 p_emissive) {
 }
 
 vec3 sky(vec3 p_dir) {
-    return sky_color(p_dir);
+    return sky_radiance(pc.light, p_dir) / sky_sun_scale(pc.light.illuminance);
 }
 
 uint g_width;
@@ -201,7 +201,7 @@ vec3 direct_sun(ProxyScene p_scene, vec3 p_p, vec3 p_n) {
 
 vec3 hit_light(ProxyScene p_scene, vec3 p_o, vec3 p_d) {
     LitSurface b;
-    if (!trace_hit(p_scene, p_o, p_d, TRACE_MAX, b)) return sky(p_d) * SKY_LIGHT_STRENGTH;
+    if (!trace_hit(p_scene, p_o, p_d, TRACE_MAX, b)) return sky(p_d);
     return b.base * direct_sun(p_scene, b.position, b.normal) + b.emissive;
 }
 

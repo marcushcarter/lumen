@@ -17,12 +17,29 @@ layout(buffer_reference, scalar) readonly buffer DirectLightBuffer {
     vec3 direction;
     float angular_radius;
     vec3 illuminance;
-    float _pad;
+    uint sky_sampler;
     mat4 cascade_view_proj[SUN_CASCADE_COUNT];
     vec4 cascade_params[SUN_CASCADE_COUNT];
     vec4 cascade_planes[SUN_CASCADE_COUNT * SUN_CASCADE_MAX_PLANES];
     uint cascade_plane_count[SUN_CASCADE_COUNT];
     uint _pad_planes[2];
+    vec3 sun_toa;
+    float camera_radius;
+    uint transmittance_lut;
+    uint multi_scatter_lut;
+    uint sky_view_lut;
+    uint aerial_lut;
+    uint ambient_lut;
+    float haze;
+    uint sky_specular_lut;
+    float _pad_sky;
+    vec3 sky_sun_direction;
+    float sun_disk_radius;
+    vec3 moon_direction;
+    float moon_disk_radius;
+    vec3 moon_toa;
+    float light_scale;
+    vec4 star_frame[3];
 };
 
 #endif

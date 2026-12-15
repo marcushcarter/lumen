@@ -3,6 +3,7 @@
 #include <core/rendering/advanced_lighting.h>
 #include <core/rendering/features/geometry/geometry_feature.h>
 #include <core/rendering/features/lighting/lighting_feature.h>
+#include <core/rendering/features/lighting/atmosphere_feature.h>
 #include <core/rendering/features/lighting/sun_shadow_feature.h>
 #include <core/rendering/features/lighting/screen_space_feature.h>
 #include <core/rendering/features/lighting/pixel_gi_feature.h>
@@ -19,6 +20,7 @@ struct SceneRenderPath : RenderPath
 {
     static constexpr bool USE_GI_CACHE = true;
 
+    AtmosphereFeature atmosphere;
     GeometryFeature geometry;
     TraceSceneFeature trace;
     SdfFeature sdf;
@@ -34,6 +36,7 @@ struct SceneRenderPath : RenderPath
     DebugLinesFeature lines;
 
     void _register_features() override {
+        features.push_back(&atmosphere);
         features.push_back(&geometry);
         features.push_back(&trace);
         if constexpr (ADVANCED_LIGHTING) features.push_back(&sdf);

@@ -87,7 +87,13 @@ struct FrameData
     uint32_t candidate_count = 0;
     uint32_t cluster_ref_capacity = 0;
 
-    DirectLight direct_light{ vec3(0.0f, -1.0f, 0.0f), 0.0f, vec3(0.0f), 0.0f };
+    static constexpr float DEFAULT_EXPOSURE = 0.5f;
+
+    DirectLight direct_light{ vec3(0.0f, -1.0f, 0.0f), 0.0f, vec3(0.0f), UINT32_MAX };
+    EnvironmentSettings environment;
+    float exposure = DEFAULT_EXPOSURE;
+    float light_reference = 0.0f;
+    float night = 0.0f;
 
     uint32_t player_instance = UINT32_MAX;
     float player_lod_density = 0.0f;

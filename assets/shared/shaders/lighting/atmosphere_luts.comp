@@ -1,0 +1,273 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+
+#include "common/camera.glsl"
+#include "common/direct_light.glsl"
+#include "common/atmosphere.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 1, rgba32f) uniform writeonly image2D u_storage_rgba32f[];
+layout(set = 0, binding = 1, rgba32f) uniform writeonly image3D u_storage_rgba32f_3d[];
+
+const uint STAGE_TRANSMITTANCE = 0u;
+const uint STAGE_MULTI_SCATTER = 1u;
+const uint STAGE_SKY_VIEW = 2u;
+const uint STAGE_AERIAL = 3u;
+const uint STAGE_AMBIENT = 4u;
+const uint STAGE_SPECULAR = 5u;
+const uint SPECULAR_SAMPLES = 64u;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer light;
+    uint stage;
+    uint out_slot;
+    uint transmittance_index;
+    uint multi_scatter_index;
+    uint sky_view_index;
+    uint sampler_index;
+    uint mip;
+} pc;
+
+const uint TRANSMITTANCE_STEPS = 40u;
+const uint MULTI_SCATTER_STEPS = 20u;
+const uint SKY_VIEW_STEPS = 32u;
+const uint AMBIENT_SAMPLES = 16u;
+const float RADIUS_EPSILON = 0.01;
+const vec3 NIGHT_SKY_RATIO = vec3(2.0e-8, 2.5e-8, 3.5e-8);
+
+shared vec3 s_a[64];
+shared vec3 s_b[64];
+shared vec3 s_c[64];
+
+vec3 lut_transmittance(float p_radius, float p_mu) {
+    return textureLod(sampler2D(u_textures[pc.transmittance_index], u_samplers[pc.sampler_index]), atmo_transmittance_uv(p_radius, p_mu), 0.0).rgb;
+}
+
+vec3 lut_multi_scatter(float p_radius, float p_mu_s) {
+    return textureLod(sampler2D(u_textures[pc.multi_scatter_index], u_samplers[pc.sampler_index]), atmo_multi_scatter_uv(p_radius, p_mu_s), 0.0).rgb;
+}
+
+struct Scattered {
+    vec3 luminance;
+    vec3 multi;
+    vec3 transmittance;
+};
+
+Scattered integrate(vec3 p_pos, vec3 p_dir, vec3 p_sun, float p_limit, uint p_steps, bool p_ground, bool p_physical) {
+    Scattered r;
+    r.luminance = vec3(0.0);
+    r.multi = vec3(0.0);
+    r.transmittance = vec3(1.0);
+    const float t_bottom = atmo_ray_sphere(p_pos, p_dir, ATMO_BOTTOM);
+    const float t_top = atmo_ray_sphere(p_pos, p_dir, ATMO_TOP);
+    float t_max = t_bottom > 0.0 ? (t_top > 0.0 ? min(t_top, t_bottom) : t_bottom) : t_top;
+    if (t_max <= 0.0) return r;
+    const bool hits_ground = t_bottom > 0.0 && t_bottom <= p_limit;
+    t_max = min(t_max, p_limit);
+
+    const float cos_theta = dot(p_sun, p_dir);
+    const float phase_r = atmo_phase_rayleigh(cos_theta);
+    const float phase_m = atmo_phase_mie(cos_theta);
+    const float phase_iso = 1.0 / (4.0 * ATMO_PI);
+    const float haze = pc.light.haze;
+
+    float t = 0.0;
+    for (uint i = 0u; i < p_steps; i++) {
+        const float t_next = t_max * (float(i) + ATMO_SAMPLE_OFFSET) / float(p_steps);
+        const float dt = t_next - t;
+        t = t_next;
+        const vec3 p = p_pos + p_dir * t;
+        const float h = length(p);
+        const AtmoMedium m = atmo_medium(h, haze);
+        const vec3 step_t = exp(-m.extinction * dt);
+        const vec3 up = p / h;
+        const float mu_s = dot(p_sun, up);
+        const vec3 sun_t = lut_transmittance(h, mu_s);
+        const float shadow = atmo_ray_sphere(p + up * RADIUS_EPSILON, p_sun, ATMO_BOTTOM) >= 0.0 ? 0.0 : 1.0;
+        const vec3 phase_scatter = p_physical ? m.rayleigh * phase_r + vec3(m.mie * phase_m) : m.scattering * phase_iso;
+        const vec3 ms = p_physical ? lut_multi_scatter(h, mu_s) : vec3(0.0);
+        const vec3 s = shadow * sun_t * phase_scatter + ms * m.scattering;
+        const vec3 ext = max(m.extinction, vec3(1e-7));
+        r.multi += r.transmittance * (m.scattering - m.scattering * step_t) / ext;
+        r.luminance += r.transmittance * (s - s * step_t) / ext;
+        r.transmittance *= step_t;
+    }
+
+    if (p_ground && hits_ground) {
+        const vec3 p = p_pos + p_dir * t_bottom;
+        const float h = length(p);
+        const vec3 up = p / h;
+        const float mu_s = dot(p_sun, up);
+        r.luminance += r.transmittance * lut_transmittance(h, mu_s) * (max(mu_s, 0.0) * ATMO_GROUND_ALBEDO / ATMO_PI);
+    }
+    return r;
+}
+
+void transmittance_main() {
+    const uvec2 p = gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(p, uvec2(ATMO_TRANSMITTANCE_SIZE)))) return;
+    float radius, mu;
+    atmo_transmittance_params((vec2(p) + 0.5) / ATMO_TRANSMITTANCE_SIZE, radius, mu);
+    const vec3 o = vec3(0.0, radius, 0.0);
+    const vec3 d = vec3(sqrt(max(1.0 - mu * mu, 0.0)), mu, 0.0);
+    const float t_max = max(atmo_ray_sphere(o, d, ATMO_TOP), 0.0);
+    const float dt = t_max / float(TRANSMITTANCE_STEPS);
+    vec3 depth = vec3(0.0);
+    for (uint i = 0u; i < TRANSMITTANCE_STEPS; i++) depth += atmo_medium(length(o + d * ((float(i) + 0.5) * dt)), pc.light.haze).extinction * dt;
+    imageStore(u_storage_rgba16f[pc.out_slot], ivec2(p), vec4(exp(-depth), 1.0));
+}
+
+void multi_scatter_main() {
+    const uvec2 texel = gl_WorkGroupID.xy;
+    const uint i = gl_LocalInvocationIndex;
+    const vec2 uv = (vec2(texel) + 0.5) / ATMO_MULTI_SCATTER_SIZE;
+    const float mu_s = uv.x * 2.0 - 1.0;
+    const float radius = ATMO_BOTTOM + clamp(uv.y, 0.0, 1.0) * (ATMO_TOP - ATMO_BOTTOM - RADIUS_EPSILON) + RADIUS_EPSILON;
+    const vec3 pos = vec3(0.0, radius, 0.0);
+    const vec3 sun = vec3(0.0, mu_s, sqrt(max(1.0 - mu_s * mu_s, 0.0)));
+    const float a = (float(i / 8u) + 0.5) / 8.0;
+    const float b = (float(i % 8u) + 0.5) / 8.0;
+    const float theta = 2.0 * ATMO_PI * a;
+    const float phi = acos(1.0 - 2.0 * b);
+    const vec3 dir = vec3(cos(theta) * sin(phi), cos(phi), sin(theta) * sin(phi));
+    const Scattered r = integrate(pos, dir, sun, 1e9, MULTI_SCATTER_STEPS, true, false);
+    s_a[i] = r.luminance;
+    s_b[i] = r.multi;
+    barrier();
+    for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (i < stride) {
+            s_a[i] += s_a[i + stride];
+            s_b[i] += s_b[i + stride];
+        }
+        barrier();
+    }
+    if (i != 0u) return;
+    const vec3 l = s_a[0] / 64.0;
+    const vec3 f = s_b[0] / 64.0;
+    imageStore(u_storage_rgba16f[pc.out_slot], ivec2(texel), vec4(l / max(vec3(1.0) - f, vec3(1e-4)), 1.0));
+}
+
+void sky_view_main() {
+    const uvec2 p = gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(p, uvec2(ATMO_SKY_VIEW_SIZE)))) return;
+    const float radius = pc.light.camera_radius;
+    const vec3 dir = atmo_sky_view_dir((vec2(p) + 0.5) / ATMO_SKY_VIEW_SIZE, radius);
+    const vec3 origin = vec3(0.0, radius, 0.0);
+    const Scattered sun = integrate(origin, dir, -pc.light.sky_sun_direction, 1e9, SKY_VIEW_STEPS, true, true);
+    vec3 l = sun.luminance * pc.light.sun_toa;
+    if (dot(pc.light.moon_toa, vec3(1.0)) > 0.0) l += integrate(origin, dir, -pc.light.moon_direction, 1e9, SKY_VIEW_STEPS, true, true).luminance * pc.light.moon_toa;
+    if (dir.y > 0.0) l += NIGHT_SKY_RATIO * pc.light.sun_toa;
+    imageStore(u_storage_rgba32f[pc.out_slot], ivec2(p), vec4(l, 1.0));
+}
+
+void aerial_main() {
+    const uvec3 p = gl_GlobalInvocationID;
+    const uint size = uint(ATMO_AERIAL_SIZE);
+    if (p.x >= size || p.y >= size || p.z >= size) return;
+    const vec2 ndc = (vec2(p.xy) + 0.5) / ATMO_AERIAL_SIZE * 2.0 - 1.0;
+    const vec4 h = pc.camera.inv_view_proj * vec4(ndc, 0.5, 1.0);
+    const vec3 dir = normalize(h.xyz / h.w - pc.camera.position.xyz);
+    const vec3 origin = vec3(0.0, pc.light.camera_radius, 0.0);
+    float t = atmo_aerial_distance((float(p.z) + 0.5) / ATMO_AERIAL_SIZE);
+    const vec3 end = origin + dir * t;
+    if (length(end) <= ATMO_BOTTOM) t = max(length(normalize(end) * (ATMO_BOTTOM + RADIUS_EPSILON) - origin), 0.0);
+    const uint steps = max(1u, (p.z + 1u) * 2u);
+    const Scattered r = integrate(origin, dir, -pc.light.sky_sun_direction, t, steps, false, true);
+    vec3 l = r.luminance * pc.light.sun_toa;
+    if (dot(pc.light.moon_toa, vec3(1.0)) > 0.0) l += integrate(origin, dir, -pc.light.moon_direction, t, steps, false, true).luminance * pc.light.moon_toa;
+    imageStore(u_storage_rgba32f_3d[pc.out_slot], ivec3(p), vec4(l, dot(r.transmittance, vec3(1.0 / 3.0))));
+}
+
+void ambient_main() {
+    const uint i = gl_LocalInvocationIndex;
+    const float radius = pc.light.camera_radius;
+    const uint total = 64u * AMBIENT_SAMPLES;
+    const float golden = ATMO_PI * (3.0 - sqrt(5.0));
+    vec3 up = vec3(0.0);
+    vec3 side = vec3(0.0);
+    vec3 down = vec3(0.0);
+    for (uint k = 0u; k < AMBIENT_SAMPLES; k++) {
+        const uint n = i * AMBIENT_SAMPLES + k;
+        const float y = 1.0 - 2.0 * (float(n) + 0.5) / float(total);
+        const float r = sqrt(max(1.0 - y * y, 0.0));
+        const float a = golden * float(n);
+        const vec3 d = vec3(cos(a) * r, y, sin(a) * r);
+        const vec3 l = textureLod(sampler2D(u_textures[pc.sky_view_index], u_samplers[pc.sampler_index]), atmo_sky_view_uv(radius, d), 0.0).rgb;
+        up += l * max(d.y, 0.0);
+        down += l * max(-d.y, 0.0);
+        side += l * ((abs(d.x) + abs(d.z)) * 0.25);
+    }
+    s_a[i] = up;
+    s_b[i] = side;
+    s_c[i] = down;
+    barrier();
+    for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (i < stride) {
+            s_a[i] += s_a[i + stride];
+            s_b[i] += s_b[i + stride];
+            s_c[i] += s_c[i + stride];
+        }
+        barrier();
+    }
+    if (i != 0u) return;
+    const float norm = 4.0 / float(total);
+    imageStore(u_storage_rgba32f[pc.out_slot], ivec2(0, 0), vec4(s_a[0] * norm, 1.0));
+    imageStore(u_storage_rgba32f[pc.out_slot], ivec2(1, 0), vec4(s_b[0] * norm, 1.0));
+    imageStore(u_storage_rgba32f[pc.out_slot], ivec2(2, 0), vec4(s_c[0] * norm, 1.0));
+}
+
+vec3 sky_view_sample(vec3 p_dir) {
+    return textureLod(sampler2D(u_textures[pc.sky_view_index], u_samplers[pc.sampler_index]), atmo_sky_view_uv(pc.light.camera_radius, p_dir), 0.0).rgb;
+}
+
+vec2 hammersley(uint p_i, uint p_n) {
+    return vec2((float(p_i) + 0.5) / float(p_n), float(bitfieldReverse(p_i)) * 2.3283064365386963e-10);
+}
+
+void specular_main() {
+    const uint size = uint(ATMO_SPECULAR_SIZE) >> pc.mip;
+    const uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= size || p.y >= size) return;
+    const vec3 n = atmo_oct_decode((vec2(p) + 0.5) / float(size));
+    if (pc.mip == 0u) {
+        imageStore(u_storage_rgba16f[pc.out_slot], ivec2(p), vec4(sky_view_sample(n), 1.0));
+        return;
+    }
+    const float r = float(pc.mip) / (ATMO_SPECULAR_MIPS - 1.0);
+    const float alpha = max(r * r * r * r, 1e-4);
+    const vec3 up = abs(n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    const vec3 t = normalize(cross(up, n));
+    const vec3 b = cross(n, t);
+    vec3 sum = vec3(0.0);
+    float weight = 0.0;
+    for (uint i = 0u; i < SPECULAR_SAMPLES; i++) {
+        const vec2 xi = hammersley(i, SPECULAR_SAMPLES);
+        const float phi = 2.0 * ATMO_PI * xi.y;
+        const float cos_theta = sqrt((1.0 - xi.x) / (1.0 + (alpha - 1.0) * xi.x));
+        const float sin_theta = sqrt(max(1.0 - cos_theta * cos_theta, 0.0));
+        const vec3 h = t * (sin_theta * cos(phi)) + b * (sin_theta * sin(phi)) + n * cos_theta;
+        const vec3 l = reflect(-n, h);
+        const float n_dot_l = dot(n, l);
+        if (n_dot_l <= 0.0) continue;
+        sum += sky_view_sample(l) * n_dot_l;
+        weight += n_dot_l;
+    }
+    imageStore(u_storage_rgba16f[pc.out_slot], ivec2(p), vec4(sum / max(weight, 1e-6), 1.0));
+}
+
+void main() {
+    if (pc.stage == STAGE_TRANSMITTANCE) transmittance_main();
+    else if (pc.stage == STAGE_MULTI_SCATTER) multi_scatter_main();
+    else if (pc.stage == STAGE_SKY_VIEW) sky_view_main();
+    else if (pc.stage == STAGE_AERIAL) aerial_main();
+    else if (pc.stage == STAGE_SPECULAR) specular_main();
+    else ambient_main();
+}

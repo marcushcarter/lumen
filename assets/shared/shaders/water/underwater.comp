@@ -6,6 +6,7 @@
 
 #include "common/camera.glsl"
 #include "common/direct_light.glsl"
+#include "common/sky.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -36,7 +37,7 @@ void main() {
         dist = min(distance(h.xyz / h.w, pc.camera.position.xyz), FAR_DISTANCE);
     }
     const vec3 sun_dir = -pc.light.direction;
-    const vec3 fog = SCATTER * (pc.light.illuminance * max(sun_dir.y, 0.0) + vec3(0.4, 0.5, 0.6)) * pc.camera.pre_exposure;
+    const vec3 fog = SCATTER * (pc.light.illuminance * max(sun_dir.y, 0.0) + sky_ambient(pc.light, vec3(0.0, 1.0, 0.0))) * pc.camera.pre_exposure;
     const vec3 trans = exp(-ABSORB * dist * 1.4);
     const vec3 color = imageLoad(u_storage_rgba16f[pc.color_slot], p).rgb;
     imageStore(u_storage_rgba16f[pc.color_slot], p, vec4(color * trans + fog * (1.0 - trans), 1.0));

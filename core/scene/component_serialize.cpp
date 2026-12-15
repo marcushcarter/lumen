@@ -167,6 +167,18 @@ void serialize(Archive& a, TemplateInstanceComponent& r_c)
 void serialize(Archive& a, EnvironmentSettings& r_c)
 {
     a.field("plain_materials", r_c.plain_materials);
+    a.field("reflections", r_c.reflections);
+    a.field("time_of_day", r_c.time_of_day);
+    a.field("latitude", r_c.latitude);
+    a.field("sun_heading", r_c.sun_heading);
+    a.field("sun_intensity", r_c.sun_intensity);
+    a.field("haze", r_c.haze);
+    a.field("moon_phase", r_c.moon_phase);
+    a.field("day_cycle_speed", r_c.day_cycle_speed);
+    a.field("exposure_compensation", r_c.exposure_compensation);
+    a.field("exposure_adapt_range", r_c.exposure_adapt_range);
+    a.field("night_exposure", r_c.night_exposure);
+    a.field("exposure_speed", r_c.exposure_speed);
 }
 
 void serialize(Archive& a, ShadowSettings& r_c)

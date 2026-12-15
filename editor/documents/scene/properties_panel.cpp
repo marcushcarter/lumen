@@ -179,9 +179,47 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
             _name("Name");
             ImGui::TextDisabled("%s", ctx.scene_document ? ctx.scene_document->document_name().c_str() : "-");
             _live("-");
-            _name("Exposure");
-            ImGui::TextDisabled("%.2f (fixed)", EnvironmentSettings::EXPOSURE);
-            _live("-");
+        }
+        EnvironmentSettings& env = world.environment;
+        if (_section("Environment")) {
+            _name("Time of Day");
+            ImGui::DragFloat("##time_of_day", &env.time_of_day, 0.02f, 0.0f, 24.0f, "%.2f h");
+            _live("%.2f h", live ? live->environment.time_of_day : 0.0f);
+            _name("Latitude");
+            ImGui::DragFloat("##latitude", &env.latitude, 0.2f, -89.0f, 89.0f, "%.1f deg");
+            _live("%.1f deg", live ? live->environment.latitude : 0.0f);
+            _name("Sun Heading");
+            ImGui::DragFloat("##sun_heading", &env.sun_heading, 0.5f, -180.0f, 180.0f, "%.1f deg");
+            _live("%.1f deg", live ? live->environment.sun_heading : 0.0f);
+            _name("Sun Intensity");
+            ImGui::DragFloat("##sun_intensity", &env.sun_intensity, 0.05f, 0.0f, 100.0f, "%.2f");
+            _live("%.2f", live ? live->environment.sun_intensity : 0.0f);
+            _name("Haze");
+            ImGui::DragFloat("##haze", &env.haze, 0.02f, 0.0f, 20.0f, "%.2f");
+            _live("%.2f", live ? live->environment.haze : 0.0f);
+            _name("Day Cycle (hours / sec)");
+            ImGui::DragFloat("##day_cycle_speed", &env.day_cycle_speed, 0.005f, 0.0f, 10.0f, "%.3f");
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("How fast time of day advances while the game runs. 0 freezes it.");
+            _live("%.3f", live ? live->environment.day_cycle_speed : 0.0f);
+            _name("Moon Phase (0 new, 0.5 full)");
+            ImGui::DragFloat("##moon_phase", &env.moon_phase, 0.005f, 0.0f, 1.0f, "%.3f");
+            _live("%.3f", live ? live->environment.moon_phase : 0.0f);
+        }
+        if (_section("Exposure")) {
+            _name("Compensation");
+            ImGui::DragFloat("##exposure_compensation", &env.exposure_compensation, 0.02f, -8.0f, 8.0f, "%.2f EV");
+            _live("%.2f EV", live ? live->environment.exposure_compensation : 0.0f);
+            _name("Adapt Range");
+            ImGui::DragFloat("##exposure_adapt_range", &env.exposure_adapt_range, 0.02f, 0.0f, 10.0f, "+/- %.2f EV");
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("How far the view can push exposure away from the sun/moon/sky lighting level.");
+            _live("%.2f EV", live ? live->environment.exposure_adapt_range : 0.0f);
+            _name("Night Exposure");
+            ImGui::DragFloat("##night_exposure", &env.night_exposure, 0.02f, -6.0f, 4.0f, "%.2f EV");
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Brightness of night once the eye has adapted. 0 = as bright as day grey, negative = darker nights.");
+            _live("%.2f EV", live ? live->environment.night_exposure : 0.0f);
+            _name("Adapt Speed");
+            ImGui::DragFloat("##exposure_speed", &env.exposure_speed, 0.02f, 0.0f, 20.0f, "%.2f");
+            _live("%.2f", live ? live->environment.exposure_speed : 0.0f);
         }
         if (_section("Materials")) {
             _name("Plain (white, no maps)");

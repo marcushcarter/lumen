@@ -32,7 +32,7 @@ struct ImGuiDriver
     void begin_frame(uint64_t p_frame_number, uint32_t p_frame_count, uint64_t p_resize_epoch);
     void end_frame(uint64_t p_frame_number);
     void render();
-    void record_commands(VkCommandBuffer p_cmd);
+    void record_commands(VkCommandBuffer p_cmd, VkPipeline p_pipeline = VK_NULL_HANDLE);
 };
 
 }

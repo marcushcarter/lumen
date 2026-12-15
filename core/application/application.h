@@ -95,6 +95,7 @@ struct Application
     virtual bool should_tick_game() const { return !paused; }
     virtual bool loads_authoring_assets() const { return false; }
     virtual VsyncMode vsync_mode() const { return VsyncMode::OFF; }
+    virtual bool hdr_output() const { return false; }
     virtual float fps_cap() const { return 0.0f; }
     virtual BackgroundPolicy background_policy() const { return {}; }
 

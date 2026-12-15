@@ -23,13 +23,13 @@ Error PresentFeature::create_resources()
         struct Push{
             uint32_t src_id;
             uint32_t sampler_id;
-            uint32_t encode_srgb;
+            uint32_t encode;
         } pc;
         pc.src_id = out_color->bindless_sampled;
         pc.sampler_id = cl.dd->default_sampler.bindless_sampler;
         const VkFormat f = bb->format;
         const bool hw_srgb = f == VK_FORMAT_B8G8R8A8_SRGB || f == VK_FORMAT_R8G8B8A8_SRGB || f == VK_FORMAT_A8B8G8R8_SRGB_PACK32;
-        pc.encode_srgb = hw_srgb ? 0u : 1u;
+        pc.encode = cl.dd->swapchain.color_space == VK_COLOR_SPACE_HDR10_ST2084_EXT ? 2u : (hw_srgb ? 0u : 1u);
 
         cl.dd->command_render_set_viewport(cl.cmd, {{{0,0},bb->extent}});
         cl.dd->command_render_set_scissor(cl.cmd, {{{0,0},bb->extent}});
@@ -43,7 +43,14 @@ Error PresentFeature::create_resources()
 
 Error PresentFeature::create_pipelines()
 {
+    _create_blit_pipeline();
+    return Error::OK;
+}
+
+void PresentFeature::_create_blit_pipeline()
+{
     VkRenderPass rp = ctx->graph->acquire_render_pass(present_pass);
+    blit_format = ctx->dd->swapchain.format;
     EmbeddedResource::Blob vs_blob = EmbeddedResource::load(L"SHADERS_PRESENT_BLIT_VERT");
     EmbeddedResource::Blob fs_blob = EmbeddedResource::load(L"SHADERS_PRESENT_BLIT_FRAG");
     VkShaderModule vs = ctx->dd->shader_create({ .stage = drivers::DeviceDriverVulkan::ShaderStage::VERTEX, .glsl = (const char*)vs_blob.data, .glsl_size = vs_blob.size, .name = "present/blit.vert" });
@@ -57,17 +64,33 @@ Error PresentFeature::create_pipelines()
     blit_pipe = ctx->dd->graphics_pipeline_create(pipeline_ci);
     ctx->dd->shader_free(vs);
     ctx->dd->shader_free(fs);
-    return Error::OK;
 }
 
 void PresentFeature::destroy_resources()
 {
     ctx->dd->pipeline_free(blit_pipe);
+    blit_pipe = {};
+    for (auto& r : retired) ctx->dd->pipeline_free(r.second);
+    retired.clear();
 }
 
 void PresentFeature::build(RenderGraph& g)
 {
+    for (size_t i = 0; i < retired.size();) {
+        if (g.epoch >= retired[i].first + g.frame_count) {
+            ctx->dd->pipeline_free(retired[i].second);
+            retired[i] = retired.back();
+            retired.pop_back();
+        } else {
+            ++i;
+        }
+    }
     if (!enabled) return;
+    if (blit_format != ctx->dd->swapchain.format) {
+        retired.emplace_back(g.epoch, blit_pipe);
+        blit_pipe = {};
+        _create_blit_pipeline();
+    }
     g.add(&present_pass);
 };
 

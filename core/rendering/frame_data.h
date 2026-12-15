@@ -88,6 +88,7 @@ struct FrameData
     uint32_t cluster_ref_capacity = 0;
 
     static constexpr float DEFAULT_EXPOSURE = 0.5f;
+    static constexpr float HDR_PAPER_NITS = 203.0f;
 
     DirectLight direct_light{ vec3(0.0f, -1.0f, 0.0f), 0.0f, vec3(0.0f), UINT32_MAX };
     EnvironmentSettings environment;
@@ -125,6 +126,7 @@ struct FrameData
     drivers::Upscaler upscaler = drivers::Upscaler::OFF;
     vec2 jitter_px = vec2(0.0f);
     float mip_bias = 0.0f;
+    float hdr_peak = 0.0f;
     float fov_y = 1.0f;
     bool upscale_reset = true;
     float contrast = 1.0f;

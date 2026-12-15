@@ -1,6 +1,7 @@
 #include <drivers/vulkan/context_driver_vulkan.h>
 #include <core/version.h>
 #include <windows.h>
+#include <dxgi1_6.h>
 
 namespace lumen::drivers {
 
@@ -304,6 +305,7 @@ Error ContextDriverVulkan::surface_create(HWND p_hwnd)
     LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED,
         "vkCreateWin32SurfaceKHR failed.");
 
+    surface.hwnd = p_hwnd;
     surface.needs_resize = true;
 
     return OK;
@@ -324,6 +326,41 @@ void ContextDriverVulkan::surface_set_vsync_mode(VsyncMode p_mode)
     if (surface.vsync_mode == p_mode) return;
     surface.vsync_mode = p_mode;
     surface.needs_resize = true;
+}
+
+void ContextDriverVulkan::surface_set_hdr(bool p_hdr)
+{
+    if (surface.hdr == p_hdr) return;
+    surface.hdr = p_hdr;
+    surface.needs_resize = true;
+}
+
+void ContextDriverVulkan::surface_query_display()
+{
+    surface.display_hdr = false;
+    surface.display_peak_nits = 1000.0f;
+    if (!surface.hwnd) return;
+    const HMONITOR monitor = MonitorFromWindow(surface.hwnd, MONITOR_DEFAULTTONEAREST);
+    IDXGIFactory1* factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return;
+    bool found = false;
+    IDXGIAdapter1* adapter = nullptr;
+    for (UINT a = 0; !found && factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; a++) {
+        IDXGIOutput* output = nullptr;
+        for (UINT o = 0; !found && adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; o++) {
+            IDXGIOutput6* output6 = nullptr;
+            DXGI_OUTPUT_DESC1 desc{};
+            if (SUCCEEDED(output->QueryInterface(IID_PPV_ARGS(&output6))) && SUCCEEDED(output6->GetDesc1(&desc)) && desc.Monitor == monitor) {
+                surface.display_hdr = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+                if (desc.MaxLuminance > 0.0f) surface.display_peak_nits = desc.MaxLuminance;
+                found = true;
+            }
+            if (output6) output6->Release();
+            output->Release();
+        }
+        adapter->Release();
+    }
+    factory->Release();
 }
 
 static void _resolve_queue_families(VkPhysicalDevice p_device, VkSurfaceKHR p_surface, const std::vector<VkQueueFamilyProperties>& p_queue_properties, int& r_graphics, int& r_present, int& r_transfer, int& r_compute)

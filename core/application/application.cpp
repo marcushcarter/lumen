@@ -157,6 +157,7 @@ Error Application::_frame()
         return err;
     }
     cd.surface_set_vsync_mode(vsync_mode());
+    cd.surface_set_hdr(hdr_output());
     cd.surface_set_size(main_window.width, main_window.height);
     const bool swapchain_ok = dd.swapchain_update() == OK;
     if (swapchain_ok) renderer.apply_pending_size();

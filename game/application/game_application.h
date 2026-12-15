@@ -57,6 +57,7 @@ struct GameApplication : Application
 
     bool wants_docking() const override { return false; }
     VsyncMode vsync_mode() const override { return dev_menu.applied.vsync ? VsyncMode::ON : VsyncMode::OFF; }
+    bool hdr_output() const override { return settings_get(dev_menu.applied, &UserSettings::hdr) != 0; }
     RenderPath* create_render_path() override { return new GameRenderPath(); }
 
     void on_simulate(float p_dt) override;

@@ -87,6 +87,10 @@ struct ContextDriverVulkan
         VsyncMode vsync_mode = VsyncMode::OFF;
         VkPresentModeKHR present_mode = VK_PRESENT_MODE_FIFO_KHR;
         bool needs_resize = false;
+        HWND hwnd = nullptr;
+        bool hdr = false;
+        bool display_hdr = false;
+        float display_peak_nits = 1000.0f;
     };
 
     Surface surface;
@@ -94,6 +98,8 @@ struct ContextDriverVulkan
     Error surface_create(HWND p_hwnd);
     void surface_set_size(uint32_t p_width, uint32_t p_height);
     void surface_set_vsync_mode(VsyncMode p_mode);
+    void surface_set_hdr(bool p_hdr);
+    void surface_query_display();
 };
 
 }

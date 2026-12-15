@@ -103,9 +103,9 @@ void ImGuiDriver::render()
     ImGui::Render();
 }
 
-void ImGuiDriver::record_commands(VkCommandBuffer p_cmd)
+void ImGuiDriver::record_commands(VkCommandBuffer p_cmd, VkPipeline p_pipeline)
 {
-    if (ImDrawData* draw_data = ImGui::GetDrawData()) ImGui_ImplVulkan_RenderDrawData(draw_data, p_cmd);
+    if (ImDrawData* draw_data = ImGui::GetDrawData()) ImGui_ImplVulkan_RenderDrawData(draw_data, p_cmd, p_pipeline);
 }
 
 }

@@ -81,6 +81,7 @@ void PostProcessFeature::_create_composite_pass()
             uint32_t height;
             float contrast;
             float night;
+            float hdr_peak;
         } pc{};
         pc.src_index = src->bindless_sampled;
         pc.sampler_index = linear_sampler.bindless_sampler;
@@ -89,6 +90,7 @@ void PostProcessFeature::_create_composite_pass()
         pc.height = out->extent.height;
         pc.contrast = ctx->frame->contrast;
         pc.night = ctx->frame->dev ? 0.0f : ctx->frame->night;
+        pc.hdr_peak = ctx->frame->hdr_peak;
 
         cl.dd->command_bind_pipeline(cl.cmd, composite_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);

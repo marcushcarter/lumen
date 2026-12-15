@@ -18,6 +18,7 @@ layout(push_constant, scalar) uniform Push {
     uint height;
     float contrast;
     float night;
+    float hdr_peak;
 } pc;
 
 const vec3 SCOTOPIC_TINT = vec3(0.72, 0.86, 1.15);
@@ -36,5 +37,5 @@ void main() {
         hdr = mix(hdr, rod * SCOTOPIC_TINT, pc.night * SCOTOPIC_MAX);
     }
     if (pc.contrast != 1.0) hdr = CONTRAST_PIVOT * pow(max(hdr, vec3(1e-6)) / CONTRAST_PIVOT, vec3(pc.contrast));
-    imageStore(u_storage_rgba16f[pc.out_slot], p, display_output(hdr, p));
+    imageStore(u_storage_rgba16f[pc.out_slot], p, pc.hdr_peak > 0.0 ? vec4(hdr_display(hdr, pc.hdr_peak), 1.0) : display_output(hdr, p));
 }

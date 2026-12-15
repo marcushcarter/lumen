@@ -377,6 +377,7 @@ struct DeviceDriverVulkan
         VkRenderPass render_pass = VK_NULL_HANDLE;
         VkFormat format = VK_FORMAT_UNDEFINED;
         VkColorSpaceKHR color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+        VkFormat render_pass_format = VK_FORMAT_UNDEFINED;
         std::vector<Image> images;
         std::vector<VkFramebuffer> framebuffers;
         std::vector<VkSemaphore> present_semaphores;
@@ -387,6 +388,7 @@ struct DeviceDriverVulkan
     Swapchain swapchain;
 
     bool _determine_swapchain_format(ContextDriverVulkan::Surface* r_surface, VkSurfaceFormatKHR &r_surface_format);
+    void _swapchain_render_pass();
     void _swapchain_release();
     Error swapchain_create(ContextDriverVulkan::Surface* r_surface);
     Error swapchain_resize(uint32_t p_desired_framebuffer_count);

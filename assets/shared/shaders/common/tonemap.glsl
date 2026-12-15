@@ -20,4 +20,12 @@ vec4 display_output(vec3 p_hdr, ivec2 p_pixel) {
     return vec4(srgb_to_linear(clamp(display, 0.0, 1.0)), 1.0);
 }
 
+vec3 hdr_display(vec3 p_hdr, float p_peak) {
+    const vec3 x = max(p_hdr, vec3(0.0));
+    const float knee = min(1.0, 0.5 * p_peak);
+    const float range = max(p_peak - knee, 1e-4);
+    const vec3 t = max(x - knee, vec3(0.0)) / range;
+    return mix(x, knee + range * t / (1.0 + t), greaterThan(x, vec3(knee)));
+}
+
 #endif

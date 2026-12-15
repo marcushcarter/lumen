@@ -55,7 +55,7 @@ std::vector<SettingsTab> settings_tabs = {
         { "Number of Frames Generated", SettingKind::CYCLE, { "2x", "3x", "4x", "5x", "6x" }, &UserSettings::number_of_frames_gen, [](const UserSettings& s) { return settings_get(s, &UserSettings::nvidia_dlss_frame_gen) != 0; }, [](const UserSettings&, int l) { return l + 1 <= settings_support.dlss_max_generated_frames; } },
         { "NVIDIA Reflex", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::nvidia_reflex, [](const UserSettings&) { return REFLEX_IMPLEMENTED && settings_support.reflex; } },
         { "Contrast", SettingKind::SLIDER, {}, &UserSettings::contrast },
-        // { "HDR", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::hdr, [](const UserSettings&) { return settings_support.hdr; } },
+        { "HDR", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::hdr, [](const UserSettings&) { return settings_support.hdr; } },
         { "V-Sync", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::vsync },
     } },
     { "Graphics", {

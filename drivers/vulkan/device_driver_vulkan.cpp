@@ -2155,15 +2155,16 @@ bool DeviceDriverVulkan::_determine_swapchain_format(ContextDriverVulkan::Surfac
     err = vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device, r_surface->surface, &format_count, surface_formats.data());
     LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, false, "Couldn't get Vulkan surface present modes.");
 
-    capabilities.presentation.hdr10 = false;
+    cd->surface_query_display();
+    const VkSurfaceFormatKHR* hdr10 = nullptr;
     for (const auto& f : surface_formats) {
-        if (f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT) capabilities.presentation.hdr10 = true;
+        const bool ten_bit = f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || f.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32;
+        if (ten_bit && f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT) {
+            hdr10 = &f;
+            break;
+        }
     }
-
-    capabilities.presentation.hdr10 = false;
-    for (const auto& f : surface_formats) {
-        if (f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT) capabilities.presentation.hdr10 = true;
-    }
+    capabilities.presentation.hdr10 = hdr10 && r_surface->display_hdr;
 
     VkSurfaceFormatKHR surface_format = surface_formats[0];
     for (const auto& f : surface_formats) {
@@ -2172,6 +2173,7 @@ bool DeviceDriverVulkan::_determine_swapchain_format(ContextDriverVulkan::Surfac
             break;
         }
     }
+    if (r_surface->hdr && capabilities.presentation.hdr10) surface_format = *hdr10;
     r_surface_format = surface_format;
 
     return true;
@@ -2216,8 +2218,16 @@ Error DeviceDriverVulkan::swapchain_create(ContextDriverVulkan::Surface* r_surfa
         swapchain.format = surface_format.format;
         swapchain.color_space = surface_format.colorSpace;
     }
+    _swapchain_render_pass();
 
-    drivers::DeviceDriverVulkan::RenderPassCreateInfo render_pass_ci{};
+    return OK;
+}
+
+void DeviceDriverVulkan::_swapchain_render_pass()
+{
+    if (swapchain.render_pass && swapchain.render_pass_format == swapchain.format) return;
+    if (swapchain.render_pass) render_pass_free(swapchain.render_pass);
+    RenderPassCreateInfo render_pass_ci{};
     render_pass_ci.name = "swapchain_render_pass";
     RenderPassCreateInfo::Attachment color_attachment;
     color_attachment.format = swapchain.format;
@@ -2229,8 +2239,7 @@ Error DeviceDriverVulkan::swapchain_create(ContextDriverVulkan::Surface* r_surfa
     color_attachment.is_depth = false;
     render_pass_ci.attachments.push_back(color_attachment);
     swapchain.render_pass = render_pass_create(render_pass_ci);
-
-    return OK;
+    swapchain.render_pass_format = swapchain.format;
 }
 
 Error DeviceDriverVulkan::swapchain_resize(uint32_t p_desired_framebuffer_count)
@@ -2382,6 +2391,7 @@ Error DeviceDriverVulkan::swapchain_resize(uint32_t p_desired_framebuffer_count)
         LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan image view for swapchain image.");
     }
 
+    _swapchain_render_pass();
     swapchain.framebuffers.resize(image_count);
     for (uint32_t i = 0; i < image_count; i++) {
         std::vector<VkImageView> attachments;
@@ -2406,6 +2416,8 @@ void DeviceDriverVulkan::swapchain_free()
 {
     _swapchain_release();
     render_pass_free(swapchain.render_pass);
+    swapchain.render_pass = VK_NULL_HANDLE;
+    swapchain.render_pass_format = VK_FORMAT_UNDEFINED;
 }
 
 Error DeviceDriverVulkan::swapchain_acquire_next_image(VkSemaphore p_signal_semaphore)

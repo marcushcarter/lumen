@@ -6,6 +6,8 @@
 
 namespace lumen {
 
+struct MotionBlurFeature;
+
 struct PostProcessFeature : Feature
 {
     static constexpr uint32_t HISTOGRAM_BINS = 64;
@@ -22,6 +24,8 @@ struct PostProcessFeature : Feature
 
     RenderGraph::Pass composite_pass;
     const char* source = "SceneColor";
+    const MotionBlurFeature* motion_blur = nullptr;
+    bool blur = false;
     RenderGraph::Pass histogram_pass;
     drivers::DeviceDriverVulkan::Pipeline composite_pipe;
     drivers::DeviceDriverVulkan::Pipeline histogram_pipe;

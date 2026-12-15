@@ -30,6 +30,7 @@ struct SceneRenderPath : RenderPath
         features.push_back(&upscale);
         features.push_back(&motion_blur);
         features.push_back(&post);
+        post.motion_blur = &motion_blur;
     }
 };
 

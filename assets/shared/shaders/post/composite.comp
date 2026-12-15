@@ -19,6 +19,11 @@ layout(push_constant, scalar) uniform Push {
     float contrast;
     float night;
     float hdr_peak;
+    uint blur_tiles_index;
+    uint blur_packed_index;
+    uvec2 render_size;
+    uint blur_tile;
+    uint frame;
 } pc;
 
 const vec3 SCOTOPIC_TINT = vec3(0.72, 0.86, 1.15);
@@ -26,12 +31,67 @@ const float SCOTOPIC_MAX = 0.8;
 
 const float CONTRAST_PIVOT = 0.18;
 
+const int BLUR_MAX_PAIRS = 6;
+const float BLUR_PX_PER_PAIR = 4.0;
+const float BLUR_UNIFORM = 0.8;
+const float BLUR_DEPTH_SCALE = 32.0;
+
+vec3 color_at(vec2 uv) {
+    return max(textureLod(sampler2D(u_textures[pc.src_index], u_samplers[pc.sampler_index]), uv, 0.0).rgb, vec3(0.0));
+}
+
+vec2 packed_at(vec2 uv) {
+    const ivec2 rp = clamp(ivec2(uv * vec2(pc.render_size)), ivec2(0), ivec2(pc.render_size) - 1);
+    return texelFetch(sampler2D(u_textures[pc.blur_packed_index], u_samplers[pc.sampler_index]), rp, 0).xy;
+}
+
+vec3 motion_blur(ivec2 p, vec2 uv, vec3 center) {
+    const vec3 tile = texelFetch(sampler2D(u_textures[pc.blur_tiles_index], u_samplers[pc.sampler_index]), p / int(pc.blur_tile), 0).xyz;
+    const float vmax_len = length(tile.xy);
+    if (vmax_len < 0.5) return center;
+
+    const int pairs = clamp(int(ceil(vmax_len / BLUR_PX_PER_PAIR)), 1, BLUR_MAX_PAIRS);
+    const vec2 f = vec2(p) + 5.588238 * float(pc.frame & 63u);
+    const float noise = fract(52.9829189 * fract(dot(f, vec2(0.06711056, 0.00583715))));
+    const vec2 step_uv = tile.xy / (vec2(pc.width, pc.height) * float(pairs));
+
+    if (tile.z >= vmax_len * BLUR_UNIFORM) {
+        vec3 acc = center;
+        for (int i = 0; i < pairs; i++) {
+            const vec2 o = step_uv * (float(i) + noise);
+            acc += color_at(uv + o) + color_at(uv - o);
+        }
+        return acc / float(2 * pairs + 1);
+    }
+
+    const vec2 c = packed_at(uv);
+    const float step_len = vmax_len / float(pairs);
+    vec3 acc = vec3(0.0);
+    float weight = 0.0;
+    for (int i = 0; i < pairs; i++) {
+        const float t = float(i) + noise;
+        const float offset_len = max(step_len * t - 1.0, 0.0);
+        for (int s = -1; s <= 1; s += 2) {
+            const vec2 suv = uv + float(s) * step_uv * t;
+            const vec2 d = packed_at(suv);
+            const vec2 depth_cmp = clamp(0.5 + vec2(BLUR_DEPTH_SCALE, -BLUR_DEPTH_SCALE) * (d.x - c.x) / max(min(c.x, d.x), 1e-3), 0.0, 1.0);
+            const vec2 spread_cmp = clamp(vec2(c.y, d.y) - offset_len, 0.0, 1.0);
+            const float w = dot(depth_cmp, spread_cmp);
+            acc += color_at(suv) * w;
+            weight += w;
+        }
+    }
+    const float n = float(2 * pairs);
+    return acc / n + (1.0 - weight / n) * center;
+}
+
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (p.x >= int(pc.width) || p.y >= int(pc.height)) return;
 
     const vec2 uv = (vec2(p) + 0.5) / vec2(pc.width, pc.height);
-    vec3 hdr = max(textureLod(sampler2D(u_textures[pc.src_index], u_samplers[pc.sampler_index]), uv, 0.0).rgb, vec3(0.0));
+    vec3 hdr = color_at(uv);
+    if (pc.blur_tile != 0u) hdr = motion_blur(p, uv, hdr);
     if (pc.night > 0.0) {
         const float rod = dot(hdr, vec3(0.06, 0.44, 0.50));
         hdr = mix(hdr, rod * SCOTOPIC_TINT, pc.night * SCOTOPIC_MAX);

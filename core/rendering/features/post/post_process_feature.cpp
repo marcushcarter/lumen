@@ -67,6 +67,10 @@ void PostProcessFeature::_create_composite_pass()
         }
         b.create_image("DisplayColor", ci);
         b.read_image(source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        if (blur) {
+            b.read_image(MotionBlurFeature::NEIGHBORS, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            b.read_image(MotionBlurFeature::PACKED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        }
         b.write_image("DisplayColor", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     composite_pass.execute = [this](RenderGraph::CommandList& cl) {
@@ -83,6 +87,12 @@ void PostProcessFeature::_create_composite_pass()
             float contrast;
             float night;
             float hdr_peak;
+            uint32_t blur_tiles_index;
+            uint32_t blur_packed_index;
+            uint32_t render_width;
+            uint32_t render_height;
+            uint32_t blur_tile;
+            uint32_t frame;
         } pc{};
         pc.src_index = src->bindless_sampled;
         pc.sampler_index = linear_sampler.bindless_sampler;
@@ -92,6 +102,16 @@ void PostProcessFeature::_create_composite_pass()
         pc.contrast = ctx->frame->contrast;
         pc.night = ctx->frame->dev ? 0.0f : ctx->frame->night;
         pc.hdr_peak = ctx->frame->hdr_peak;
+        auto* tiles = blur ? cl.graph->image(MotionBlurFeature::NEIGHBORS) : nullptr;
+        auto* packed = blur ? cl.graph->image(MotionBlurFeature::PACKED) : nullptr;
+        if (tiles && packed && motion_blur->tile) {
+            pc.blur_tiles_index = tiles->bindless_sampled;
+            pc.blur_packed_index = packed->bindless_sampled;
+            pc.render_width = packed->extent.width;
+            pc.render_height = packed->extent.height;
+            pc.blur_tile = motion_blur->tile;
+            pc.frame = motion_blur->frame;
+        }
 
         cl.dd->command_bind_pipeline(cl.cmd, composite_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
@@ -229,8 +249,8 @@ void PostProcessFeature::build(RenderGraph& g)
             histogram_scale[slot] = ctx->frame->direct_light.light_scale;
         }
     }
-    if (g.image_resource(MotionBlurFeature::OUTPUT)) source = MotionBlurFeature::OUTPUT;
-    else source = g.image_resource(UpscaleFeature::OUTPUT) ? UpscaleFeature::OUTPUT : "SceneColor";
+    source = g.image_resource(UpscaleFeature::OUTPUT) ? UpscaleFeature::OUTPUT : "SceneColor";
+    blur = motion_blur && motion_blur->tile && g.image_resource(MotionBlurFeature::NEIGHBORS);
     g.add(&composite_pass);
 }
 

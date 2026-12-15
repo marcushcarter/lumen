@@ -51,7 +51,7 @@ struct UserSettings
 
     int camera_shake_intensity = 0;
     int particle_effects_quality = 100;
-    int blur_intensity = 0;
+    int blur_intensity = 50;
     int ui_size = 100;
     int ui_hud_size = 100;
     int subtitle_font_size = 1;

@@ -87,7 +87,7 @@ std::vector<SettingsTab> settings_tabs = {
     { "Accessibility", {
         // { "Camera Shake Intensity", SettingKind::SLIDER, {}, &UserSettings::camera_shake_intensity },
         // { "Particle Effects Quality", SettingKind::SLIDER, {}, &UserSettings::particle_effects_quality },
-        // { "Blur Intensity", SettingKind::SLIDER, {}, &UserSettings::blur_intensity },
+        { "Blur Intensity", SettingKind::SLIDER, {}, &UserSettings::blur_intensity },
         // { "UI Size", SettingKind::SLIDER, {}, &UserSettings::ui_size },
         // { "UI HUD Size", SettingKind::SLIDER, {}, &UserSettings::ui_hud_size },
         // { "Subtitle Font Size", SettingKind::CYCLE, { "Small", "Standard", "Large" }, &UserSettings::subtitle_font_size },

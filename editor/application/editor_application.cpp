@@ -308,10 +308,17 @@ void EditorApplication::on_simulate(float p_dt)
     if (&render_scene() == &play.runtime && play.physics_system.water.enabled) renderer.main_view.frame.water = &play.physics_system.water.link;
 }
 
+VsyncMode EditorApplication::vsync_mode() const
+{
+    if (!project.loaded()) return VsyncMode::ON;
+    return settings_get(editor_game_settings(), &UserSettings::vsync) ? VsyncMode::ON : VsyncMode::OFF;
+}
+
 void EditorApplication::_apply_game_settings()
 {
     RenderView& view = renderer.main_view;
     settings_apply_view(editor_game_settings(), view);
+    if (!play.game()) view.motion_blur = 0.0f;
     settings_apply_dev(DEBUG_VIEWS[std::clamp(viewport_view().debug_view, 0, DEBUG_VIEW_COUNT - 1)].dev, view);
 }
 
@@ -635,7 +642,6 @@ void EditorApplication::_load_state()
     }
     const toml::table& tbl = parsed;
 
-    settings.vsync_mode = vsync_mode_from_name(tbl.at_path("display.vsync").value_or(std::string{}), settings.vsync_mode);
     settings.fps_cap = (int)tbl.at_path("display.fps_cap").value_or((int64_t)settings.fps_cap);
     settings.theme.light = tbl.at_path("appearance.theme").value_or(std::string("dark")) == "light";
 
@@ -647,7 +653,6 @@ void EditorApplication::_load_state()
 void EditorApplication::_save_state()
 {
     toml::table display;
-    display.insert_or_assign("vsync", vsync_mode_name(settings.vsync_mode));
     display.insert_or_assign("fps_cap", (int64_t)settings.fps_cap);
 
     toml::table appearance;
@@ -966,11 +971,6 @@ void EditorApplication::_titlebar_menus()
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Display")) {
-            int vsync = (int)settings.vsync_mode;
-            if (ImGui::Combo("VSync", &vsync, VSYNC_MODE_NAMES, (int)std::size(VSYNC_MODE_NAMES))) {
-                settings.vsync_mode = (VsyncMode)vsync;
-                settings.dirty = true;
-            }
             if (ImGui::DragInt("FPS Cap", &settings.fps_cap, 1.0f, 0, 1000, settings.fps_cap == 0 ? "Unlimited" : "%d", ImGuiSliderFlags_AlwaysClamp)) settings.dirty = true;
             ImGui::EndMenu();
         }

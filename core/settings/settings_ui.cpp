@@ -25,7 +25,7 @@ static int _draw_combo(const Setting& p_setting, const UserSettings& p_settings,
 
 static bool _window_setting(SettingValue p_value)
 {
-    return p_value == &UserSettings::screen_mode || p_value == &UserSettings::display || p_value == &UserSettings::vsync || p_value == &UserSettings::hdr;
+    return p_value == &UserSettings::screen_mode || p_value == &UserSettings::display || p_value == &UserSettings::hdr;
 }
 
 void settings_draw(UserSettings& r_settings, bool p_editor)

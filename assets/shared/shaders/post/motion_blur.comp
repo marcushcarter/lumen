@@ -1,0 +1,93 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_scalar_block_layout : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+layout(push_constant, scalar) uniform Push {
+    uint color_index;
+    uint depth_index;
+    uint motion_index;
+    uint neighbor_index;
+    uint sampler_index;
+    uint out_slot;
+    uvec2 render_size;
+    uvec2 output_size;
+    uint tile;
+    float scale;
+    float max_radius;
+    float near_z;
+    float far_z;
+    uint frame;
+} pc;
+
+const int PAIRS = 6;
+const float DEPTH_SCALE = 32.0;
+
+ivec2 render_texel(vec2 uv) {
+    return clamp(ivec2(uv * vec2(pc.render_size)), ivec2(0), ivec2(pc.render_size) - 1);
+}
+
+float linear_depth(vec2 uv) {
+    const float z = texelFetch(sampler2D(u_textures[pc.depth_index], u_samplers[pc.sampler_index]), render_texel(uv), 0).r;
+    return pc.near_z * pc.far_z / (z * (pc.far_z - pc.near_z) + pc.near_z);
+}
+
+float radius(vec2 uv) {
+    const vec2 m = texelFetch(sampler2D(u_textures[pc.motion_index], u_samplers[pc.sampler_index]), render_texel(uv), 0).xy;
+    return min(length(m * vec2(pc.output_size)) * pc.scale, pc.max_radius);
+}
+
+vec3 color(vec2 uv) {
+    return max(textureLod(sampler2D(u_textures[pc.color_index], u_samplers[pc.sampler_index]), uv, 0.0).rgb, vec3(0.0));
+}
+
+vec2 depth_cmp(float zc, float zs) {
+    return clamp(0.5 + vec2(DEPTH_SCALE, -DEPTH_SCALE) * (zs - zc) / max(min(zc, zs), 1e-3), 0.0, 1.0);
+}
+
+vec2 spread_cmp(float offset, vec2 spread) {
+    return clamp(spread - max(offset - 1.0, 0.0), 0.0, 1.0);
+}
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(pc.output_size.x) || p.y >= int(pc.output_size.y)) return;
+
+    const vec2 out_size = vec2(pc.output_size);
+    const vec2 uv = (vec2(p) + 0.5) / out_size;
+    const vec3 center = color(uv);
+    const vec2 vmax = texelFetch(sampler2D(u_textures[pc.neighbor_index], u_samplers[pc.sampler_index]), p / int(pc.tile), 0).xy;
+    const float vmax_len = length(vmax);
+    if (vmax_len < 0.5) {
+        imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(center, 1.0));
+        return;
+    }
+
+    const float zc = linear_depth(uv);
+    const float rc = radius(uv);
+    const vec2 f = vec2(p) + 5.588238 * float(pc.frame & 63u);
+    const float noise = fract(52.9829189 * fract(dot(f, vec2(0.06711056, 0.00583715))));
+
+    vec3 acc = vec3(0.0);
+    float weight = 0.0;
+    for (int i = 0; i < PAIRS; i++) {
+        const float t = (float(i) + noise) / float(PAIRS);
+        const vec2 offset = vmax * t / out_size;
+        const float offset_len = vmax_len * t;
+        for (int s = -1; s <= 1; s += 2) {
+            const vec2 suv = uv + float(s) * offset;
+            const float w = dot(depth_cmp(zc, linear_depth(suv)), spread_cmp(offset_len, vec2(rc, radius(suv))));
+            acc += color(suv) * w;
+            weight += w;
+        }
+    }
+    const float n = float(2 * PAIRS);
+    acc /= n;
+    weight /= n;
+    imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(acc + (1.0 - weight) * center, 1.0));
+}

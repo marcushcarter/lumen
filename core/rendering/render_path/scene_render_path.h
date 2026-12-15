@@ -5,6 +5,7 @@
 #include <core/rendering/features/lighting/sun_shadow_feature.h>
 #include <core/rendering/features/post/post_process_feature.h>
 #include <core/rendering/features/post/upscale_feature.h>
+#include <core/rendering/features/post/motion_blur_feature.h>
 #include <core/rendering/features/debug/debug_lines_feature.h>
 #include <core/rendering/features/water/water_feature.h>
 
@@ -17,6 +18,7 @@ struct SceneRenderPath : RenderPath
     LightingFeature lighting;
     WaterFeature water;
     UpscaleFeature upscale;
+    MotionBlurFeature motion_blur;
     PostProcessFeature post;
     DebugLinesFeature lines;
 
@@ -26,6 +28,7 @@ struct SceneRenderPath : RenderPath
         features.push_back(&lighting);
         features.push_back(&water);
         features.push_back(&upscale);
+        features.push_back(&motion_blur);
         features.push_back(&post);
     }
 };

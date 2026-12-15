@@ -851,6 +851,7 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
         const bool hdr_output = &r_view == &main_view && dd->swapchain.color_space == VK_COLOR_SPACE_HDR10_ST2084_EXT;
         frame.hdr_peak = hdr_output ? std::max(dd->cd->surface.display_peak_nits / FrameData::HDR_PAPER_NITS, 1.0f) : 0.0f;
         frame.contrast = r_view.contrast;
+        frame.motion_blur = &r_view == &main_view ? r_view.motion_blur : 0.0f;
         frame.shadow = r_view.shadow;
         frame.camera.position = vec4(camera.position, 1.0f);
         _extract_frustum_planes(frame.camera.curr_view_proj, frame.camera.frustum_planes);

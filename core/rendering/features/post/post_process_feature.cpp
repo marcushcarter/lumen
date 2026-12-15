@@ -1,5 +1,6 @@
 #include <core/rendering/features/post/post_process_feature.h>
 #include <core/rendering/features/post/upscale_feature.h>
+#include <core/rendering/features/post/motion_blur_feature.h>
 #include <core/rendering/frame_data.h>
 #include <core/io/embedded_resource.h>
 #include <algorithm>
@@ -228,7 +229,8 @@ void PostProcessFeature::build(RenderGraph& g)
             histogram_scale[slot] = ctx->frame->direct_light.light_scale;
         }
     }
-    source = g.image_resource(UpscaleFeature::OUTPUT) ? UpscaleFeature::OUTPUT : "SceneColor";
+    if (g.image_resource(MotionBlurFeature::OUTPUT)) source = MotionBlurFeature::OUTPUT;
+    else source = g.image_resource(UpscaleFeature::OUTPUT) ? UpscaleFeature::OUTPUT : "SceneColor";
     g.add(&composite_pass);
 }
 

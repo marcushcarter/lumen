@@ -1,0 +1,62 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_scalar_block_layout : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+layout(set = 0, binding = 1, rg16f) uniform writeonly image2D u_storage_rg16f[];
+
+layout(push_constant, scalar) uniform Push {
+    uint motion_index;
+    uint sampler_index;
+    uint out_slot;
+    uvec2 render_size;
+    uvec2 output_size;
+    uint tile;
+    float scale;
+    float max_radius;
+} pc;
+
+shared vec2 s_vec[64];
+shared float s_len[64];
+
+void main() {
+    const ivec2 t = ivec2(gl_WorkGroupID.xy);
+    const ivec2 render_max = ivec2(pc.render_size) - 1;
+    const vec2 to_render = vec2(pc.render_size) / vec2(pc.output_size);
+    const ivec2 lo = clamp(ivec2(floor(vec2(t * int(pc.tile)) * to_render)), ivec2(0), render_max);
+    const ivec2 hi = clamp(ivec2(ceil(vec2((t + 1) * int(pc.tile)) * to_render)), lo + 1, ivec2(pc.render_size));
+    const ivec2 span = hi - lo;
+
+    vec2 best = vec2(0.0);
+    float best_len = 0.0;
+    for (int i = int(gl_LocalInvocationIndex); i < span.x * span.y; i += 64) {
+        const ivec2 rp = lo + ivec2(i % span.x, i / span.x);
+        const vec2 m = texelFetch(sampler2D(u_textures[pc.motion_index], u_samplers[pc.sampler_index]), rp, 0).xy;
+        const float l = dot(m, m);
+        if (l > best_len) {
+            best_len = l;
+            best = m;
+        }
+    }
+    s_vec[gl_LocalInvocationIndex] = best;
+    s_len[gl_LocalInvocationIndex] = best_len;
+    barrier();
+
+    for (uint s = 32u; s > 0u; s >>= 1u) {
+        if (gl_LocalInvocationIndex < s && s_len[gl_LocalInvocationIndex + s] > s_len[gl_LocalInvocationIndex]) {
+            s_len[gl_LocalInvocationIndex] = s_len[gl_LocalInvocationIndex + s];
+            s_vec[gl_LocalInvocationIndex] = s_vec[gl_LocalInvocationIndex + s];
+        }
+        barrier();
+    }
+
+    if (gl_LocalInvocationIndex == 0u) {
+        vec2 r = s_vec[0] * vec2(pc.output_size) * pc.scale;
+        const float l = length(r);
+        if (l > pc.max_radius) r *= pc.max_radius / l;
+        imageStore(u_storage_rg16f[pc.out_slot], t, vec4(r, 0.0, 0.0));
+    }
+}

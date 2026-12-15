@@ -47,11 +47,6 @@ void EditorSettingsTool::_draw_appearance(EditorContext& ctx)
 void EditorSettingsTool::_draw_display(EditorContext& ctx)
 {
     EditorSettings& s = *ctx.settings;
-    int v = (int)s.vsync_mode;
-    if (ImGui::Combo("Vsync", &v, VSYNC_MODE_NAMES, (int)std::size(VSYNC_MODE_NAMES))) {
-        s.vsync_mode = (VsyncMode)v;
-        s.dirty = true;
-    }
     if (ImGui::DragInt("FPS cap", &s.fps_cap, 1.0f, 0, 1000, s.fps_cap == 0 ? "Unlimited" : "%d", ImGuiSliderFlags_AlwaysClamp)) s.dirty = true;
 }
 

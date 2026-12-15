@@ -45,6 +45,7 @@ struct RenderView
     Camera camera;
     float lod_bias = 1.0f;
     float contrast = 1.0f;
+    float motion_blur = 0.0f;
     ShadowTuning shadow;
     bool dev = false;
     bool ray_tracing = true;

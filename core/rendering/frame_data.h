@@ -130,6 +130,7 @@ struct FrameData
     float fov_y = 1.0f;
     bool upscale_reset = true;
     float contrast = 1.0f;
+    float motion_blur = 0.0f;
     ShadowTuning shadow;
 
     CameraUniform camera{};

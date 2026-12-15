@@ -66,6 +66,9 @@ void LightingFeature::_create_lighting_pass()
         if (b.graph->image_resource("SS_Guide") && b.graph->image_resource("SS_RfFinal")) _read_compute(b, "SS_RfFinal");
         if (b.graph->image_resource("Diffuse_GI")) _read_compute(b, "Diffuse_GI");
         if (b.graph->buffer_resource("GiTiles")) b.read_buffer("GiTiles", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        for (const char* name : { "FogVolume", "CloudColor", "CloudDepth", "CloudShadow" }) {
+            if (b.graph->image_resource(name)) _read_compute(b, name);
+        }
         b.write_image("SceneColor", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     lighting_pass.execute = [this](RenderGraph::CommandList& cl) {

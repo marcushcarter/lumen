@@ -146,7 +146,6 @@ Error ThumbnailCache::_ensure_view(EditorContext& ctx)
         return err;
     }
     render_view.path = path;
-    settings_apply_path(settings, *path);
 
     world.initialize();
     world.load();
@@ -707,11 +706,7 @@ void ThumbnailCache::_render(EditorContext& ctx)
 {
     Renderer& r = *ctx.renderer;
     render_view.camera = job.camera;
-    if (job.warm == 0) {
-        render_view.camera_cut_pending = true;
-        path->gi.reset();
-        path->gi_cache.reset = true;
-    }
+    if (job.warm == 0) render_view.camera_cut_pending = true;
     const bool last = job.warm >= WARMUP_FRAMES;
     job.ticket = last ? ++ticket_serial : 0;
     path->capture.request = job.ticket;

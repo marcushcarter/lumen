@@ -1,0 +1,65 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/volumetrics.glsl"
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
+layout(set = 0, binding = 1, rgba32f) uniform writeonly image3D u_storage_rgba32f_3d[];
+
+#include "lighting/sun_shadow.glsl"
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer light;
+    SunShadowBuffer shadows;
+    vec3 prev_camera;
+    uint frame;
+    uint out_slot;
+    uint history_index;
+    uint history_valid;
+} pc;
+
+const uvec3 FROXELS = uvec3(160u, 90u, 64u);
+const float HISTORY_WEIGHT = 0.9;
+
+void main() {
+    const uvec3 id = gl_GlobalInvocationID;
+    if (any(greaterThanEqual(id, FROXELS))) return;
+    const float far = pc.light.fog_params2.x;
+    const float fz = float(pc.frame % 1024u);
+    const vec3 jitter = fract(vec3(0.5) + fz * vec3(0.7548776662, 0.5698402910, 0.6180339887));
+    const vec2 uv = (vec2(id.xy) + jitter.xy) / vec2(FROXELS.xy);
+    const float w = (float(id.z) + jitter.z) / float(FROXELS.z);
+    const float dist = far * w * w;
+    const vec4 h = pc.camera.inv_view_proj * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 dir = normalize(h.xyz / h.w - cam);
+    const vec3 pos = cam + dir * dist;
+
+    const float density = vol_fog_density(pc.light, pos);
+    float visibility = sky_cloud_shadow(pc.light, pos);
+    if (visibility > 0.0 && !all(equal(uvec2(pc.shadows), uvec2(0u)))) visibility *= sun_visibility(pc.shadows, pc.light, pos, vec3(0.0), 0u);
+    const vec3 lit = pc.light.illuminance * (visibility * sky_hg(dot(dir, -pc.light.direction), pc.light.fog_params.w)) + sky_fog_ambient(pc.light);
+    vec4 value = vec4(lit * density * VOL_FOG_ALBEDO, density);
+
+    if (pc.history_valid != 0u) {
+        const vec4 clip = pc.camera.prev_view_proj * vec4(pos, 1.0);
+        if (clip.w > 0.0) {
+            const vec2 prev_uv = clip.xy / clip.w * 0.5 + 0.5;
+            const float prev_w = sqrt(clamp(distance(pos, pc.prev_camera) / far, 0.0, 1.0));
+            if (all(greaterThanEqual(prev_uv, vec2(0.0))) && all(lessThanEqual(prev_uv, vec2(1.0))) && prev_w < 1.0) {
+                const vec4 prev = textureLod(sampler3D(u_sky_textures3d[nonuniformEXT(pc.history_index)], u_sky_samplers[nonuniformEXT(pc.light.sky_sampler)]), vec3(prev_uv, prev_w), 0.0);
+                if (!any(isnan(prev)) && !any(isinf(prev))) value = mix(value, prev, HISTORY_WEIGHT);
+            }
+        }
+    }
+    imageStore(u_storage_rgba32f_3d[pc.out_slot], ivec3(id), value);
+}

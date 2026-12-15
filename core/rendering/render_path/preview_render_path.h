@@ -15,7 +15,6 @@ struct PreviewRenderPath : SceneRenderPath
     void _register_features() override {
         SceneRenderPath::_register_features();
         debug.water = &water;
-        debug.trace = &trace;
         features.push_back(&debug);
         features.push_back(&grid);
         features.push_back(&lines);

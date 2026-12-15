@@ -1,5 +1,4 @@
 #include <core/settings/settings_apply.h>
-#include <core/rendering/advanced_lighting.h>
 #include <core/rendering/render_view.h>
 #include <core/rendering/render_path/scene_render_path.h>
 #include <drivers/vulkan/device_driver_vulkan.h>
@@ -53,25 +52,11 @@ void settings_apply_view(const UserSettings& p_settings, RenderView& r_view)
     for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) r_view.shadow.cascade_size[c] = tier.cascade[c];
 }
 
-void settings_apply_path(const UserSettings&, SceneRenderPath& r_path)
-{
-    r_path.screen_space.gi_guide = false;
-    r_path.screen_space.rf_enabled = ADVANCED_LIGHTING;
-    r_path.screen_space.ao_enabled = true;
-    r_path.screen_space.ao_slices = 2u;
-    r_path.screen_space.ao_steps = 4u;
-    r_path.gi.filter_count = 3u;
-}
-
-void settings_apply_dev(bool p_dev, RenderView& r_view, SceneRenderPath* r_path)
+void settings_apply_dev(bool p_dev, RenderView& r_view)
 {
     r_view.dev = p_dev;
     if (!p_dev) return;
     r_view.lod_bias = DEV_LOD_BIAS;
-    if (!r_path) return;
-    r_path->screen_space.rf_enabled = false;
-    r_path->screen_space.ao_enabled = false;
-    r_path->screen_space.gi_guide = false;
 }
 
 }

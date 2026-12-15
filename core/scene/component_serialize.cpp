@@ -179,6 +179,19 @@ void serialize(Archive& a, EnvironmentSettings& r_c)
     a.field("exposure_adapt_range", r_c.exposure_adapt_range);
     a.field("night_exposure", r_c.night_exposure);
     a.field("exposure_speed", r_c.exposure_speed);
+    a.field("fog", r_c.fog);
+    a.field("fog_density", r_c.fog_density);
+    a.field("fog_height", r_c.fog_height);
+    a.field("fog_falloff", r_c.fog_falloff);
+    a.field("fog_anisotropy", r_c.fog_anisotropy);
+    a.field("fog_noise", r_c.fog_noise);
+    a.field("clouds", r_c.clouds);
+    a.field("cloud_coverage", r_c.cloud_coverage);
+    a.field("cloud_density", r_c.cloud_density);
+    a.field("cloud_bottom", r_c.cloud_bottom);
+    a.field("cloud_thickness", r_c.cloud_thickness);
+    a.field("wind_speed", r_c.wind_speed);
+    a.field("wind_heading", r_c.wind_heading);
 }
 
 void serialize(Archive& a, ShadowSettings& r_c)

@@ -32,16 +32,12 @@ Error PreviewView::_ensure(EditorContext& ctx, uint32_t p_width, uint32_t p_heig
         return err;
     }
     view.path = path;
-    settings_apply_path(settings, *path);
     return OK;
 }
 
 void PreviewView::reset()
 {
     view.camera_cut_pending = true;
-    if (!path) return;
-    path->gi.reset();
-    path->gi_cache.reset = true;
 }
 
 void PreviewView::destroy(EditorContext& ctx)

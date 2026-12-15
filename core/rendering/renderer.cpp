@@ -875,7 +875,7 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
         light.illuminance = r_view.dev ? vec3(DEV_SUN_ILLUMINANCE) : toa * Atmosphere::sun_transmittance(light.camera_radius, -light.direction, light.haze);
         frame.camera.pre_exposure = r_view.dev ? FrameData::DEFAULT_EXPOSURE : frame.exposure / scale;
         frame.plain_materials = env.plain_materials || r_view.dev;
-        frame.reflections = env.reflections;
+        frame.reflections = false;
     }
     ShadowSettings shadows = p_world.shadows;
     frame.dev = r_view.dev;

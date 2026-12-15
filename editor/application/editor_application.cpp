@@ -312,9 +312,7 @@ void EditorApplication::_apply_game_settings()
 {
     RenderView& view = renderer.main_view;
     settings_apply_view(editor_game_settings(), view);
-    EditorRenderPath* path = _ctx.render_path;
-    if (path) settings_apply_path(editor_game_settings(), *path);
-    settings_apply_dev(DEBUG_VIEWS[std::clamp(viewport_view().debug_view, 0, DEBUG_VIEW_COUNT - 1)].dev, view, path);
+    settings_apply_dev(DEBUG_VIEWS[std::clamp(viewport_view().debug_view, 0, DEBUG_VIEW_COUNT - 1)].dev, view);
 }
 
 void EditorApplication::_save_focused()

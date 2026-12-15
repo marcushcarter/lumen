@@ -40,6 +40,19 @@ layout(buffer_reference, scalar) readonly buffer DirectLightBuffer {
     vec3 moon_toa;
     float light_scale;
     vec4 star_frame[3];
+    vec4 fog_params;
+    vec4 fog_params2;
+    vec4 cloud_params;
+    vec4 cloud_wind;
+    vec4 cloud_shadow_rect;
+    uint fog_volume;
+    uint cloud_color;
+    uint cloud_depth;
+    uint cloud_shadow;
+    uint noise_shape;
+    uint noise_detail;
+    uint noise_weather;
+    uint noise_sampler;
 };
 
 #endif

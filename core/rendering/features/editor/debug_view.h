@@ -1,6 +1,5 @@
 #pragma once
 #include <cstdint>
-#include <core/rendering/advanced_lighting.h>
 #include <IconsFontAwesome6.h>
 
 namespace lumen {
@@ -32,6 +31,13 @@ enum class DebugViewOp : uint32_t {
     SDF_LIT = 25,
     SDF_LIT_ACCUM = 26,
     CONTACT_SHADOW = 27,
+    CLOUD_COLOR = 28,
+    CLOUD_TRANSMITTANCE = 29,
+    CLOUD_DEPTH = 30,
+    CLOUD_SHADOW = 31,
+    CLOUD_COVERAGE = 32,
+    FOG_SCATTERING = 33,
+    FOG_TRANSMITTANCE = 34,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -51,6 +57,7 @@ enum class DebugViewInputs : uint32_t {
     SHADOWS = 1u << 13,
     SDF = 1u << 14,
     REFLECTION_PATH = 1u << 15,
+    VOLUMETRICS = 1u << 16,
 };
 
 constexpr DebugViewInputs operator|(DebugViewInputs a, DebugViewInputs b) { return (DebugViewInputs)((uint32_t)a | (uint32_t)b); }
@@ -84,6 +91,9 @@ static constexpr DebugViewCategory DV_CAT_LIGHTING = { ICON_FA_SUN, "Lighting" }
 static constexpr DebugViewCategory DV_CAT_SHADOWS = { ICON_FA_SUN, "Shadows", &DV_CAT_LIGHTING };
 static constexpr DebugViewCategory DV_CAT_GI = { ICON_FA_LIGHTBULB, "Global Illumination", &DV_CAT_LIGHTING };
 static constexpr DebugViewCategory DV_CAT_REFLECTIONS = { ICON_FA_MOON, "Reflections", &DV_CAT_LIGHTING };
+static constexpr DebugViewCategory DV_CAT_VOLUMETRICS = { ICON_FA_CLOUD, "Volumetrics" };
+static constexpr DebugViewCategory DV_CAT_CLOUDS = { ICON_FA_CLOUD, "Clouds", &DV_CAT_VOLUMETRICS };
+static constexpr DebugViewCategory DV_CAT_FOG = { ICON_FA_CLOUD, "Fog", &DV_CAT_VOLUMETRICS };
 static constexpr DebugViewCategory DV_CAT_WATER = { ICON_FA_WATER, "Water" };
 static constexpr DebugViewCategory DV_CAT_TRACE = { ICON_FA_ROUTE, "Trace" };
 
@@ -102,22 +112,30 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Contact Shadow", &DV_CAT_SHADOWS, nullptr, DebugViewOp::CONTACT_SHADOW, DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
     { nullptr, "Shadow Cascades", &DV_CAT_SHADOWS, nullptr, DebugViewOp::SHADOW_CASCADES, DebugViewInputs::SHADOWS | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
 
-    { nullptr, "Ambient Occlusion", &DV_CAT_GI, "SS_AoHistory", DebugViewOp::AO, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "GI Samples", &DV_CAT_GI, "GI_Raw", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
-    { nullptr, "GI Tile Fit", &DV_CAT_GI, "GI_Gather", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
-    { nullptr, "GI Temporal", &DV_CAT_GI, "GI_History", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
-    { nullptr, "GI Filtered", &DV_CAT_GI, "Diffuse_GI", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
-    { nullptr, "GI History Length", &DV_CAT_GI, "GI_History", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
+    { nullptr, "Ambient Occlusion", &DV_CAT_GI, "SS_AoHistory", DebugViewOp::AO, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, true },
+    { nullptr, "GI Samples", &DV_CAT_GI, "GI_Raw", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, true },
+    { nullptr, "GI Tile Fit", &DV_CAT_GI, "GI_Gather", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, true },
+    { nullptr, "GI Temporal", &DV_CAT_GI, "GI_History", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, true },
+    { nullptr, "GI Filtered", &DV_CAT_GI, "Diffuse_GI", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, true },
+    { nullptr, "GI History Length", &DV_CAT_GI, "GI_History", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, true },
     { nullptr, "GI Cache Cells", &DV_CAT_GI, "GiCache_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::GI_CACHE_CELLS, 0, true },
     { nullptr, "GI Cache Irradiance", &DV_CAT_GI, "GiCache_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::GI_CACHE_IRRADIANCE, 0, true },
     { nullptr, "GI Cache Samples", &DV_CAT_GI, "GiCache_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::GI_CACHE_SAMPLES, 0, true },
     { nullptr, "GI Cache Frame Samples", &DV_CAT_GI, "GiCache_Debug", DebugViewOp::COPY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::GI_CACHE_FRAME_SAMPLES, 0, true },
 
-    { nullptr, "Reflection Path", &DV_CAT_REFLECTIONS, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::REFLECTION_PATH, 0, !ADVANCED_LIGHTING },
-    { nullptr, "SSR Samples", &DV_CAT_REFLECTIONS, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
-    { nullptr, "SSR Resolved", &DV_CAT_REFLECTIONS, "SS_RfResolved", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
-    { nullptr, "SSR Final", &DV_CAT_REFLECTIONS, "SS_RfFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
-    { nullptr, "SSR History Length", &DV_CAT_REFLECTIONS, "SS_RfHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, !ADVANCED_LIGHTING },
+    { nullptr, "Reflection Path", &DV_CAT_REFLECTIONS, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::REFLECTION_PATH, 0, true },
+    { nullptr, "SSR Samples", &DV_CAT_REFLECTIONS, "SS_RfSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, true },
+    { nullptr, "SSR Resolved", &DV_CAT_REFLECTIONS, "SS_RfResolved", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, true },
+    { nullptr, "SSR Final", &DV_CAT_REFLECTIONS, "SS_RfFinal", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, true },
+    { nullptr, "SSR History Length", &DV_CAT_REFLECTIONS, "SS_RfHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT, 0, true },
+
+    { nullptr, "Cloud Color", &DV_CAT_CLOUDS, nullptr, DebugViewOp::CLOUD_COLOR, DebugViewInputs::VOLUMETRICS | DebugViewInputs::LIT | DebugViewInputs::DEPTH, 0, true },
+    { nullptr, "Cloud Transmittance", &DV_CAT_CLOUDS, nullptr, DebugViewOp::CLOUD_TRANSMITTANCE, DebugViewInputs::VOLUMETRICS | DebugViewInputs::LIT | DebugViewInputs::DEPTH, 0, true },
+    { nullptr, "Cloud Depth", &DV_CAT_CLOUDS, nullptr, DebugViewOp::CLOUD_DEPTH, DebugViewInputs::VOLUMETRICS | DebugViewInputs::LIT | DebugViewInputs::DEPTH, 0, true },
+    { nullptr, "Cloud Shadow", &DV_CAT_CLOUDS, nullptr, DebugViewOp::CLOUD_SHADOW, DebugViewInputs::VOLUMETRICS | DebugViewInputs::LIT | DebugViewInputs::DEPTH, 0, true },
+    { nullptr, "Cloud Coverage Map", &DV_CAT_CLOUDS, nullptr, DebugViewOp::CLOUD_COVERAGE, DebugViewInputs::VOLUMETRICS | DebugViewInputs::LIT | DebugViewInputs::DEPTH, 0, true },
+    { nullptr, "Fog Scattering", &DV_CAT_FOG, nullptr, DebugViewOp::FOG_SCATTERING, DebugViewInputs::VOLUMETRICS | DebugViewInputs::LIT | DebugViewInputs::DEPTH, 0, true },
+    { nullptr, "Fog Transmittance", &DV_CAT_FOG, nullptr, DebugViewOp::FOG_TRANSMITTANCE, DebugViewInputs::VOLUMETRICS | DebugViewInputs::LIT | DebugViewInputs::DEPTH, 0, true },
 
     { nullptr, "Triangles", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TRIANGLES, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
     { nullptr, "Clusters", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::CLUSTERS, DebugViewInputs::VISBUF },
@@ -126,12 +144,12 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Terrain LOD", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TERRAIN_LOD, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
     { nullptr, "Overdraw", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::OVERDRAW, DebugViewInputs::DEPTH },
 
-    { nullptr, "Proxy BVH", &DV_CAT_TRACE, nullptr, DebugViewOp::PROXY_TRACE, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN },
-    { nullptr, "Proxy Lit", &DV_CAT_TRACE, nullptr, DebugViewOp::PROXY_LIT, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH },
-    { nullptr, "Proxy Lit Accumulated", &DV_CAT_TRACE, nullptr, DebugViewOp::PROXY_LIT_ACCUM, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH },
-    { nullptr, "SDF", &DV_CAT_TRACE, nullptr, DebugViewOp::SDF_TRACE, DebugViewInputs::SDF | DebugViewInputs::TERRAIN },
-    { nullptr, "SDF Lit", &DV_CAT_TRACE, nullptr, DebugViewOp::SDF_LIT, DebugViewInputs::SDF | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH },
-    { nullptr, "SDF Lit Accumulated", &DV_CAT_TRACE, nullptr, DebugViewOp::SDF_LIT_ACCUM, DebugViewInputs::SDF | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH },
+    { nullptr, "Proxy BVH", &DV_CAT_TRACE, nullptr, DebugViewOp::PROXY_TRACE, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN, 0, true },
+    { nullptr, "Proxy Lit", &DV_CAT_TRACE, nullptr, DebugViewOp::PROXY_LIT, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH, 0, true },
+    { nullptr, "Proxy Lit Accumulated", &DV_CAT_TRACE, nullptr, DebugViewOp::PROXY_LIT_ACCUM, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH, 0, true },
+    { nullptr, "SDF", &DV_CAT_TRACE, nullptr, DebugViewOp::SDF_TRACE, DebugViewInputs::SDF | DebugViewInputs::TERRAIN, 0, true },
+    { nullptr, "SDF Lit", &DV_CAT_TRACE, nullptr, DebugViewOp::SDF_LIT, DebugViewInputs::SDF | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH, 0, true },
+    { nullptr, "SDF Lit Accumulated", &DV_CAT_TRACE, nullptr, DebugViewOp::SDF_LIT_ACCUM, DebugViewInputs::SDF | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH, 0, true },
 
     { nullptr, "Caustics", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 1 },
     { nullptr, "Depth", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 2 },

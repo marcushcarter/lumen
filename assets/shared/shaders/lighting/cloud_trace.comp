@@ -1,0 +1,185 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/volumetrics.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 1, r32f) uniform writeonly image2D u_storage_r32f[];
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer light;
+    uint depth_index;
+    uint prev_color;
+    uint prev_depth;
+    uint out_color;
+    uint out_depth;
+    uint history_color;
+    uint history_depth;
+    uint width;
+    uint height;
+    uint full_width;
+    uint full_height;
+    uint frame;
+    uint history_valid;
+} pc;
+
+const float MAX_START = 60000.0;
+const float MAX_LENGTH = 50000.0;
+const float FADE_START = 30000.0;
+const float STEP_LENGTH = 40.0;
+const uint MIN_STEPS = 32u;
+const uint MAX_STEPS = 96u;
+const uint LIGHT_STEPS = 6u;
+const float LIGHT_T[6] = float[6](40.0, 120.0, 260.0, 480.0, 850.0, 1500.0);
+const float REFERENCE_THICKNESS = 2000.0;
+const float OPAQUE = 0.01;
+const float NO_CLOUD = 1e9;
+const float HISTORY_WEIGHT = 0.85;
+const uint OCTAVES = 3u;
+
+float scene_distance(ivec2 p_half, vec3 p_camera) {
+    const ivec2 full = ivec2(pc.full_width, pc.full_height);
+    float depth = 1.0;
+    ivec2 pick = p_half * 2;
+    for (int i = 0; i < 4; i++) {
+        const ivec2 q = clamp(p_half * 2 + ivec2(i & 1, i >> 1), ivec2(0), full - 1);
+        const float d = texelFetch(u_textures[pc.depth_index], q, 0).r;
+        if (d < depth) {
+            depth = d;
+            pick = q;
+        }
+    }
+    if (depth <= 0.0) return SKY_INFINITY;
+    const vec2 ndc = (vec2(pick) + 0.5) / vec2(full) * 2.0 - 1.0;
+    const vec4 h = pc.camera.inv_view_proj * vec4(ndc, depth, 1.0);
+    return distance(h.xyz / h.w, p_camera);
+}
+
+vec3 light_transmittance(float p_height, vec3 p_l) {
+    const float r = ATMO_BOTTOM + max(p_height, 0.0) * 0.001;
+    if (atmo_ray_sphere(vec3(0.0, r, 0.0), p_l, ATMO_BOTTOM) > 0.0) return vec3(0.0);
+    if (pc.light.transmittance_lut == SKY_NONE) return vec3(1.0);
+    return textureLod(sampler2D(u_sky_textures[nonuniformEXT(pc.light.transmittance_lut)], u_sky_samplers[nonuniformEXT(pc.light.sky_sampler)]), atmo_transmittance_uv(r, p_l.y), 0.0).rgb;
+}
+
+float cloud_phase(float p_cos, float p_scale) {
+    return mix(sky_hg(p_cos, 0.8 * p_scale), sky_hg(p_cos, -0.3 * p_scale), 0.3);
+}
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(pc.width) || p.y >= int(pc.height)) return;
+    const vec2 uv = (vec2(p) + 0.5) / vec2(pc.width, pc.height);
+    const vec3 cam = pc.camera.position.xyz;
+    const vec4 h = pc.camera.inv_view_proj * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    const vec3 dir = normalize(h.xyz / h.w - cam);
+    const float scene = scene_distance(p, cam);
+
+    const vec4 params = pc.light.cloud_params;
+    const float cam_y = max(cam.y, 0.5);
+    float t0, t1;
+    const bool hit = pc.light.noise_shape != SKY_NONE && pc.light.noise_weather != SKY_NONE && pc.light.noise_detail != SKY_NONE && vol_cloud_range(cam_y, dir.y, params.x, params.y, t0, t1) && t0 < MAX_START && t0 < scene;
+    if (!hit) {
+        imageStore(u_storage_rgba16f[pc.out_color], p, vec4(0.0, 0.0, 0.0, 1.0));
+        imageStore(u_storage_r32f[pc.out_depth], p, vec4(NO_CLOUD));
+        imageStore(u_storage_rgba16f[pc.history_color], p, vec4(0.0, 0.0, 0.0, 1.0));
+        imageStore(u_storage_r32f[pc.history_depth], p, vec4(NO_CLOUD));
+        return;
+    }
+    t1 = min(min(t1, t0 + MAX_LENGTH), scene);
+
+    const vec3 l = -pc.light.direction;
+    const bool sun = dot(pc.light.direction, pc.light.sky_sun_direction) > 0.9999;
+    const vec3 toa = sun ? pc.light.sun_toa : pc.light.moon_toa;
+    const float cos_theta = dot(dir, l);
+    float phases[OCTAVES];
+    for (uint k = 0u; k < OCTAVES; k++) phases[k] = cloud_phase(cos_theta, pow(0.5, float(k)));
+    const vec3 amb_up = sky_ambient(pc.light, vec3(0.0, 1.0, 0.0));
+    const vec3 amb_side = sky_ambient(pc.light, normalize(vec3(1.0, 0.2, 0.0)));
+    const float light_scale = max(params.y - params.x, 100.0) / REFERENCE_THICKNESS;
+
+    const uint steps = clamp(uint(ceil((t1 - t0) / STEP_LENGTH)), MIN_STEPS, MAX_STEPS);
+    const float dt = (t1 - t0) / float(steps);
+    const float noise = fract(52.9829189 * fract(dot(vec2(p), vec2(0.06711056, 0.00583715))) + float(pc.frame % 1024u) * 0.6180339887);
+
+    vec3 scattered = vec3(0.0);
+    float transmittance = 1.0;
+    float depth_sum = 0.0;
+    float weight_sum = 0.0;
+    for (uint i = 0u; i < steps; i++) {
+        const float t = t0 + (float(i) + noise) * dt;
+        const vec3 pos = cam + dir * t;
+        const float height = vol_height(cam, pos);
+        float density = vol_cloud_density(pc.light, pos, height, true);
+        density *= 1.0 - smoothstep(FADE_START, MAX_START, t);
+        if (density <= 0.0) continue;
+        const float sigma = density * VOL_CLOUD_EXTINCTION;
+
+        float optical = 0.0;
+        float prev = 0.0;
+        for (uint j = 0u; j < LIGHT_STEPS; j++) {
+            const float lt = LIGHT_T[j] * light_scale;
+            const vec3 lp = pos + l * lt;
+            optical += vol_cloud_density(pc.light, lp, vol_height(cam, lp), j < 2u) * (lt - prev);
+            prev = lt;
+        }
+        optical *= VOL_CLOUD_EXTINCTION;
+
+        float sun_scatter = 0.0;
+        float a = 1.0;
+        float b = 1.0;
+        for (uint k = 0u; k < OCTAVES; k++) {
+            sun_scatter += b * phases[k] * exp(-optical * a);
+            a *= 0.5;
+            b *= 0.5;
+        }
+        const float hf = clamp((height - params.x) / max(params.y - params.x, 1.0), 0.0, 1.0);
+        const vec3 ambient = mix(amb_side, amb_up, hf) * mix(0.5, 1.0, hf);
+        const vec3 source = sigma * (toa * light_transmittance(height, l) * sun_scatter + ambient);
+        const float step_t = exp(-sigma * dt);
+        const float integral = sigma * dt < 1e-4 ? dt : (1.0 - step_t) / sigma;
+        scattered += transmittance * source * integral;
+        const float absorbed = transmittance * (1.0 - step_t);
+        depth_sum += t * absorbed;
+        weight_sum += absorbed;
+        transmittance *= step_t;
+        if (transmittance < OPAQUE) break;
+    }
+
+    float cloud_depth = NO_CLOUD;
+    vec4 result = vec4(0.0, 0.0, 0.0, 1.0);
+    if (weight_sum > 1e-4) {
+        cloud_depth = depth_sum / weight_sum;
+        const vec4 ap = sky_aerial(pc.light, uv, cloud_depth);
+        result = vec4(scattered * ap.a + ap.rgb * (1.0 - transmittance), transmittance);
+    }
+
+    if (pc.history_valid != 0u) {
+        const vec3 world = cam + dir * (cloud_depth < NO_CLOUD ? cloud_depth : t0);
+        const vec4 clip = pc.camera.prev_view_proj * vec4(world, 1.0);
+        if (clip.w > 0.0) {
+            const vec2 prev_uv = clip.xy / clip.w * 0.5 + 0.5;
+            if (all(greaterThanEqual(prev_uv, vec2(0.0))) && all(lessThanEqual(prev_uv, vec2(1.0)))) {
+                const vec4 prev = textureLod(sampler2D(u_sky_textures[nonuniformEXT(pc.prev_color)], u_sky_samplers[nonuniformEXT(pc.light.sky_sampler)]), prev_uv, 0.0);
+                const float prev_depth = textureLod(sampler2D(u_sky_textures[nonuniformEXT(pc.prev_depth)], u_sky_samplers[nonuniformEXT(pc.light.sky_sampler)]), prev_uv, 0.0).r;
+                if (!any(isnan(prev)) && !any(isinf(prev))) {
+                    result = mix(result, prev, HISTORY_WEIGHT);
+                    if (cloud_depth < NO_CLOUD && prev_depth < NO_CLOUD * 0.5) cloud_depth = mix(cloud_depth, prev_depth, HISTORY_WEIGHT);
+                    else if (cloud_depth >= NO_CLOUD && prev_depth < NO_CLOUD * 0.5) cloud_depth = prev_depth;
+                }
+            }
+        }
+    }
+    imageStore(u_storage_rgba16f[pc.out_color], p, result);
+    imageStore(u_storage_r32f[pc.out_depth], p, vec4(cloud_depth));
+    imageStore(u_storage_rgba16f[pc.history_color], p, result);
+    imageStore(u_storage_r32f[pc.history_depth], p, vec4(cloud_depth));
+}

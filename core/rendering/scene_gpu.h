@@ -71,9 +71,22 @@ struct DirectLight
     vec3 moon_toa = vec3(0.0f);
     float light_scale = 1.0f;
     vec4 star_frame[3] = { vec4(1.0f, 0.0f, 0.0f, 0.0f), vec4(0.0f, 1.0f, 0.0f, 0.0f), vec4(0.0f, 0.0f, 1.0f, 0.0f) };
+    vec4 fog_params = vec4(0.0f);
+    vec4 fog_params2 = vec4(0.0f);
+    vec4 cloud_params = vec4(0.0f);
+    vec4 cloud_wind = vec4(0.0f);
+    vec4 cloud_shadow_rect = vec4(0.0f);
+    uint32_t fog_volume = UINT32_MAX;
+    uint32_t cloud_color = UINT32_MAX;
+    uint32_t cloud_depth = UINT32_MAX;
+    uint32_t cloud_shadow = UINT32_MAX;
+    uint32_t noise_shape = UINT32_MAX;
+    uint32_t noise_detail = UINT32_MAX;
+    uint32_t noise_weather = UINT32_MAX;
+    uint32_t noise_sampler = UINT32_MAX;
 };
 
-static_assert(sizeof(DirectLight) == 2224, "DirectLight layout changed");
+static_assert(sizeof(DirectLight) == 2336, "DirectLight layout changed");
 
 struct SunShadowMapsGpu
 {

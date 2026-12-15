@@ -96,11 +96,8 @@ void GameApplication::_apply_render_settings()
 {
     settings_apply_view(dev_menu.applied, renderer.main_view);
     GameRenderPath* path = dynamic_cast<GameRenderPath*>(render_path);
-    if (path) {
-        settings_apply_path(dev_menu.applied, *path);
-        path->debug.view = (uint32_t)dev_menu.debug_view;
-    }
-    settings_apply_dev(DEBUG_VIEWS[dev_menu.debug_view].dev, renderer.main_view, path);
+    if (path) path->debug.view = (uint32_t)dev_menu.debug_view;
+    settings_apply_dev(DEBUG_VIEWS[dev_menu.debug_view].dev, renderer.main_view);
 }
 
 void GameApplication::_open_splash()

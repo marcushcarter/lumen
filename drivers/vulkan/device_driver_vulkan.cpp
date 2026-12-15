@@ -45,7 +45,8 @@ Error DeviceDriverVulkan::_initialize_device_extensions()
     _register_requested_device_extension(VK_EXT_MESH_SHADER_EXTENSION_NAME, false);
     _register_requested_device_extension(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, false);
     _register_requested_device_extension(VK_NV_LOW_LATENCY_2_EXTENSION_NAME, false);
-    _register_requested_device_extension(VK_NV_LOW_LATENCY_2_EXTENSION_NAME, false);
+    _register_requested_device_extension(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME, false);
+    _register_requested_device_extension(VK_NV_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME, false);
 
 #ifdef LUMEN_EDITOR
     _register_requested_device_extension(VK_EXT_DEBUG_MARKER_EXTENSION_NAME, false);
@@ -53,6 +54,10 @@ Error DeviceDriverVulkan::_initialize_device_extensions()
     _register_requested_device_extension(VK_EXT_DEVICE_MEMORY_REPORT_EXTENSION_NAME, false);
     _register_requested_device_extension(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, false);
 #endif
+
+    std::vector<std::string> sdk_extensions;
+    cd->upscalers.device_extensions(cd->instance, physical_device, sdk_extensions);
+    for (const std::string& name : sdk_extensions) requested_device_extensions.try_emplace(name, false);
 
     // if (features.variable_rate_shading) {
     //     _register_requested_device_extension(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME, false);
@@ -245,7 +250,6 @@ Error DeviceDriverVulkan::_check_device_capabilities()
     _check_subgroup_capabilities();
     _check_mesh_shading_capabilities();
     capabilities.presentation.low_latency = enabled_device_extension_names.contains(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
-    capabilities.presentation.low_latency = enabled_device_extension_names.contains(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
 
     // log_write("Subgroup size %u (%u-%u), mesh shading: %s",
     //     capabilities.subgroup.size,
@@ -260,7 +264,7 @@ Error DeviceDriverVulkan::_add_queue_create_info(std::vector<VkDeviceQueueCreate
 {
     using enum Error;
 
-    static const float queue_priority = 1.0f;
+    static const float queue_priorities[] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
 
     std::vector<uint32_t> distinct_families = {
         cd->graphics_queue_family,
@@ -274,14 +278,26 @@ Error DeviceDriverVulkan::_add_queue_create_info(std::vector<VkDeviceQueueCreate
 
     queue_families.resize(cd->queue_family_get_count(device_index));
 
+    std::vector<uint32_t> queue_counts(queue_families.size(), 0);
+    for (uint32_t family_index : distinct_families) queue_counts[family_index] = 1;
+
+    const auto reserve = [&](uint32_t p_family, uint32_t p_extra) {
+        const uint32_t start = queue_counts[p_family];
+        const uint32_t limit = std::min(cd->queue_family_get(device_index, p_family).queueCount, (uint32_t)std::size(queue_priorities));
+        queue_counts[p_family] = std::min(start + p_extra, limit);
+        return start;
+    };
+    sdk_graphics_queue_index = reserve(cd->graphics_queue_family, cd->upscalers.extra_graphics_queues());
+    sdk_compute_queue_index = reserve(cd->compute_queue_family, cd->upscalers.extra_compute_queues());
+
     for (uint32_t family_index : distinct_families) {
         VkDeviceQueueCreateInfo create_info{};
         create_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
         create_info.queueFamilyIndex = family_index;
-        create_info.queueCount = 1;
-        create_info.pQueuePriorities = &queue_priority;
+        create_info.queueCount = queue_counts[family_index];
+        create_info.pQueuePriorities = queue_priorities;
         r_queue_create_info.push_back(create_info);
-        queue_families[family_index].resize(1);
+        queue_families[family_index].resize(queue_counts[family_index]);
     }
 
     return OK;
@@ -300,8 +316,13 @@ Error DeviceDriverVulkan::_initialize_device(const std::vector<VkDeviceQueueCrea
     VkPhysicalDeviceFeatures2 supported_features2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
     VkPhysicalDeviceVulkan12Features supported_1_2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
     VkPhysicalDeviceVulkan11Features supported_1_1{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES };
+    VkPhysicalDeviceVulkan13Features supported_1_3{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
     supported_features2.pNext = &supported_1_2;
     supported_1_2.pNext = &supported_1_1;
+    supported_1_1.pNext = &supported_1_3;
+    VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT supported_mutable{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT };
+    const bool mutable_ext = enabled_device_extension_names.contains(VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME);
+    if (mutable_ext) supported_1_3.pNext = &supported_mutable;
     vkGetPhysicalDeviceFeatures2(physical_device, &supported_features2);
 
     LUMEN_ERR_FAIL_COND_V_MSG(!physical_device_features.shaderStorageImageExtendedFormats, FAILED, "GPU lacks shaderStorageImageExtendedFormats, required for r16f Hi-Z and rg16 G-buffer storage.");
@@ -353,6 +374,22 @@ Error DeviceDriverVulkan::_initialize_device(const std::vector<VkDeviceQueueCrea
         }
     }
 
+    VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivative_features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR };
+    capabilities.compute_derivatives = false;
+    if (enabled_device_extension_names.contains(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME) || enabled_device_extension_names.contains(VK_NV_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME)) {
+        VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivative_supported{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR };
+        VkPhysicalDeviceFeatures2 query{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+        query.pNext = &derivative_supported;
+        vkGetPhysicalDeviceFeatures2(physical_device, &query);
+        if (derivative_supported.computeDerivativeGroupLinear) {
+            derivative_features.computeDerivativeGroupLinear = VK_TRUE;
+            derivative_features.computeDerivativeGroupQuads = derivative_supported.computeDerivativeGroupQuads;
+            derivative_features.pNext = create_info_next;
+            create_info_next = &derivative_features;
+            capabilities.compute_derivatives = true;
+        }
+    }
+
     VkPhysicalDeviceMeshShaderFeaturesEXT mesh_features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT };
     if (capabilities.mesh.mesh_shader) {
         mesh_features.meshShader = VK_TRUE;
@@ -396,6 +433,21 @@ Error DeviceDriverVulkan::_initialize_device(const std::vector<VkDeviceQueueCrea
     features_1_1.shaderDrawParameters = VK_TRUE;
     features_1_1.pNext = create_info_next;
     create_info_next = &features_1_1;
+
+    UpscalerSdks::FeatureRequest sdk_request;
+    cd->upscalers.device_features(cd->instance, physical_device, sdk_request);
+    UpscalerSdks::FeatureRequest sdk_supported;
+    sdk_supported.core = supported_features2.features;
+    sdk_supported.v11 = supported_1_1;
+    sdk_supported.v12 = supported_1_2;
+    sdk_supported.v13 = supported_1_3;
+    sdk_supported.mutable_descriptor = supported_mutable;
+    VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT mutable_features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT };
+    UpscalerSdks::merge_features(sdk_request, sdk_supported, requested_device_features, features_1_1, features_1_2, features_1_3, mutable_features);
+    if (mutable_ext && mutable_features.mutableDescriptorType) {
+        mutable_features.pNext = create_info_next;
+        create_info_next = &mutable_features;
+    }
 
     // VkPhysicalDeviceShaderFloat16Int8FeaturesKHR shader_features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR };
     // shader_features.shaderFloat16 = shader_capabilities.shader_float16_is_supported;
@@ -627,6 +679,19 @@ Error DeviceDriverVulkan::initialize(ContextDriverVulkan& r_cd, uint32_t p_devic
     err = _initialize_device(queue_create_info);
     LUMEN_ERR_FAIL_COND_V(err != OK, err);
 
+    UpscalerSdks::DeviceInfo sdk_info;
+    sdk_info.instance = cd->instance;
+    sdk_info.physical_device = physical_device;
+    sdk_info.device = device;
+    sdk_info.graphics_family = cd->graphics_queue_family;
+    sdk_info.graphics_index = sdk_graphics_queue_index;
+    sdk_info.compute_family = cd->compute_queue_family;
+    sdk_info.compute_index = sdk_compute_queue_index;
+    sdk_info.compute_derivatives = capabilities.compute_derivatives;
+    cd->upscalers.device_created(sdk_info);
+    capabilities.upscaling = cd->upscalers.support;
+    capabilities.presentation.low_latency = capabilities.presentation.low_latency && capabilities.upscaling.reflex;
+
     err = allocator_create();
     LUMEN_ERR_FAIL_COND_V(err != OK, err);
 
@@ -662,6 +727,8 @@ void DeviceDriverVulkan::shutdown()
     pipeline_cache_free();
     shader_compiler.reset();
     allocator_free();
+
+    if (cd) cd->upscalers.device_destroying();
 
     if (device) {
         vkDestroyDevice(device, nullptr);

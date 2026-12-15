@@ -1,5 +1,6 @@
 #pragma once
 #include <drivers/vulkan/lumen_vulkan.h>
+#include <drivers/upscalers/upscaler_sdks.h>
 #include <core/base/error.h>
 #include <core/base/vsync_mode.h>
 #include <windows.h>
@@ -36,6 +37,7 @@ struct ContextDriverVulkan
     bool validation = false;
     VkDebugUtilsMessengerEXT debug_messenger = VK_NULL_HANDLE;
     Functions functions;
+    UpscalerSdks upscalers;
 
     static VKAPI_ATTR VkBool32 VKAPI_CALL _debug_messenger_callback(VkDebugUtilsMessageSeverityFlagBitsEXT p_message_severity, VkDebugUtilsMessageTypeFlagsEXT p_message_type, const VkDebugUtilsMessengerCallbackDataEXT* p_callback_data, void* p_user_data);
     Error _initialize_vulkan_version();

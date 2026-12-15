@@ -51,6 +51,7 @@ layout(push_constant) uniform Push {
     uint sampler_index;
     uint surface_slot;
     uint emissive_slot;
+    float mip_scale;
 } pc;
 
 const uint RESOLVE_WRITE_MOTION = 1u << 0;
@@ -83,7 +84,7 @@ void surface_defaults(out Surface r_s, float p_roughness) {
 }
 
 vec4 sample_grad(uint p_tex, vec2 p_uv, vec2 p_dx, vec2 p_dy) {
-    return textureGrad(sampler2D(u_textures[nonuniformEXT(p_tex)], u_samplers[pc.sampler_index]), p_uv, p_dx, p_dy);
+    return textureGrad(sampler2D(u_textures[nonuniformEXT(p_tex)], u_samplers[pc.sampler_index]), p_uv, p_dx * pc.mip_scale, p_dy * pc.mip_scale);
 }
 
 float sample_channel(uint p_tex, uint p_channel, vec2 p_uv, vec2 p_dx, vec2 p_dy, inout uint r_cached_tex, inout vec4 r_cached) {

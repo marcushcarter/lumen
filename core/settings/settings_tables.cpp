@@ -1,4 +1,5 @@
 #include <core/settings/user_settings.h>
+#include <iterator>
 
 namespace lumen {
 
@@ -18,27 +19,41 @@ static std::vector<std::string> _preset_levels()
     return levels;
 }
 
+static constexpr bool UPSCALER_IMPLEMENTED[] = { true, true, false, false, false, false };
+static constexpr bool RAY_RECONSTRUCTION_IMPLEMENTED = false;
+static constexpr bool FRAME_GEN_IMPLEMENTED = false;
+static constexpr bool REFLEX_IMPLEMENTED = false;
+
 static bool _upscaler_supported(const UserSettings&, int p_level)
 {
+    if (p_level < 0 || p_level >= (int)std::size(UPSCALER_IMPLEMENTED) || !UPSCALER_IMPLEMENTED[p_level]) return false;
     switch (p_level) {
-        case UPSCALE_BILINEAR: return true;
-        case UPSCALE_DLSS: return settings_support.dlss;
-        case UPSCALE_FSR: return settings_support.fsr;
+        case UPSCALE_OFF: return true;
+        case UPSCALE_FSR3: return settings_support.fsr3;
+        case UPSCALE_FSR4: return settings_support.fsr4;
+        case UPSCALE_DLSS4:
+        case UPSCALE_DLSS45: return settings_support.dlss;
         case UPSCALE_XESS: return settings_support.xess;
     }
     return false;
+}
+
+static bool _dlss_active(const UserSettings& p_settings)
+{
+    const int mode = settings_get(p_settings, &UserSettings::upscale_mode);
+    return mode == UPSCALE_DLSS4 || mode == UPSCALE_DLSS45;
 }
 
 std::vector<SettingsTab> settings_tabs = {
     { "Video", {
         { "Screen Mode", SettingKind::CYCLE, { "Fullscreen", "Borderless", "Windowed" }, &UserSettings::screen_mode },
         { "Display", SettingKind::CYCLE, { "Primary Display" }, &UserSettings::display },
-        { "Upscale Mode", SettingKind::CYCLE, { "Bilinear", "NVIDIA DLSS", "AMD FSR", "Intel XeSS" }, &UserSettings::upscale_mode, nullptr, _upscaler_supported },
-        { "Upscale Resolution", SettingKind::CYCLE, { "Native", "Quality", "Balanced", "Performance", "Ultra Performance" }, &UserSettings::upscale_resolution },
-        // { "NVIDIA DLSS Frame Generation", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::nvidia_dlss_frame_gen, [](const UserSettings& s) { return settings_support.dlss_frame_gen && settings_get(s, &UserSettings::upscale_mode) == UPSCALE_DLSS; } },
-        // { "Number of Frames Generated", SettingKind::CYCLE, { "2x", "3x", "4x" }, &UserSettings::number_of_frames_gen, [](const UserSettings& s) { return settings_get(s, &UserSettings::nvidia_dlss_frame_gen) != 0; }, [](const UserSettings&, int l) { return l + 1 <= settings_support.dlss_max_generated_frames; } },
-        // { "NVIDIA DLSS Ray Reconstruction", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::nvidia_ray_reconstruction, [](const UserSettings& s) { return settings_support.dlss_ray_reconstruction && settings_get(s, &UserSettings::upscale_mode) == UPSCALE_DLSS; } },
-        // { "NVIDIA Reflex", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::nvidia_reflex, [](const UserSettings&) { return settings_support.reflex; } },
+        { "Upscale Mode", SettingKind::CYCLE, { "Off", "AMD FSR 3.1", "AMD FSR 4", "NVIDIA DLSS 4", "NVIDIA DLSS 4.5", "Intel XeSS" }, &UserSettings::upscale_mode, nullptr, _upscaler_supported, UPSCALE_OFF },
+        { "Upscale Resolution", SettingKind::CYCLE, { "Native AA", "Quality", "Balanced", "Performance", "Ultra Performance" }, &UserSettings::upscale_resolution },
+        { "NVIDIA DLSS Ray Reconstruction", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::nvidia_ray_reconstruction, [](const UserSettings& s) { return RAY_RECONSTRUCTION_IMPLEMENTED && settings_support.dlss_ray_reconstruction && _dlss_active(s); } },
+        { "NVIDIA DLSS Frame Generation", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::nvidia_dlss_frame_gen, [](const UserSettings& s) { return FRAME_GEN_IMPLEMENTED && settings_support.dlss_frame_gen && _dlss_active(s); } },
+        { "Number of Frames Generated", SettingKind::CYCLE, { "2x", "3x", "4x", "5x", "6x" }, &UserSettings::number_of_frames_gen, [](const UserSettings& s) { return settings_get(s, &UserSettings::nvidia_dlss_frame_gen) != 0; }, [](const UserSettings&, int l) { return l + 1 <= settings_support.dlss_max_generated_frames; } },
+        { "NVIDIA Reflex", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::nvidia_reflex, [](const UserSettings&) { return REFLEX_IMPLEMENTED && settings_support.reflex; } },
         { "Contrast", SettingKind::SLIDER, {}, &UserSettings::contrast },
         // { "HDR", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::hdr, [](const UserSettings&) { return settings_support.hdr; } },
         { "V-Sync", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::vsync },

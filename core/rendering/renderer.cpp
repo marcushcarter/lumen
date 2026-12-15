@@ -273,17 +273,18 @@ void Renderer::_view_collect_hiz(RenderView& r_view, bool p_all)
     }
 }
 
-static void _internal_size(const RenderView& p_view, uint32_t p_width, uint32_t p_height, uint32_t& r_width, uint32_t& r_height)
+static void _internal_size(const drivers::UpscalerSdks& p_upscalers, const RenderView& p_view, uint32_t p_width, uint32_t p_height, uint32_t& r_width, uint32_t& r_height)
 {
+    if (p_view.upscaler != drivers::Upscaler::OFF && p_upscalers.render_size(p_view.upscaler, p_view.upscale_quality, p_width, p_height, r_width, r_height)) return;
     const float scale = std::clamp(p_view.render_scale, RenderView::MIN_RENDER_SCALE, RenderView::MAX_RENDER_SCALE);
     r_width = std::max(1u, (uint32_t)std::lround((float)p_width * scale));
     r_height = std::max(1u, (uint32_t)std::lround((float)p_height * scale));
 }
 
-static bool _size_matches(const RenderView& p_view, uint32_t p_width, uint32_t p_height)
+static bool _size_matches(const drivers::UpscalerSdks& p_upscalers, const RenderView& p_view, uint32_t p_width, uint32_t p_height)
 {
     uint32_t w, h;
-    _internal_size(p_view, p_width, p_height, w, h);
+    _internal_size(p_upscalers, p_view, p_width, p_height, w, h);
     return p_width == p_view.output_width && p_height == p_view.output_height && w == p_view.width && h == p_view.height;
 }
 
@@ -292,9 +293,9 @@ Error Renderer::_view_set_size(RenderView& r_view, uint32_t p_width, uint32_t p_
     using enum Error;
 
     if (p_width == 0 || p_height == 0) return OK;
-    if (_size_matches(r_view, p_width, p_height)) return OK;
+    if (_size_matches(dd->cd->upscalers, r_view, p_width, p_height)) return OK;
     uint32_t w, h;
-    _internal_size(r_view, p_width, p_height, w, h);
+    _internal_size(dd->cd->upscalers, r_view, p_width, p_height, w, h);
     r_view.output_width = p_width;
     r_view.output_height = p_height;
     r_view.camera_cut_pending = true;
@@ -315,7 +316,7 @@ Error Renderer::_view_set_size(RenderView& r_view, uint32_t p_width, uint32_t p_
 Error Renderer::set_size(uint32_t p_width, uint32_t p_height)
 {
     if (p_width == 0 || p_height == 0) return Error::OK;
-    if (_size_matches(main_view, p_width, p_height)) return Error::OK;
+    if (_size_matches(dd->cd->upscalers, main_view, p_width, p_height)) return Error::OK;
     resize_epoch++;
     return _view_set_size(main_view, p_width, p_height);
 }
@@ -329,7 +330,7 @@ void Renderer::request_size(uint32_t p_width, uint32_t p_height)
 Error Renderer::apply_pending_size()
 {
     if (pending_width == 0 || pending_height == 0) return Error::OK;
-    if (_size_matches(main_view, pending_width, pending_height)) return Error::OK;
+    if (_size_matches(dd->cd->upscalers, main_view, pending_width, pending_height)) return Error::OK;
     return set_size(pending_width, pending_height);
 }
 
@@ -827,10 +828,24 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
         const float aspect = out_h ? (float)out_w / (float)out_h : 1.0f;
         frame.aspect = aspect;
         const mat4 prev_vp = frame.camera.curr_view_proj;
+        const vec2 prev_jitter = vec2(frame.camera.jitter.x, frame.camera.jitter.y);
 
-        frame.camera.curr_view_proj = camera.view_proj(aspect);
+        const bool upscale = r_view.upscaler != drivers::Upscaler::OFF && !r_view.dev && frame.lit && width > 0 && height > 0;
+        frame.upscaler = upscale ? r_view.upscaler : drivers::Upscaler::OFF;
+        frame.jitter_px = vec2(0.0f);
+        if (upscale) drivers::UpscalerSdks::jitter(r_view.jitter_index++, width, out_w, frame.jitter_px.x, frame.jitter_px.y);
+        const vec2 jitter_ndc = upscale ? frame.jitter_px * vec2(2.0f / (float)width, 2.0f / (float)height) : vec2(0.0f);
+        mat4 jitter_mtx(1.0f);
+        jitter_mtx[3][0] = jitter_ndc.x;
+        jitter_mtx[3][1] = jitter_ndc.y;
+        const float sdk_bias = r_view.upscaler == drivers::Upscaler::TAA ? 0.0f : -1.0f;
+        frame.mip_bias = upscale ? std::log2((float)width / (float)std::max(out_w, 1u)) + sdk_bias : 0.0f;
+        frame.upscale_reset = r_view.camera_cut_pending;
+        frame.fov_y = camera.fov_y;
+
+        frame.camera.curr_view_proj = jitter_mtx * camera.view_proj(aspect);
         frame.camera.prev_view_proj = r_view.camera_cut_pending ? frame.camera.curr_view_proj : prev_vp;
-        frame.camera.jitter = vec4(0.0f);
+        frame.camera.jitter = vec4(jitter_ndc, r_view.camera_cut_pending ? jitter_ndc : prev_jitter);
         frame.output_width = out_w;
         frame.output_height = out_h;
         frame.contrast = r_view.contrast;

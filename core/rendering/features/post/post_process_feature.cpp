@@ -1,4 +1,5 @@
 #include <core/rendering/features/post/post_process_feature.h>
+#include <core/rendering/features/post/upscale_feature.h>
 #include <core/rendering/frame_data.h>
 #include <core/io/embedded_resource.h>
 #include <algorithm>
@@ -64,11 +65,11 @@ void PostProcessFeature::_create_composite_pass()
             ci.fixed_height = ctx->frame->output_height;
         }
         b.create_image("DisplayColor", ci);
-        b.read_image("SceneColor", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        b.read_image(source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         b.write_image("DisplayColor", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     composite_pass.execute = [this](RenderGraph::CommandList& cl) {
-        auto* src = cl.graph->image("SceneColor");
+        auto* src = cl.graph->image(source);
         auto* out = cl.graph->image("DisplayColor");
         if (!src || !out) return;
 
@@ -225,6 +226,7 @@ void PostProcessFeature::build(RenderGraph& g)
             histogram_scale[slot] = ctx->frame->direct_light.light_scale;
         }
     }
+    source = g.image_resource(UpscaleFeature::OUTPUT) ? UpscaleFeature::OUTPUT : "SceneColor";
     g.add(&composite_pass);
 }
 

@@ -47,6 +47,10 @@ Error ContextDriverVulkan::_initialize_instance_extensions()
     _register_requested_instance_extension(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, false);
     _register_requested_instance_extension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME, false);
 
+    std::vector<std::string> sdk_extensions;
+    upscalers.instance_extensions(sdk_extensions);
+    for (const std::string& name : sdk_extensions) requested_instance_extensions.try_emplace(name, false);
+
     uint32_t instance_extension_count = 0;
     VkResult err = vkEnumerateInstanceExtensionProperties(nullptr, &instance_extension_count, nullptr);
 
@@ -236,6 +240,8 @@ Error ContextDriverVulkan::initialize()
     err = _initialize_vulkan_version();
     LUMEN_ERR_FAIL_COND_V(err != OK, err);
 
+    upscalers.load();
+
     err = _initialize_instance_extensions();
     LUMEN_ERR_FAIL_COND_V(err != OK, err);
 
@@ -277,6 +283,8 @@ void ContextDriverVulkan::shutdown()
         vkDestroySurfaceKHR(instance, surface.surface, nullptr);
         surface.surface = VK_NULL_HANDLE;
     }
+
+    upscalers.unload();
 
     if (instance) {
         vkDestroyInstance(instance, nullptr);

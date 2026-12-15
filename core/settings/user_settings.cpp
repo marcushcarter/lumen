@@ -38,6 +38,7 @@ int settings_get(const UserSettings& p_settings, SettingValue p_value)
     if (!s || s->kind == SettingKind::SLIDER) return raw;
     if (s->enabled && !s->enabled(p_settings)) return 0;
     if (s->available(p_settings, raw)) return raw;
+    if (s->available(p_settings, s->fallback)) return s->fallback;
     for (int i = 0; i < (int)s->levels.size(); ++i) {
         if (s->available(p_settings, i)) return i;
     }

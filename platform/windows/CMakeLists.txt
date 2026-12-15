@@ -11,6 +11,19 @@ function(lumen_common_target target)
     target_link_options(${target} PRIVATE /MANIFEST:NO)
 endfunction()
 
+file(GLOB LUMEN_UPSCALER_DLLS CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/thirdparty/streamline/bin/*.dll
+    ${CMAKE_SOURCE_DIR}/thirdparty/xess/bin/*.dll
+    ${CMAKE_SOURCE_DIR}/thirdparty/fidelityfx/bin/*.dll
+)
+
+function(lumen_copy_upscaler_dlls target)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LUMEN_UPSCALER_DLLS} $<TARGET_FILE_DIR:${target}>
+        VERBATIM
+    )
+endfunction()
+
 set(LUMEN_MAIN ${CMAKE_CURRENT_SOURCE_DIR}/lumen_main.cpp)
 set(LUMEN_WRAPPER ${CMAKE_CURRENT_SOURCE_DIR}/lumen_console_wrapper.cpp)
 
@@ -31,6 +44,7 @@ foreach(config ${CMAKE_CONFIGURATION_TYPES} ${CMAKE_BUILD_TYPE})
     set_target_properties(lumen_runtime PROPERTIES RUNTIME_OUTPUT_DIRECTORY_${config_upper} ${LUMEN_RUNTIME_DIR})
 endforeach()
 lumen_common_target(lumen_runtime)
+lumen_copy_upscaler_dlls(lumen_runtime)
 
 if(LUMEN_BUILD_EDITOR)
     file(WRITE ${LUMEN_RUNTIME_RC} "LUMEN_RUNTIME RCDATA \"${LUMEN_RUNTIME_EXE}\"\n")
@@ -47,6 +61,7 @@ if(LUMEN_BUILD_EDITOR)
     target_compile_definitions(lumen_engine PRIVATE LUMEN_EDITOR LUMEN_DEV_TOOLS)
     add_dependencies(lumen_engine lumen_runtime)
     lumen_common_target(lumen_engine)
+    lumen_copy_upscaler_dlls(lumen_engine)
 endif()
 
 if(LUMEN_BUILD_CONSOLE_WRAPPER)

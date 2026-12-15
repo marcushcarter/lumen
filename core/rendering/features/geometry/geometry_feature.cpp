@@ -1057,6 +1057,7 @@ void GeometryFeature::_create_material_resolve_pass()
             uint32_t sampler_index;
             uint32_t surface_slot;
             uint32_t emissive_slot;
+            float mip_scale;
         } pc;
         pc.camera_addr = camera->device_address;
         pc.geometry_addr = geometry->device_address;
@@ -1066,6 +1067,7 @@ void GeometryFeature::_create_material_resolve_pass()
         pc.shading_tiles_addr = tiles->device_address;
         pc.skin_cache_addr = skin_cache ? skin_headers[cl.graph->current_frame].device_address : 0;
         pc.terrain_addr = terrain ? terrain->device_address : 0;
+        pc.mip_scale = ctx->frame ? std::exp2(ctx->frame->mip_bias) : 1.0f;
         pc.vis_index = vis->bindless_sampled;
         pc.depth_index = depth ? depth->bindless_sampled : 0u;
         pc.normal_slot = normal->bindless_storage;

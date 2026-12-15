@@ -70,11 +70,12 @@ using SettingValue = int UserSettings::*;
 enum class SettingKind : uint8_t { CYCLE, TOGGLE, DROPDOWN, SLIDER };
 
 struct SettingsSupport {
+    bool fsr3 = false;
+    bool fsr4 = false;
     bool dlss = false;
     bool dlss_frame_gen = false;
     int dlss_max_generated_frames = 0;
     bool dlss_ray_reconstruction = false;
-    bool fsr = false;
     bool xess = false;
     bool hdr = false;
     bool reflex = false;
@@ -87,6 +88,7 @@ struct Setting {
     SettingValue value;
     bool (*enabled)(const UserSettings&) = nullptr;
     bool (*level_enabled)(const UserSettings&, int) = nullptr;
+    int fallback = 0;
 
     bool available(const UserSettings& p_settings, int p_level) const;
     int available_count(const UserSettings& p_settings) const;
@@ -103,7 +105,7 @@ struct Preset {
     std::vector<std::pair<SettingValue, int>> values;
 };
 
-enum UpscaleMode { UPSCALE_BILINEAR, UPSCALE_DLSS, UPSCALE_FSR, UPSCALE_XESS };
+enum UpscaleMode { UPSCALE_OFF, UPSCALE_FSR3, UPSCALE_FSR4, UPSCALE_DLSS4, UPSCALE_DLSS45, UPSCALE_XESS };
 
 extern SettingsSupport settings_support;
 extern std::vector<Preset> settings_presets;

@@ -21,6 +21,7 @@ struct PostProcessFeature : Feature
     static constexpr float EXPOSURE_MAX_EV = 4.0f;
 
     RenderGraph::Pass composite_pass;
+    const char* source = "SceneColor";
     RenderGraph::Pass histogram_pass;
     drivers::DeviceDriverVulkan::Pipeline composite_pipe;
     drivers::DeviceDriverVulkan::Pipeline histogram_pipe;

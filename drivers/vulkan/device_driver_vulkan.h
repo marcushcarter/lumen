@@ -45,15 +45,6 @@ struct DeviceDriverVulkan
             bool prefers_local_invocation_primitive_output = false;
         };
 
-        struct Upscaling {
-            bool dlss = false;
-            bool dlss_frame_gen = false;
-            uint32_t dlss_max_generated_frames = 0;
-            bool dlss_ray_reconstruction = false;
-            bool fsr = false;
-            bool xess = false;
-        };
-
         struct Presentation {
             bool hdr10 = false;
             bool low_latency = false;
@@ -61,7 +52,8 @@ struct DeviceDriverVulkan
 
         Subgroup subgroup;
         MeshShading mesh;
-        Upscaling upscaling;
+        UpscalerSupport upscaling;
+        bool compute_derivatives = false;
         Presentation presentation;
     };
 
@@ -87,6 +79,8 @@ struct DeviceDriverVulkan
     Capabilities capabilities;
     Functions functions;
     bool device_fault_enabled = false;
+    uint32_t sdk_graphics_queue_index = 0;
+    uint32_t sdk_compute_queue_index = 0;
 
     void _register_requested_device_extension(const std::string& p_extension_name, bool p_required);
     Error _initialize_device_extensions();

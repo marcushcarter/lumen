@@ -25,6 +25,9 @@ struct RenderView
     uint32_t output_width = 0;
     uint32_t output_height = 0;
     float render_scale = 1.0f;
+    drivers::Upscaler upscaler = drivers::Upscaler::OFF;
+    drivers::UpscaleQuality upscale_quality = drivers::UpscaleQuality::NATIVE_AA;
+    uint32_t jitter_index = 0;
 
     std::vector<drivers::DeviceDriverVulkan::Buffer> instance_buffers;
     std::vector<drivers::DeviceDriverVulkan::Buffer> candidate_buffers;

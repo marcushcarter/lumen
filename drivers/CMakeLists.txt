@@ -21,6 +21,7 @@ PUBLIC
     imgui
     IconFontCppHeaders
     toml
+    upscaler_sdks
     dwmapi
     comctl32
 )

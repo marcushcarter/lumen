@@ -38,6 +38,7 @@ enum class DebugViewOp : uint32_t {
     CLOUD_COVERAGE = 32,
     FOG_SCATTERING = 33,
     FOG_TRANSMITTANCE = 34,
+    TAA_HISTORY = 35,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -107,6 +108,7 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Scene Normal", &DV_CAT_BUFFERS, "G_Normal", DebugViewOp::WORLD_NORMAL, DebugViewInputs::SOURCE | DebugViewInputs::DEPTH },
     { nullptr, "Depth", &DV_CAT_BUFFERS, nullptr, DebugViewOp::DEPTH, DebugViewInputs::DEPTH },
     { nullptr, "Velocity", &DV_CAT_BUFFERS, "G_Motion", DebugViewOp::VELOCITY, DebugViewInputs::SOURCE },
+    { nullptr, "Disocclusion", &DV_CAT_BUFFERS, "UpscaledColor", DebugViewOp::TAA_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
 
     { nullptr, "Sun Shadow", &DV_CAT_SHADOWS, nullptr, DebugViewOp::SUN_SHADOW, DebugViewInputs::SHADOWS | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
     { nullptr, "Contact Shadow", &DV_CAT_SHADOWS, nullptr, DebugViewOp::CONTACT_SHADOW, DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },

@@ -21,5 +21,6 @@ const uint OP_GI_HISTORY = 15u;
 const uint OP_AO = 16u;
 const uint OP_ROUGHNESS = 17u;
 const uint OP_METALLIC = 18u;
+const uint OP_TAA_HISTORY = 35u;
 
 #endif

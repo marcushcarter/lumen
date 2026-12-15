@@ -7,6 +7,7 @@
 #include <editor/assets/import/icon_cooker.h>
 #include <editor/assets/import/splash_cooker.h>
 #include <drivers/windows/dialogs_win32.h>
+#include <drivers/upscalers/upscaler_sdks.h>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -135,6 +136,17 @@ Error ProjectExporter::run(const Project& p_project, const std::filesystem::path
     if (!write_file_atomic(exe, runtime.data, runtime.size)) {
         log_write("Export: couldn't write '%s'.", exe.string().c_str());
         return FAILED;
+    }
+
+    const std::filesystem::path bin_dir = Paths::executable_dir();
+    for (const wchar_t* dll : drivers::UPSCALER_DLLS) {
+        const std::filesystem::path src = bin_dir / dll;
+        if (!std::filesystem::exists(src, ec)) {
+            log_write("Export: '%s' is missing next to the editor, the game ships without it.", src.string().c_str());
+            continue;
+        }
+        std::filesystem::copy_file(src, out / dll, std::filesystem::copy_options::update_existing, ec);
+        if (ec) log_write("Export: couldn't copy '%s' (%s).", src.string().c_str(), ec.message().c_str());
     }
 
     const std::filesystem::path icon = out / Project::FILE_ICON;

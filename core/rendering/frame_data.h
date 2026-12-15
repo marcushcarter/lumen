@@ -122,6 +122,11 @@ struct FrameData
 
     uint32_t output_width = 0;
     uint32_t output_height = 0;
+    drivers::Upscaler upscaler = drivers::Upscaler::OFF;
+    vec2 jitter_px = vec2(0.0f);
+    float mip_bias = 0.0f;
+    float fov_y = 1.0f;
+    bool upscale_reset = true;
     float contrast = 1.0f;
     ShadowTuning shadow;
 

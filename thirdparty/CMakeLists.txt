@@ -66,3 +66,11 @@ add_library(ufbx STATIC ufbx/ufbx.c)
 set_source_files_properties(ufbx/ufbx.c PROPERTIES LANGUAGE CXX)
 target_include_directories(ufbx PUBLIC ufbx)
 target_compile_options(ufbx PRIVATE /TP /W1)
+
+add_library(upscaler_sdks INTERFACE)
+target_include_directories(upscaler_sdks SYSTEM INTERFACE
+    streamline/include
+    xess/include
+    fidelityfx/api/include
+    fidelityfx/upscalers/include
+)

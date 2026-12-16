@@ -1,5 +1,4 @@
 #include <core/rendering/features/lighting/gi_cache_feature.h>
-#include <core/rendering/features/lighting/trace_scene_feature.h>
 #include <core/rendering/features/lighting/sdf_feature.h>
 #include <core/rendering/features/lighting/sun_shadow_feature.h>
 #include <core/rendering/frame_data.h>
@@ -12,7 +11,6 @@ static constexpr VkPipelineStageFlags2 COMPUTE = VK_PIPELINE_STAGE_2_COMPUTE_SHA
 static constexpr VkAccessFlags2 STORAGE_RW = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
 static constexpr const char* CACHE_NAME = "GiCache";
 static constexpr const char* DEBUG_NAME = "GiCache_Debug";
-static constexpr const char* TRACE_BUFFERS[6] = { "TraceStaticNodes", "TraceStaticInstances", "TraceDynamicNodes", "TraceDynamicInstances", "ProxySkinned", "ProxyMaterials" };
 
 void GiCacheFeature::_create_passes()
 {
@@ -31,9 +29,7 @@ void GiCacheFeature::_create_passes()
     update_pass.never_cull = true;
     update_pass.setup = [](RenderGraph::Builder& b) {
         b.write_buffer(CACHE_NAME, COMPUTE, STORAGE_RW);
-        for (const char* name : TRACE_BUFFERS) {
-            if (b.graph->buffer_resource(name)) b.read_buffer(name, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        }
+        if (b.graph->buffer_resource("SurfaceMaterials")) b.read_buffer("SurfaceMaterials", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("DirectLight", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
@@ -55,17 +51,11 @@ void GiCacheFeature::_create_passes()
             VkDeviceAddress direct_light;
             VkDeviceAddress geometry;
             VkDeviceAddress terrain;
-            VkDeviceAddress static_nodes;
-            VkDeviceAddress static_instances;
-            VkDeviceAddress dynamic_nodes;
-            VkDeviceAddress dynamic_instances;
-            VkDeviceAddress skinned;
             VkDeviceAddress materials;
             VkDeviceAddress cache;
             VkDeviceAddress sdf;
             VkDeviceAddress shadows;
             uint32_t frame;
-            uint32_t counts;
             uint32_t period;
             uint32_t active_frames;
         } pc{};
@@ -79,22 +69,7 @@ void GiCacheFeature::_create_passes()
         pc.frame = frame;
         pc.period = UPDATE_PERIOD;
         pc.active_frames = (uint32_t)std::ceil(ACTIVE_SECONDS / frame_seconds);
-        auto* s_nodes = cl.graph->buffer("TraceStaticNodes");
-        auto* s_instances = cl.graph->buffer("TraceStaticInstances");
-        auto* d_nodes = cl.graph->buffer("TraceDynamicNodes");
-        auto* d_instances = cl.graph->buffer("TraceDynamicInstances");
-        if (trace && s_nodes && s_instances) {
-            pc.static_nodes = s_nodes->device_address;
-            pc.static_instances = s_instances->device_address;
-            pc.counts |= std::min(trace->static_count, 0xFFFFu);
-        }
-        if (trace && d_nodes && d_instances) {
-            pc.dynamic_nodes = d_nodes->device_address;
-            pc.dynamic_instances = d_instances->device_address;
-            pc.counts |= std::min(trace->dynamic_count, 0xFFFFu) << 16;
-            if (auto* skinned = cl.graph->buffer("ProxySkinned")) pc.skinned = skinned->device_address;
-        }
-        if (auto* materials = cl.graph->buffer("ProxyMaterials")) pc.materials = materials->device_address;
+        if (auto* materials = cl.graph->buffer("SurfaceMaterials")) pc.materials = materials->device_address;
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         cl.dd->command_bind_pipeline(cl.cmd, update_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);

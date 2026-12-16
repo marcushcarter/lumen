@@ -112,49 +112,6 @@ inline uint32_t instance_tint(const vec4& p_tint)
     return (uint32_t)c.x | ((uint32_t)c.y << 8) | ((uint32_t)c.z << 16) | ((uint32_t)c.w << 24);
 }
 
-struct TlasNode
-{
-    vec3 lo0;
-    uint32_t child0;
-    vec3 hi0;
-    uint32_t child1;
-    vec3 lo1;
-    uint32_t _pad0;
-    vec3 hi1;
-    uint32_t _pad1;
-};
-static_assert(sizeof(TlasNode) == 64, "TlasNode must match the GPU TLAS node");
-
-static constexpr uint32_t TLAS_LEAF_BIT = 0x80000000u;
-static constexpr uint32_t TLAS_GROUP_SIZE = 256u;
-static constexpr uint32_t TLAS_RADIX_BITS = 4u;
-static constexpr uint32_t TLAS_RADIX_BINS = 1u << TLAS_RADIX_BITS;
-static constexpr uint32_t TLAS_KEY_BITS = 32u;
-static constexpr uint32_t TLAS_HEADER_WORDS = 16u;
-static constexpr uint32_t TLAS_BOX_WORDS = 8u;
-
-inline uint32_t tlas_groups(uint32_t p_count) { return (p_count + TLAS_GROUP_SIZE - 1) / TLAS_GROUP_SIZE; }
-
-inline uint32_t tlas_scratch_words(uint32_t p_count)
-{
-    return TLAS_HEADER_WORDS + p_count * TLAS_BOX_WORDS + p_count * 4u + TLAS_RADIX_BINS * tlas_groups(p_count) + p_count * 2u + p_count;
-}
-
-struct TraceInstance
-{
-    vec4 world_to_local[3];
-    uint32_t mesh_id;
-    uint32_t slot_base;
-    uint32_t tint;
-    uint32_t skinned;
-    uint32_t proxy;
-    uint32_t _pad[3];
-};
-static_assert(sizeof(TraceInstance) == 80, "TraceInstance layout changed");
-
-static constexpr uint32_t TRACE_VIEW_PROXY = 1;
-static constexpr uint32_t TRACE_VIEW_SDF = 2;
-
 static constexpr uint32_t SDF_CLIPMAP_LEVELS = 8;
 static constexpr float SDF_MAX_DISTANCE = 2000.0f;
 static constexpr uint32_t SDF_CLIPMAP_RESOLUTION = 128;

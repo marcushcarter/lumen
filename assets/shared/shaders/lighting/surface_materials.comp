@@ -11,11 +11,11 @@ layout(set = 0, binding = 0) uniform texture2D u_textures[];
 #include "common/geometry.glsl"
 #include "common/color.glsl"
 
-layout(buffer_reference, scalar) writeonly buffer ProxyMaterialOut { uvec4 data[]; };
+layout(buffer_reference, scalar) writeonly buffer SurfaceMaterialOut { uvec4 data[]; };
 
 layout(push_constant) uniform Push {
     GeometryBuffer geometry;
-    ProxyMaterialOut out_materials;
+    SurfaceMaterialOut out_materials;
     uint count;
 } pc;
 

@@ -25,7 +25,8 @@ layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
 
 #include "lighting/ss_common.glsl"
 
-#include "lighting/proxy_trace.glsl"
+#include "common/geometry.glsl"
+#include "common/color.glsl"
 #include "lighting/terrain_trace.glsl"
 #include "lighting/sdf_trace.glsl"
 #include "lighting/sun_shadow.glsl"
@@ -35,17 +36,11 @@ layout(push_constant, scalar) uniform Push {
     DirectLightBuffer direct_light;
     GeometryBuffer geometry;
     TerrainBuffer terrain;
-    TlasNodeBuffer static_nodes;
-    TraceInstanceBuffer static_instances;
-    TlasNodeBuffer dynamic_nodes;
-    TraceInstanceBuffer dynamic_instances;
-    UintBuffer skinned;
     UintBuffer materials;
     GiCacheBuffer cache;
     SdfClipmapBuffer sdf;
     SunShadowBuffer shadows;
     uint frame;
-    uint counts;
     uint period;
     uint active_frames;
 } pc;

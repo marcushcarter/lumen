@@ -10,6 +10,7 @@
 #include <memory>
 #include <cctype>
 #include <cstring>
+#include <string_view>
 
 namespace lumen::drivers {
 
@@ -243,12 +244,40 @@ void DeviceDriverVulkan::_check_mesh_shading_capabilities()
     mesh.prefers_local_invocation_primitive_output = mesh_properties.prefersLocalInvocationPrimitiveOutput == VK_TRUE;
 }
 
+void DeviceDriverVulkan::_check_ray_tracing_capabilities()
+{
+    capabilities.hwrt = false;
+
+    uint32_t count = 0;
+    if (vkEnumerateDeviceExtensionProperties(physical_device, nullptr, &count, nullptr) != VK_SUCCESS || count == 0) return;
+    std::vector<VkExtensionProperties> extensions(count);
+    if (vkEnumerateDeviceExtensionProperties(physical_device, nullptr, &count, extensions.data()) != VK_SUCCESS) return;
+    bool acceleration_structure = false, ray_query = false, deferred = false;
+    for (const VkExtensionProperties& e : extensions) {
+        const std::string_view name(e.extensionName);
+        acceleration_structure |= name == VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME;
+        ray_query |= name == VK_KHR_RAY_QUERY_EXTENSION_NAME;
+        deferred |= name == VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME;
+    }
+    if (!acceleration_structure || !ray_query || !deferred) return;
+
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR as_features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+    VkPhysicalDeviceRayQueryFeaturesKHR rq_features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+    as_features.pNext = &rq_features;
+    VkPhysicalDeviceFeatures2 features2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+    features2.pNext = &as_features;
+    vkGetPhysicalDeviceFeatures2(physical_device, &features2);
+    capabilities.hwrt = as_features.accelerationStructure == VK_TRUE && rq_features.rayQuery == VK_TRUE;
+}
+
 Error DeviceDriverVulkan::_check_device_capabilities()
 {
     using enum Error;
 
     _check_subgroup_capabilities();
     _check_mesh_shading_capabilities();
+    _check_ray_tracing_capabilities();
+    log_write("Vulkan: hardware ray tracing %s", capabilities.hwrt ? "supported" : "not supported");
     capabilities.presentation.low_latency = enabled_device_extension_names.contains(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
 
     // log_write("Subgroup size %u (%u-%u), mesh shading: %s",

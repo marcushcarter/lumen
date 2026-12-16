@@ -1,6 +1,7 @@
 #include <core/rendering/features/lighting/sdf_feature.h>
 #include <core/rendering/frame_data.h>
 #include <core/rendering/resources/geometry_pool.h>
+#include <core/rendering/resources/material_cache.h>
 #include <algorithm>
 #include <cmath>
 
@@ -104,9 +105,8 @@ void SdfFeature::_gather_instances()
     const uint32_t count = std::min({ f.static_insts.count(), (uint32_t)f.static_insts.transforms.size(), (uint32_t)f.static_insts.bounds_min.size(), (uint32_t)f.static_insts.bounds_max.size() });
     for (uint32_t i = 0; i < count; i++) {
         const Instance& inst = f.static_insts.instances[i];
-        const GeometryPool::ProxyInfo* info = ctx->geometry->proxy_info(inst.mesh_id);
         const LMesh* mesh = ctx->geometry->get(inst.mesh_id);
-        if (!info || !mesh || !info->sdf || info->skinned || mesh->proxy == GeometryPool::PROXY_NONE) continue;
+        if (!mesh || mesh->sdf == GeometryPool::SDF_NONE) continue;
         const mat4& m = f.static_insts.transforms[i].curr_mtx;
         const float scale = std::min({ glm::length(vec3(m[0])), glm::length(vec3(m[1])), glm::length(vec3(m[2])) });
         if (!(scale > 0.0f)) continue;
@@ -116,7 +116,7 @@ void SdfFeature::_gather_instances()
         s.scale = scale;
         s.box_min = f.static_insts.bounds_min[i];
         s.box_max = f.static_insts.bounds_max[i];
-        s.sdf = mesh->proxy + info->sdf;
+        s.sdf = mesh->sdf;
         s.slot_base = inst.slot_base;
         s.tint = inst.tint;
         s.slot_count = mesh->slot_count;
@@ -215,6 +215,31 @@ Error SdfFeature::create_resources()
     sci.name = "sdf_clipmap_sampler";
     sampler = ctx->dd->sampler_create(sci);
 
+    material_pass.name = "SurfaceMaterials";
+    material_pass.category = PASS_CATEGORY_GI;
+    material_pass.setup = [this](RenderGraph::Builder& b) {
+        drivers::DeviceDriverVulkan::BufferCreateInfo ci{};
+        ci.size = (VkDeviceSize)std::max(material_count, 1u) * 4 * sizeof(uint32_t);
+        ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        ci.device_local = true;
+        b.create_buffer(MATERIALS_NAME, ci);
+        b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+        b.write_buffer(MATERIALS_NAME, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    };
+    material_pass.execute = [this](RenderGraph::CommandList& cl) {
+        struct Push {
+            VkDeviceAddress geometry;
+            VkDeviceAddress out_materials;
+            uint32_t count;
+        } pc{};
+        pc.geometry = cl.graph->buffer("Geometry")->device_address;
+        pc.out_materials = cl.graph->buffer(MATERIALS_NAME)->device_address;
+        pc.count = material_count;
+        cl.dd->command_bind_pipeline(cl.cmd, material_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("Surface materials", (material_count + MATERIAL_GROUP - 1) / MATERIAL_GROUP);
+    };
+
     update_pass.name = "SdfClipmapUpdate";
     update_pass.category = PASS_CATEGORY_GI;
     update_pass.never_cull = true;
@@ -232,7 +257,6 @@ Error SdfFeature::create_resources()
         if (upload_instances) b.write_buffer(INSTANCES_NAME, COMPUTE_TRANSFER, READ_UPLOAD);
         else b.read_buffer(INSTANCES_NAME, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
-        if (b.graph->buffer_resource("ProxyMaterials")) b.read_buffer("ProxyMaterials", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         uint32_t written = 0;
         for (const Box& box : boxes) written |= 1u << box.level;
         for (uint32_t l = 0; l < SDF_CLIPMAP_LEVELS; l++) {
@@ -261,7 +285,6 @@ Error SdfFeature::create_resources()
             VkDeviceAddress geometry;
             VkDeviceAddress instances;
             VkDeviceAddress list;
-            VkDeviceAddress materials;
             int32_t box_min[3];
             uint32_t list_first;
             uint32_t box_size[3];
@@ -276,7 +299,6 @@ Error SdfFeature::create_resources()
         pc.geometry = geometry->device_address;
         pc.instances = instance_buffer->device_address;
         pc.list = list_buffer->device_address;
-        if (auto* materials = cl.graph->buffer("ProxyMaterials")) pc.materials = materials->device_address;
         pc.resolution = SDF_CLIPMAP_RESOLUTION;
         cl.dd->command_bind_pipeline(cl.cmd, update_pipe);
         for (const Box& box : boxes) {
@@ -300,6 +322,7 @@ Error SdfFeature::create_resources()
 Error SdfFeature::create_pipelines()
 {
     update_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SDF_CLIPMAP_UPDATE_COMP", "lighting/sdf_clipmap_update.comp");
+    material_pipe = _compute_pipeline(L"SHADERS_LIGHTING_SURFACE_MATERIALS_COMP", "lighting/surface_materials.comp");
     return Error::OK;
 }
 
@@ -307,6 +330,8 @@ void SdfFeature::destroy_resources()
 {
     if (update_pipe.pipeline) ctx->dd->pipeline_free(update_pipe);
     update_pipe = {};
+    if (material_pipe.pipeline) ctx->dd->pipeline_free(material_pipe);
+    material_pipe = {};
     for (uint32_t l = 0; l < SDF_CLIPMAP_LEVELS; l++) {
         if (distance[l].image) ctx->dd->image_free(distance[l]);
         if (material[l].image) ctx->dd->image_free(material[l]);
@@ -327,8 +352,7 @@ void SdfFeature::build(RenderGraph& g)
 {
     active = false;
     const FrameData* f = ctx->frame;
-    const bool view = f && f->trace_view == TRACE_VIEW_SDF;
-    if (!enabled || !f || f->dev || !(view || (f->lit && !f->ray_tracing)) || !update_pipe.pipeline || !ctx->geometry || !sampler.sampler) {
+    if (!enabled || !f || f->dev || !f->lit || f->ray_tracing || !update_pipe.pipeline || !ctx->geometry || !sampler.sampler) {
         _invalidate();
         return;
     }
@@ -356,6 +380,8 @@ void SdfFeature::build(RenderGraph& g)
     }
     g.import_buffer(INSTANCES_NAME, &instances, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
     g.add(&update_pass);
+    material_count = ctx->materials ? (uint32_t)ctx->materials->materials.size() : 0u;
+    if (material_count) g.add(&material_pass);
     active = true;
 }
 

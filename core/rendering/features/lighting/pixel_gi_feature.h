@@ -6,7 +6,6 @@
 
 namespace lumen {
 
-struct TraceSceneFeature;
 struct GiCacheFeature;
 
 struct PixelGIFeature : Feature
@@ -29,7 +28,6 @@ struct PixelGIFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline filter_pipe;
     drivers::DeviceDriverVulkan::Image history[2];
     drivers::DeviceDriverVulkan::Image position[2];
-    const TraceSceneFeature* trace = nullptr;
     const GiCacheFeature* cache = nullptr;
     drivers::DeviceDriverVulkan::Buffer tiles;
     uint32_t tiles_x = 0;

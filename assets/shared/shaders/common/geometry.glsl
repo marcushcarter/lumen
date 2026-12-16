@@ -34,10 +34,10 @@ struct Mesh {
     vec3 pos_min, pos_extent;
     vec2 uv_min, uv_extent;
     vec4 bounds_sphere;
-    uint proxy;
+    uint sdf;
 };
 
-const uint PROXY_NONE = 0xFFFFFFFFu;
+const uint SDF_NONE = 0xFFFFFFFFu;
 
 struct Node {
     vec4 cull_sphere;
@@ -111,7 +111,7 @@ layout(buffer_reference, scalar) readonly buffer GeometryBuffer {
     StreamRequestBuffer stream_requests;
     uint stream_frame;
     uint stream_request_capacity;
-    UintBuffer proxies;
+    UintBuffer sdfs;
 };
 
 void cluster_box(GeometryBuffer p_geometry, Mesh p_mesh, uint p_cluster, out vec3 r_min, out vec3 r_extent) {

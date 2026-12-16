@@ -79,6 +79,7 @@ struct SettingsSupport {
     bool xess = false;
     bool hdr = false;
     bool reflex = false;
+    bool ray_tracing = false;
 };
 
 struct Setting {

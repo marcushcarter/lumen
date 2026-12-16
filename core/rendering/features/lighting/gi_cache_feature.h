@@ -5,7 +5,6 @@
 
 namespace lumen {
 
-struct TraceSceneFeature;
 
 struct GiCacheFeature : Feature
 {
@@ -27,7 +26,6 @@ struct GiCacheFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline resolve_pipe;
     drivers::DeviceDriverVulkan::Pipeline debug_pipe;
     drivers::DeviceDriverVulkan::Buffer cache;
-    const TraceSceneFeature* trace = nullptr;
     std::chrono::steady_clock::time_point frame_clock;
     float frame_seconds = 1.0f / 60.0f;
     bool frame_clock_valid = false;

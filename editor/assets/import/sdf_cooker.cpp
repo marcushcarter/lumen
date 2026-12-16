@@ -68,7 +68,7 @@ bool _cancelled(const ImportStep* p_step)
 
 }
 
-std::vector<uint32_t> SdfCooker::bake(const std::vector<vec3>& p_positions, const std::vector<uint32_t>& p_vertex_slots, const std::vector<uint32_t>& p_indices, const ImportStep* p_step, Stats& r_stats, Field* r_field)
+std::vector<uint32_t> SdfCooker::bake(const std::vector<vec3>& p_positions, const std::vector<uint32_t>& p_vertex_slots, const std::vector<uint32_t>& p_indices, const ImportStep* p_step, Stats& r_stats)
 {
     r_stats = {};
     const size_t index_count = p_indices.size() - p_indices.size() % 3;
@@ -246,11 +246,6 @@ std::vector<uint32_t> SdfCooker::bake(const std::vector<vec3>& p_positions, cons
         }
         _report(p_step, SHARE_RASTER + (SHARE_SWEEP - SHARE_RASTER) * (float)(s + 1) / (float)sweeps);
     }
-    if (r_field) {
-        r_field->closest = std::move(closest);
-        r_field->face_normal.resize(total);
-        for (size_t i = 0; i < total; i++) r_field->face_normal[i] = glm::normalize(tris[tri_of[i]].n);
-    }
     std::vector<vec3>().swap(closest);
     std::vector<uint32_t>().swap(tri_of);
 
@@ -333,13 +328,6 @@ std::vector<uint32_t> SdfCooker::bake(const std::vector<vec3>& p_positions, cons
     std::memcpy(words.data(), &header, sizeof(header));
     _report(p_step, 1.0f);
 
-    if (r_field) {
-        r_field->dims = dims;
-        r_field->origin = origin;
-        r_field->voxel = voxel;
-        r_field->dist = std::move(dist);
-        r_field->slots = std::move(slots);
-    }
     r_stats.voxel = voxel;
     r_stats.dims = dims;
     r_stats.words = (uint32_t)words.size();

@@ -60,6 +60,7 @@ std::vector<SettingsTab> settings_tabs = {
     } },
     { "Graphics", {
         { "Preset", SettingKind::DROPDOWN, _preset_levels(), &UserSettings::preset },
+        { "Ray Tracing", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::ray_tracing, [](const UserSettings&) { return settings_support.ray_tracing; } },
         { "Model Quality", SettingKind::CYCLE, { "Low", "Medium", "High", "Ultra", "Cinematic" }, &UserSettings::model_quality },
         // { "Texture Quality", SettingKind::CYCLE, { "Low", "Medium", "High", "Ultra", "Cinematic" }, &UserSettings::texture_quality },
         { "Shadow Quality", SettingKind::CYCLE, { "Low", "Medium", "High", "Ultra", "Cinematic" }, &UserSettings::shadow_quality },

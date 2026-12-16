@@ -20,7 +20,8 @@ layout(set = 0, binding = 2) uniform sampler u_samplers[];
 layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
 
 #include "lighting/ss_common.glsl"
-#include "lighting/proxy_trace.glsl"
+#include "common/geometry.glsl"
+#include "common/color.glsl"
 #include "lighting/terrain_trace.glsl"
 #include "lighting/sun_shadow.glsl"
 #include "lighting/sdf_trace.glsl"
@@ -32,11 +33,6 @@ layout(push_constant, scalar) uniform Push {
     DirectLightBuffer direct_light;
     GeometryBuffer geometry;
     TerrainBuffer terrain;
-    TlasNodeBuffer static_nodes;
-    TraceInstanceBuffer static_instances;
-    TlasNodeBuffer dynamic_nodes;
-    TraceInstanceBuffer dynamic_instances;
-    UintBuffer skinned;
     UintBuffer materials;
     SunShadowBuffer shadows;
     SdfClipmapBuffer sdf;
@@ -46,7 +42,6 @@ layout(push_constant, scalar) uniform Push {
     uint motion_sampler;
     uint out_normal;
     uint frame;
-    uint counts;
 } pc;
 
 const uint STEPS = 24u;
@@ -61,14 +56,13 @@ const float GRAZING_COS_MIN = 0.05;
 const float GRAZING_T_MAX = 0.25;
 const float EDGE_FADE = 0.2;
 const uint RAYS = 1u;
-const bool PROXY_BLACK = false;
 const vec3 PATH_SCREEN = vec3(0.0, 1.0, 0.0);
 const vec3 PATH_BLEND = vec3(1.0, 1.0, 0.0);
-const vec3 PATH_PROXY = vec3(1.0, 0.0, 0.0);
+const vec3 PATH_WORLD = vec3(1.0, 0.0, 0.0);
 const vec3 PATH_OCCLUDER = vec3(0.0, 0.3, 1.0);
 const vec3 PATH_MISS = vec3(1.0, 0.0, 1.0);
-const float PROXY_START_MIN = 0.05;
-const float PROXY_START_SCALE = 0.002;
+const float WORLD_START_MIN = 0.05;
+const float WORLD_START_SCALE = 0.002;
 const float VERIFY_TOLERANCE_MIN = 0.15;
 const float VERIFY_TOLERANCE_SCALE = 0.05;
 const float FACING_MIN = 0.05;
@@ -77,9 +71,9 @@ const float TOWARD_CAMERA_START = 0.0;
 const float TOWARD_CAMERA_END = 0.35;
 const float RADIANCE_MAX = 32.0;
 const float MISS_DISTANCE = 1000.0;
-const float PROXY_FAR = 100.0;
-const float PROXY_BACKOFF_MIN = 0.25;
-const float PROXY_BACKOFF_SCALE = 0.15;
+const float WORLD_FAR = 100.0;
+const float WORLD_BACKOFF_MIN = 0.25;
+const float WORLD_BACKOFF_SCALE = 0.15;
 const float TERRAIN_ALBEDO = 0.4;
 const float AMBIENT_SKY = 0.5;
 const float BOUNCE_ALBEDO_MAX = 0.9;
@@ -93,19 +87,16 @@ uint g_color_index;
 uint g_motion_index;
 uint g_sampler_index;
 ivec2 g_full;
-ProxyScene g_scene;
 bool g_sdf;
 bool g_path_debug;
 uint g_frame;
-uint g_static_count;
-uint g_dynamic_count;
 uint g_out_slot;
 uint g_normal_index;
 float g_min_t = 0.0;
 uint g_visit = 0u;
 
-bool proxy_on() {
-    return g_sdf || g_static_count + g_dynamic_count != 0u || any(notEqual(uvec2(pc.terrain), uvec2(0u)));
+bool world_on() {
+    return g_sdf || any(notEqual(uvec2(pc.terrain), uvec2(0u)));
 }
 
 bool cache_on() {
@@ -122,12 +113,10 @@ struct WorldSurface {
 
 bool world_surface(vec3 p_o, vec3 p_d, float p_max, out WorldSurface r_s) {
     r_s = WorldSurface(vec3(0.0), vec3(0.0, 1.0, 0.0), vec3(0.0), vec3(0.0), p_max);
-    ProxyHit hit;
     float sdf_t = p_max;
     uint sdf_level_hit = 0u;
     const bool sdf = g_sdf && sdf_trace(pc.sdf, p_o, p_d, sdf_voxel_at(pc.sdf, p_o) * SDF_BIAS_VOXELS, p_max, sdf_t, sdf_level_hit);
-    const bool proxy = !g_sdf && g_static_count + g_dynamic_count != 0u && proxy_trace(g_scene, p_o, p_d, p_max, false, hit);
-    const float limit = proxy ? hit.t : (sdf ? sdf_t : p_max);
+    const float limit = sdf ? sdf_t : p_max;
     vec3 base;
     float metallic = 0.0;
     float terrain_t;
@@ -144,14 +133,6 @@ bool world_surface(vec3 p_o, vec3 p_d, float p_max, out WorldSurface r_s) {
         base = ss.base;
         metallic = ss.metallic;
         r_s.emissive = ss.emissive;
-    } else if (proxy) {
-        const ProxySurface ps = proxy_surface(g_scene, p_o, p_d, hit);
-        r_s.t = hit.t;
-        r_s.position = ps.position;
-        r_s.normal = ps.normal;
-        base = ps.base;
-        metallic = ps.metallic;
-        r_s.emissive = ps.emissive;
     } else {
         return false;
     }
@@ -184,24 +165,23 @@ bool world_hit(vec3 p_o, vec3 p_d, float p_max, out vec3 r_radiance, out float r
     const bool hit = world_surface(p_o, p_d, p_max, s);
     r_t = s.t;
     if (!hit) return false;
-    if (PROXY_BLACK && !g_sdf) return true;
     r_radiance = s.emissive * pc.direct_light.light_scale + hit_indirect(s) + surface_sun(s);
     return true;
 }
 
 vec4 world_fallback(vec3 p_pos, vec3 p_origin, vec3 p_dir, float p_free_t, vec3 p_sky) {
-    if (!proxy_on()) return vec4(p_sky, MISS_DISTANCE);
-    const vec3 start = p_origin + p_dir * max(p_free_t - max(PROXY_BACKOFF_MIN, p_free_t * PROXY_BACKOFF_SCALE), g_min_t);
+    if (!world_on()) return vec4(p_sky, MISS_DISTANCE);
+    const vec3 start = p_origin + p_dir * max(p_free_t - max(WORLD_BACKOFF_MIN, p_free_t * WORLD_BACKOFF_SCALE), g_min_t);
     vec3 radiance;
     float t;
-    if (!world_hit(start, p_dir, PROXY_FAR, radiance, t)) return vec4(p_sky, MISS_DISTANCE);
+    if (!world_hit(start, p_dir, WORLD_FAR, radiance, t)) return vec4(p_sky, MISS_DISTANCE);
     return vec4(ss_clamp_luminance(radiance, RADIANCE_MAX), min(distance(p_pos, start + p_dir * t), MISS_DISTANCE));
 }
 
 bool world_occluder(vec3 p_pos, vec3 p_origin, vec3 p_dir, float p_ss_t, out vec4 r_result) {
     r_result = vec4(0.0);
-    if (!proxy_on()) return false;
-    const float start_t = max(PROXY_START_MIN + p_ss_t * PROXY_START_SCALE, g_min_t);
+    if (!world_on()) return false;
+    const float start_t = max(WORLD_START_MIN + p_ss_t * WORLD_START_SCALE, g_min_t);
     const float sdf_tolerance = g_sdf ? sdf_voxel_at(pc.sdf, p_origin + p_dir * p_ss_t) * VERIFY_SDF_VOXELS : 0.0;
     const float end_t = p_ss_t - max(max(VERIFY_TOLERANCE_MIN, p_ss_t * VERIFY_TOLERANCE_SCALE), sdf_tolerance);
     if (end_t <= start_t) return false;
@@ -223,7 +203,7 @@ vec4 path_tag(vec4 p_result, vec3 p_color) {
 
 vec4 fallback_tagged(vec3 p_pos, vec3 p_origin, vec3 p_dir, float p_free_t, vec3 p_sky) {
     const vec4 w = world_fallback(p_pos, p_origin, p_dir, p_free_t, p_sky);
-    return path_tag(w, w.a < MISS_DISTANCE ? PATH_PROXY : PATH_MISS);
+    return path_tag(w, w.a < MISS_DISTANCE ? PATH_WORLD : PATH_MISS);
 }
 
 vec4 trace_sample(ivec2 p_h, uint p_s, vec3 p_pos, vec3 p_n, vec3 p_v, float p_roughness, float p_depth) {
@@ -244,7 +224,7 @@ vec4 trace_sample(ivec2 p_h, uint p_s, vec3 p_pos, vec3 p_n, vec3 p_v, float p_r
     bool clear;
     const int result = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, g_depth_index, g_full, origin, dir, range, STEPS, STEP_EXPONENT, THICKNESS, jitter, uv, free_t, clear);
     const vec3 sky = sky_fallback(dir);
-    if (result != SS_TRACE_HIT || (!clear && !proxy_on()) || g_color_index == SLOT16_NONE || !ss_inside(uv, g_full)) return fallback_tagged(p_pos, world_origin, dir, free_t, sky);
+    if (result != SS_TRACE_HIT || (!clear && !world_on()) || g_color_index == SLOT16_NONE || !ss_inside(uv, g_full)) return fallback_tagged(p_pos, world_origin, dir, free_t, sky);
     const ivec2 hp = min(ivec2(uv * vec2(g_full)), g_full - 1);
     const vec2 prev_uv = uv - texelFetch(u_textures[g_motion_index], hp, 0).rg;
     const vec4 prev_color = ss_inside(prev_uv, g_full) ? textureLod(sampler2D(u_textures[nonuniformEXT(g_color_index)], u_samplers[g_sampler_index]), prev_uv, 0.0) : vec4(0.0, 0.0, 0.0, -1.0);
@@ -268,8 +248,6 @@ vec4 trace_sample(ivec2 p_h, uint p_s, vec3 p_pos, vec3 p_n, vec3 p_v, float p_r
 void main() {
     g_path_debug = (pc.frame >> 31u) != 0u;
     g_frame = pc.frame & 0x7FFFFFFFu;
-    g_static_count = pc.counts & 0xFFFFu;
-    g_dynamic_count = pc.counts >> 16u;
     g_out_slot = pc.out_normal & 0xFFFFu;
     g_normal_index = pc.out_normal >> 16u;
     g_guide_index = pc.guide_depth & 0xFFFFu;
@@ -298,11 +276,6 @@ void main() {
         imageStore(u_storage_rgba16f[g_out_slot], o, vec4(0.0, 0.0, 0.0, skip ? SS_SKIPPED : SS_EMPTY));
     }
     g_sdf = sdf_on(pc.sdf);
-    g_scene.geometry = pc.geometry;
-    g_scene.skinned = pc.skinned;
-    g_scene.materials = pc.materials;
-    g_scene.tlas[0] = ProxyTlas(pc.static_nodes, pc.static_instances, g_static_count);
-    g_scene.tlas[1] = ProxyTlas(pc.dynamic_nodes, pc.dynamic_instances, g_dynamic_count);
     const vec4 guide = texelFetch(u_textures[g_guide_index], h, 0);
     if (guide.x == SS_DEPTH_SKY) {
         imageStore(u_storage_rgba16f[g_out_slot], h, vec4(0.0, 0.0, 0.0, SS_SKIPPED));

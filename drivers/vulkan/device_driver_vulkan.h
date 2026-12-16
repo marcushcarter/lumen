@@ -54,6 +54,7 @@ struct DeviceDriverVulkan
         MeshShading mesh;
         UpscalerSupport upscaling;
         bool compute_derivatives = false;
+        bool hwrt = false;
         Presentation presentation;
     };
 
@@ -93,6 +94,7 @@ struct DeviceDriverVulkan
 
     void _check_subgroup_capabilities();
     void _check_mesh_shading_capabilities();
+    void _check_ray_tracing_capabilities();
     Error initialize(ContextDriverVulkan& r_cd, uint32_t p_device_index, uint32_t p_frame_count);
     void shutdown();
     Error device_wait_idle();

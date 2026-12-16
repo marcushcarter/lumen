@@ -33,17 +33,7 @@ struct SdfCooker
         uint32_t words = 0;
     };
 
-    struct Field {
-        uvec3 dims = uvec3(0);
-        vec3 origin = vec3(0.0f);
-        float voxel = 0.0f;
-        std::vector<float> dist;
-        std::vector<vec3> closest;
-        std::vector<vec3> face_normal;
-        std::vector<uint16_t> slots;
-    };
-
-    static std::vector<uint32_t> bake(const std::vector<vec3>& p_positions, const std::vector<uint32_t>& p_vertex_slots, const std::vector<uint32_t>& p_indices, const ImportStep* p_step, Stats& r_stats, Field* r_field = nullptr);
+    static std::vector<uint32_t> bake(const std::vector<vec3>& p_positions, const std::vector<uint32_t>& p_vertex_slots, const std::vector<uint32_t>& p_indices, const ImportStep* p_step, Stats& r_stats);
 };
 
 }

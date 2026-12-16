@@ -2,7 +2,7 @@
 #include <editor/application/editor_context.h>
 #include <editor/assets/import/asset_import_tracker.h>
 #include <editor/assets/import/skeleton_cooker.h>
-#include <editor/assets/import/proxy_cooker.h>
+#include <editor/assets/import/sdf_cooker.h>
 #include <core/io/file_io.h>
 #include <core/assets/asset_common.h>
 #include <core/assets/lmesh.h>
@@ -558,33 +558,25 @@ Error MeshCooker::cook_scene(const Job& p_job, const aiScene* p_scene)
 
     const bool skinned = !src.skin_vertices.empty();
 
-    std::vector<uint32_t> proxy;
-    {
-        ProxyCooker::Source ps;
-        ps.positions.resize(src.vertices.size());
-        ps.normals.resize(src.vertices.size());
-        ps.vertex_slots.resize(src.vertices.size(), 0u);
+    std::vector<uint32_t> sdf;
+    if (!skinned && src.bounds_sphere.w >= SDF_MIN_RADIUS) {
+        std::vector<vec3> positions(src.vertices.size());
+        std::vector<uint32_t> slots(src.vertices.size(), 0u);
         for (size_t i = 0; i < src.vertices.size(); i++) {
-            ps.positions[i] = src.pos_min + (vec3(src.vertices[i].position) / 65535.0f) * src.pos_extent;
-            ps.normals[i] = src.vertices[i].normal;
-            if (i < src.vertex_slots.size()) ps.vertex_slots[i] = src.vertex_slots[i];
+            positions[i] = src.pos_min + (vec3(src.vertices[i].position) / 65535.0f) * src.pos_extent;
+            if (i < src.vertex_slots.size()) slots[i] = src.vertex_slots[i];
         }
+        std::vector<uint32_t> indices;
         for (const Cluster& c : src.clusters) {
             if (c.self_group != CLUSTER_GROUP_NONE) continue;
-            ps.indices.insert(ps.indices.end(), src.indices.begin() + c.index_base, src.indices.begin() + c.index_base + c.index_count);
+            indices.insert(indices.end(), src.indices.begin() + c.index_base, src.indices.begin() + c.index_base + c.index_count);
         }
-        ps.radius = src.bounds_sphere.w;
-        if (src.skin_vertices.size() == src.vertices.size()) ps.skin = src.skin_vertices;
-        ProxyCooker::Stats stats;
-        const ImportStep proxy_step = step.sub(BUILD_END, PROXY_END);
-        proxy = ProxyCooker::cook(ps, &proxy_step, stats);
+        SdfCooker::Stats stats;
+        const ImportStep sdf_step = step.sub(BUILD_END, SDF_END);
+        sdf = SdfCooker::bake(positions, slots, indices, &sdf_step, stats);
         if (step.cancelled()) return CANCELED;
-        if (proxy.empty()) log_write("MeshCooker: %s: no proxy (source tris=%u)", p_job.source.string().c_str(), stats.source_tris);
-        else log_write("MeshCooker: %s: proxy tris=%u/%u lod=%u verts=%u nodes=%u depth=%u interior=%u error=%.4f", p_job.source.string().c_str(), stats.tris, stats.source_tris, stats.lod_tris, stats.vertices, stats.nodes, stats.depth, stats.interior, stats.error);
-        if (!proxy.empty()) {
-            if (stats.sdf_words) log_write("MeshCooker: %s: sdf voxel=%.3f dims=%ux%ux%u words=%u remesh tris=%u", p_job.source.string().c_str(), stats.sdf_voxel, stats.sdf_dims.x, stats.sdf_dims.y, stats.sdf_dims.z, stats.sdf_words, stats.remesh_tris);
-            else if (!skinned) log_write("MeshCooker: %s: no sdf", p_job.source.string().c_str());
-        }
+        if (sdf.empty()) log_write("MeshCooker: %s: no sdf", p_job.source.string().c_str());
+        else log_write("MeshCooker: %s: sdf voxel=%.3f dims=%ux%ux%u words=%u", p_job.source.string().c_str(), stats.voxel, stats.dims.x, stats.dims.y, stats.dims.z, stats.words);
     }
 
     LMeshSource out;
@@ -617,7 +609,7 @@ Error MeshCooker::cook_scene(const Job& p_job, const aiScene* p_scene)
         return FAILED;
     }
     data.collision = p_job.collision;
-    data.proxy = std::move(proxy);
+    data.sdf = std::move(sdf);
     if (skinned && p_job.skeleton_data) {
         LSkeleton skeleton = *p_job.skeleton_data;
         skeleton.guid = p_job.guid;

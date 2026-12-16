@@ -3,7 +3,6 @@
 #include <core/rendering/features/lighting/sdf_feature.h>
 #include <core/rendering/frame_data.h>
 #include <core/rendering/features/lighting/sun_shadow_feature.h>
-#include <core/rendering/features/lighting/trace_scene_feature.h>
 #include <algorithm>
 
 namespace lumen {
@@ -98,9 +97,7 @@ void ScreenSpaceFeature::_create_passes()
         b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("DirectLight", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
-        for (const char* name : { "TraceStaticNodes", "TraceStaticInstances", "TraceDynamicNodes", "TraceDynamicInstances", "ProxySkinned", "ProxyMaterials" }) {
-            if (b.graph->buffer_resource(name)) b.read_buffer(name, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        }
+        if (b.graph->buffer_resource("SurfaceMaterials")) b.read_buffer("SurfaceMaterials", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         if (b.graph->buffer_resource("Terrain") && b.graph->buffer_resource("TerrainHeights")) {
             b.read_buffer("Terrain", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
             b.read_buffer("TerrainHeights", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
@@ -127,11 +124,6 @@ void ScreenSpaceFeature::_create_passes()
             VkDeviceAddress light;
             VkDeviceAddress geometry;
             VkDeviceAddress terrain;
-            VkDeviceAddress static_nodes;
-            VkDeviceAddress static_instances;
-            VkDeviceAddress dynamic_nodes;
-            VkDeviceAddress dynamic_instances;
-            VkDeviceAddress skinned;
             VkDeviceAddress materials;
             VkDeviceAddress shadows;
             VkDeviceAddress sdf;
@@ -141,7 +133,6 @@ void ScreenSpaceFeature::_create_passes()
             uint32_t motion_sampler;
             uint32_t out_normal;
             uint32_t frame;
-            uint32_t counts;
         } pc{};
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         const int32_t half_w = _min_width({ guide_img, out });
@@ -151,22 +142,7 @@ void ScreenSpaceFeature::_create_passes()
         pc.geometry = geometry->device_address;
         auto* terrain = cl.graph->buffer("Terrain");
         pc.terrain = terrain && cl.graph->buffer("TerrainHeights") ? terrain->device_address : 0;
-        auto* s_nodes = cl.graph->buffer("TraceStaticNodes");
-        auto* s_instances = cl.graph->buffer("TraceStaticInstances");
-        auto* d_nodes = cl.graph->buffer("TraceDynamicNodes");
-        auto* d_instances = cl.graph->buffer("TraceDynamicInstances");
-        if (trace && s_nodes && s_instances) {
-            pc.static_nodes = s_nodes->device_address;
-            pc.static_instances = s_instances->device_address;
-            pc.counts |= std::min(trace->static_count, 0xFFFFu);
-        }
-        if (trace && d_nodes && d_instances) {
-            pc.dynamic_nodes = d_nodes->device_address;
-            pc.dynamic_instances = d_instances->device_address;
-            pc.counts |= std::min(trace->dynamic_count, 0xFFFFu) << 16;
-            if (auto* skinned = cl.graph->buffer("ProxySkinned")) pc.skinned = skinned->device_address;
-        }
-        if (auto* materials = cl.graph->buffer("ProxyMaterials")) pc.materials = materials->device_address;
+        if (auto* materials = cl.graph->buffer("SurfaceMaterials")) pc.materials = materials->device_address;
         pc.shadows = SunShadowFeature::address(cl);
         pc.guide_depth = (guide_img->bindless_sampled & 0xFFFFu) | (depth->bindless_sampled << 16);
         pc.surface_color = (surface->bindless_sampled & 0xFFFFu) | ((color_ready ? color->bindless_sampled : 0xFFFFu) << 16);

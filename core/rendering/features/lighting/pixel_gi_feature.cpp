@@ -1,5 +1,4 @@
 #include <core/rendering/features/lighting/pixel_gi_feature.h>
-#include <core/rendering/features/lighting/trace_scene_feature.h>
 #include <core/rendering/features/lighting/gi_cache_feature.h>
 #include <core/rendering/features/lighting/sdf_feature.h>
 #include <core/rendering/features/lighting/sun_shadow_feature.h>
@@ -11,7 +10,6 @@ namespace lumen {
 
 static constexpr VkPipelineStageFlags2 COMPUTE = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 static constexpr VkAccessFlags2 STORAGE_READ = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
-static constexpr const char* TRACE_BUFFERS[6] = { "TraceStaticNodes", "TraceStaticInstances", "TraceDynamicNodes", "TraceDynamicInstances", "ProxySkinned", "ProxyMaterials" };
 static constexpr const char* HISTORY_NAMES[2] = { "GI_History", "GI_HistoryPrev" };
 static constexpr const char* POSITION_NAMES[2] = { "GI_Position", "GI_PositionPrev" };
 static constexpr const char* FILTER_TEMP[3] = { "GI_FilterA", "GI_FilterB", "GI_FilterC" };
@@ -68,9 +66,7 @@ void PixelGIFeature::_create_passes()
         }
         if (cache && cache->running) b.write_buffer(CACHE_NAME, COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         if (b.graph->image_resource("G_Surface")) _read_image(b, "G_Surface");
-        for (const char* name : TRACE_BUFFERS) {
-            if (b.graph->buffer_resource(name)) b.read_buffer(name, COMPUTE, STORAGE_READ);
-        }
+        if (b.graph->buffer_resource("SurfaceMaterials")) b.read_buffer("SurfaceMaterials", COMPUTE, STORAGE_READ);
         b.read_buffer("Camera", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("DirectLight", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Geometry", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
@@ -97,11 +93,6 @@ void PixelGIFeature::_create_passes()
             VkDeviceAddress direct_light;
             VkDeviceAddress geometry;
             VkDeviceAddress terrain;
-            VkDeviceAddress static_nodes;
-            VkDeviceAddress static_instances;
-            VkDeviceAddress dynamic_nodes;
-            VkDeviceAddress dynamic_instances;
-            VkDeviceAddress skinned;
             VkDeviceAddress materials;
             VkDeviceAddress cache;
             VkDeviceAddress sdf;
@@ -109,7 +100,6 @@ void PixelGIFeature::_create_passes()
             uint32_t depth_out;
             uint32_t normal_surface;
             uint32_t frame;
-            uint32_t counts;
             uint32_t albedo_emissive;
             uint32_t motion_position;
         } pc{};
@@ -131,22 +121,7 @@ void PixelGIFeature::_create_passes()
         pc.frame = cache && cache->running ? cache->frame : frame;
         if (auto* surface = cl.graph->image("G_Surface")) surface_index = surface->bindless_sampled;
         pc.normal_surface = (normal->bindless_sampled & 0xFFFFu) | (surface_index << 16);
-        auto* s_nodes = cl.graph->buffer("TraceStaticNodes");
-        auto* s_instances = cl.graph->buffer("TraceStaticInstances");
-        auto* d_nodes = cl.graph->buffer("TraceDynamicNodes");
-        auto* d_instances = cl.graph->buffer("TraceDynamicInstances");
-        if (trace && s_nodes && s_instances) {
-            pc.static_nodes = s_nodes->device_address;
-            pc.static_instances = s_instances->device_address;
-            pc.counts |= std::min(trace->static_count, 0xFFFFu);
-        }
-        if (trace && d_nodes && d_instances) {
-            pc.dynamic_nodes = d_nodes->device_address;
-            pc.dynamic_instances = d_instances->device_address;
-            pc.counts |= std::min(trace->dynamic_count, 0xFFFFu) << 16;
-            if (auto* skinned = cl.graph->buffer("ProxySkinned")) pc.skinned = skinned->device_address;
-        }
-        if (auto* materials = cl.graph->buffer("ProxyMaterials")) pc.materials = materials->device_address;
+        if (auto* materials = cl.graph->buffer("SurfaceMaterials")) pc.materials = materials->device_address;
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         cl.dd->command_bind_pipeline(cl.cmd, pixel_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);

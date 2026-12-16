@@ -20,17 +20,11 @@ struct HitSurface {
     vec3 emissive;
 };
 
-ProxyScene g_scene;
 bool g_sdf;
 bool g_seed = false;
 
 void gi_trace_init() {
     g_sdf = sdf_on(pc.sdf);
-    g_scene.geometry = pc.geometry;
-    g_scene.skinned = pc.skinned;
-    g_scene.materials = pc.materials;
-    g_scene.tlas[0] = ProxyTlas(pc.static_nodes, pc.static_instances, pc.counts & 0xFFFFu);
-    g_scene.tlas[1] = ProxyTlas(pc.dynamic_nodes, pc.dynamic_instances, pc.counts >> 16u);
 }
 
 bool terrain_on() {
@@ -59,11 +53,11 @@ float ray_offset(vec3 p_position, float p_view_distance) {
     return g_sdf ? max(base, sdf_voxel_at(pc.sdf, p_position) * SDF_BIAS_VOXELS) : base;
 }
 
-bool trace_sdf_hit(vec3 p_o, vec3 p_d, float p_max, out HitSurface r_s) {
+bool trace_hit(vec3 p_o, vec3 p_d, float p_max, out HitSurface r_s) {
     r_s = HitSurface(vec3(0.0), vec3(0.0, 1.0, 0.0), vec3(0.0), 0.0, vec3(0.0));
-    float t;
-    uint level;
-    const bool hit = sdf_march(pc.sdf, p_o, p_d, sdf_voxel_at(pc.sdf, p_o) * SDF_BIAS_VOXELS, p_max, GI_SDF_EXTRA_LEVELS, t, level);
+    float t = p_max;
+    uint level = 0u;
+    const bool hit = g_sdf && sdf_march(pc.sdf, p_o, p_d, sdf_voxel_at(pc.sdf, p_o) * SDF_BIAS_VOXELS, p_max, GI_SDF_EXTRA_LEVELS, t, level);
     float terrain_t;
     if (terrain_on() && terrain_trace(pc.terrain, p_o, p_d, hit ? t : p_max, terrain_t)) {
         r_s.position = p_o + p_d * terrain_t;
@@ -81,37 +75,11 @@ bool trace_sdf_hit(vec3 p_o, vec3 p_d, float p_max, out HitSurface r_s) {
     return true;
 }
 
-bool trace_hit(vec3 p_o, vec3 p_d, float p_max, out HitSurface r_s) {
-    if (g_sdf) return trace_sdf_hit(p_o, p_d, p_max, r_s);
-    r_s = HitSurface(vec3(0.0), vec3(0.0, 1.0, 0.0), vec3(0.0), 0.0, vec3(0.0));
-    ProxyHit hit;
-    const bool proxy = proxy_trace(g_scene, p_o, p_d, p_max, false, hit);
-    const float limit = proxy ? hit.t : p_max;
-    float terrain_t;
-    if (terrain_on() && terrain_trace(pc.terrain, p_o, p_d, limit, terrain_t)) {
-        r_s.position = p_o + p_d * terrain_t;
-        r_s.normal = terrain_normal(pc.terrain, r_s.position);
-        r_s.base = vec3(TERRAIN_ALBEDO);
-        return true;
-    }
-    if (!proxy) return false;
-    const ProxySurface ps = proxy_surface(g_scene, p_o, p_d, hit);
-    r_s.position = ps.position;
-    r_s.normal = ps.normal;
-    r_s.base = ps.base;
-    r_s.metallic = ps.metallic;
-    r_s.emissive = ps.emissive;
-    return true;
-}
-
 bool occluded(vec3 p_o, vec3 p_d, float p_max) {
     if (g_sdf) {
         float t;
         uint level;
         if (sdf_trace(pc.sdf, p_o, p_d, sdf_voxel_at(pc.sdf, p_o) * SDF_BIAS_VOXELS, p_max, t, level)) return true;
-    } else {
-        ProxyHit hit;
-        if (proxy_trace(g_scene, p_o, p_d, p_max, true, hit)) return true;
     }
     float terrain_t;
     return terrain_on() && terrain_trace(pc.terrain, p_o, p_d, p_max, terrain_t);

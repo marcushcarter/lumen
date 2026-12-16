@@ -17,7 +17,6 @@ layout(push_constant, scalar) uniform Push {
     GeometryBuffer geometry;
     SdfInstanceBuffer instances;
     UintBuffer list;
-    UintBuffer materials;
     ivec3 box_min;
     uint list_first;
     uvec3 box_size;
@@ -83,7 +82,7 @@ float mesh_distance(UintBuffer p_w, uint p_base, vec3 p_local, out uint r_slot, 
 float instance_distance(SdfInstance p_inst, vec3 p_world, out uint r_slot) {
     const vec4 p = vec4(p_world, 1.0);
     const vec3 local = vec3(dot(p_inst.rows[0], p), dot(p_inst.rows[1], p), dot(p_inst.rows[2], p));
-    UintBuffer words = pc.geometry.proxies;
+    UintBuffer words = pc.geometry.sdfs;
     float voxel;
     const float d = mesh_distance(words, p_inst.sdf, local, r_slot, voxel) * p_inst.scale;
     return d - max(voxel * p_inst.scale * THICKEN_VOXELS, pc.voxel * CLIP_THICKEN_VOXELS);

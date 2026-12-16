@@ -22,14 +22,8 @@ enum class DebugViewOp : uint32_t {
     AO = 16,
     ROUGHNESS = 17,
     METALLIC = 18,
-    PROXY_TRACE = 19,
-    PROXY_LIT = 20,
-    PROXY_LIT_ACCUM = 21,
     SUN_SHADOW = 22,
     SHADOW_CASCADES = 23,
-    SDF_TRACE = 24,
-    SDF_LIT = 25,
-    SDF_LIT_ACCUM = 26,
     CONTACT_SHADOW = 27,
     CLOUD_COLOR = 28,
     CLOUD_TRANSMITTANCE = 29,
@@ -49,14 +43,12 @@ enum class DebugViewInputs : uint32_t {
     GEOMETRY = 1u << 3,
     TERRAIN = 1u << 4,
     LIT = 1u << 5,
-    TRACE = 1u << 6,
     GBUFFER = 1u << 7,
     GI_CACHE_CELLS = 1u << 9,
     GI_CACHE_IRRADIANCE = 1u << 10,
     GI_CACHE_SAMPLES = 1u << 11,
     GI_CACHE_FRAME_SAMPLES = 1u << 12,
     SHADOWS = 1u << 13,
-    SDF = 1u << 14,
     REFLECTION_PATH = 1u << 15,
     VOLUMETRICS = 1u << 16,
 };
@@ -96,7 +88,6 @@ static constexpr DebugViewCategory DV_CAT_VOLUMETRICS = { ICON_FA_CLOUD, "Volume
 static constexpr DebugViewCategory DV_CAT_CLOUDS = { ICON_FA_CLOUD, "Clouds", &DV_CAT_VOLUMETRICS };
 static constexpr DebugViewCategory DV_CAT_FOG = { ICON_FA_CLOUD, "Fog", &DV_CAT_VOLUMETRICS };
 static constexpr DebugViewCategory DV_CAT_WATER = { ICON_FA_WATER, "Water" };
-static constexpr DebugViewCategory DV_CAT_TRACE = { ICON_FA_ROUTE, "Trace" };
 
 static constexpr DebugView DEBUG_VIEWS[] = {
     { ICON_FA_EYE, "Lit", nullptr, "DisplayColor", DebugViewOp::COPY, DebugViewInputs::SOURCE },
@@ -146,12 +137,6 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Terrain LOD", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TERRAIN_LOD, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
     { nullptr, "Overdraw", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::OVERDRAW, DebugViewInputs::DEPTH },
 
-    { nullptr, "Proxy BVH", &DV_CAT_TRACE, nullptr, DebugViewOp::PROXY_TRACE, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN, 0, true },
-    { nullptr, "Proxy Lit", &DV_CAT_TRACE, nullptr, DebugViewOp::PROXY_LIT, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH, 0, true },
-    { nullptr, "Proxy Lit Accumulated", &DV_CAT_TRACE, nullptr, DebugViewOp::PROXY_LIT_ACCUM, DebugViewInputs::TRACE | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH, 0, true },
-    { nullptr, "SDF", &DV_CAT_TRACE, nullptr, DebugViewOp::SDF_TRACE, DebugViewInputs::SDF | DebugViewInputs::TERRAIN, 0, true },
-    { nullptr, "SDF Lit", &DV_CAT_TRACE, nullptr, DebugViewOp::SDF_LIT, DebugViewInputs::SDF | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH, 0, true },
-    { nullptr, "SDF Lit Accumulated", &DV_CAT_TRACE, nullptr, DebugViewOp::SDF_LIT_ACCUM, DebugViewInputs::SDF | DebugViewInputs::TERRAIN | DebugViewInputs::GBUFFER | DebugViewInputs::DEPTH, 0, true },
 
     { nullptr, "Caustics", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 1 },
     { nullptr, "Depth", &DV_CAT_WATER, nullptr, DebugViewOp::WATER_CONTEXT, DebugViewInputs::DEPTH | DebugViewInputs::LIT, 2 },

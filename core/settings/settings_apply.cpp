@@ -20,6 +20,7 @@ void settings_detect_support(const drivers::DeviceDriverVulkan& p_dd)
     settings_support.xess = caps.upscaling.xess;
     settings_support.hdr = caps.presentation.hdr10;
     settings_support.reflex = caps.presentation.low_latency;
+    settings_support.ray_tracing = caps.hwrt;
 }
 
 void settings_apply_view(const UserSettings& p_settings, RenderView& r_view)
@@ -35,7 +36,7 @@ void settings_apply_view(const UserSettings& p_settings, RenderView& r_view)
 
     r_view.contrast = 1.0f + ((float)p_settings.contrast - 50.0f) / 100.0f;
     r_view.motion_blur = std::clamp((float)p_settings.blur_intensity / 100.0f, 0.0f, 1.0f);
-    r_view.ray_tracing = p_settings.ray_tracing != 0;
+    r_view.ray_tracing = settings_get(p_settings, &UserSettings::ray_tracing) != 0;
 
     struct ShadowTier {
         uint32_t cascade[SUN_CASCADE_COUNT];

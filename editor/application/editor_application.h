@@ -42,9 +42,6 @@ struct EditorApplication : Application
     static constexpr float EDITOR_RENDER_SCALE = 1.0f;
 
     AssetRegistry assets;
-    std::filesystem::path _bake_source;
-    WaterWorld _water_preview;
-    bool _water_preview_on = false;
     EditorSelection selection;
     TextureViewer texture_viewer;
     ImportDialog import_dialog;
@@ -105,10 +102,6 @@ struct EditorApplication : Application
     void _apply_theme();
 
     void _play_start();
-    void _water_bake_start();
-    void _water_bake_poll();
-    void _water_preview_update(float p_dt);
-    void _water_preview_stop();
     void _keep_editor_view();
     void _toggle_possess();
     void on_simulate(float p_dt) override;

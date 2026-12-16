@@ -357,7 +357,10 @@ void SunShadowFeature::_create_receiver_passes()
         b.write_buffer("SunReceivers", VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     };
     receiver_clear_pass.execute = [](RenderGraph::CommandList& cl) {
-        if (auto* receivers = cl.graph->buffer("SunReceivers")) cl.fill_buffer("Sun receiver clear", *receivers, 0);
+        if (auto* receivers = cl.graph->buffer("SunReceivers")) {
+            cl.fill_buffer("Sun receiver clear", *receivers, 0, (VkDeviceSize)SUN_DYNAMIC0 * SUN_RECEIVER_CELLS * sizeof(uint32_t), (VkDeviceSize)(SUN_DYNAMIC1 - SUN_DYNAMIC0 + 1) * SUN_RECEIVER_CELLS * sizeof(uint32_t));
+            cl.fill_buffer("Sun receiver depth clear", *receivers, 0, (VkDeviceSize)SUN_CASCADE_COUNT * SUN_RECEIVER_CELLS * sizeof(uint32_t), 4 * sizeof(uint32_t));
+        }
     };
 
     receiver_mask_pass.name = "SunReceiverMask";
@@ -393,10 +396,13 @@ void SunShadowFeature::_create_receiver_passes()
     receiver_pyramid_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto* receivers = cl.graph->buffer("SunReceivers");
         if (!receivers) return;
-        VkDeviceAddress addr = receivers->device_address;
+        struct Push {
+            VkDeviceAddress receivers;
+            uint32_t first;
+        } pc{ receivers->device_address, SUN_DYNAMIC0 };
         cl.dd->command_bind_pipeline(cl.cmd, receiver_pyramid_pipe);
-        cl.dd->command_bind_push_constants(cl.cmd, sizeof(addr), &addr);
-        cl.dispatch("Sun receiver pyramid", SUN_CASCADE_COUNT);
+        cl.dd->command_bind_push_constants(cl.cmd, 12, &pc);
+        cl.dispatch("Sun receiver pyramid", SUN_DYNAMIC1 - SUN_DYNAMIC0 + 1);
     };
 }
 

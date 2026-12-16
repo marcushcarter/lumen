@@ -5,7 +5,7 @@
 
 namespace lumen {
 
-struct PixelGIFeature;
+struct DiffuseGIFeature;
 
 struct LightingFeature : Feature
 {
@@ -14,7 +14,7 @@ struct LightingFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline lighting_pipes[SHADING_TILE_TYPES];
     drivers::DeviceDriverVulkan::Pipeline dev_pipe;
     uint32_t frame = 0;
-    const PixelGIFeature* gi = nullptr;
+    DiffuseGIFeature* diffuse = nullptr;
 
     void _create_lighting_pass();
     void _create_dev_pass();

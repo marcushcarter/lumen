@@ -20,7 +20,7 @@ struct TerrainCache
     static constexpr uint32_t SMALL_SLOT_WORDS = (SMALL_SLOT_SAMPLES + 1) / 2;
     static constexpr uint32_t STREAMED_LODS = TERRAIN_COARSE_LEVEL;
     static constexpr uint32_t MAX_INFLIGHT = 8;
-    static constexpr VkDeviceSize UPLOAD_BUDGET = 4u * 1024 * 1024;
+    static constexpr VkDeviceSize UPLOAD_BUDGET = 8u * 1024 * 1024;
     static constexpr float LOD_RANGE_SCALE = 4.0f;
     static constexpr float MORPH_START = 0.7f;
     static constexpr float PREFETCH_SCALE = 1.3f;
@@ -37,6 +37,7 @@ struct TerrainCache
         uint32_t tile = 0;
         uint32_t lod = 0;
         std::vector<uint16_t> samples;
+        std::vector<uint32_t> grads;
         std::atomic<bool> done{ false };
         bool ok = false;
     };
@@ -90,6 +91,8 @@ struct TerrainCache
     static constexpr uint32_t TRACE_LEAF_LEVEL = LTERRAIN_LOD_COUNT - 1;
 
     drivers::DeviceDriverVulkan::Buffer heights;
+    VkDeviceSize grads_words = 0;
+    std::vector<uint32_t> coarse_grads;
     drivers::DeviceDriverVulkan::Buffer bounds;
     std::vector<drivers::DeviceDriverVulkan::Buffer> staging;
     std::vector<drivers::DeviceDriverVulkan::Buffer> patch_buffers;
@@ -120,6 +123,7 @@ struct TerrainCache
     bool _alloc_slot(uint32_t p_lod, uint64_t p_frame_number, uint32_t& r_slot);
     void _release_slot(uint32_t p_slot, uint64_t p_frame_number);
     bool _stage(const void* p_data, VkDeviceSize p_bytes, VkDeviceSize p_dst);
+    static void _build_grads(const uint16_t* p_heights, uint32_t p_w, uint32_t p_h, uint32_t* r_grads);
     void _select(const CameraUniform& p_camera);
     bool _select_node(const CameraUniform& p_camera, uint32_t p_tile, uint32_t p_level, uint32_t p_i, uint32_t p_j, bool p_root);
     void _emit(uint32_t p_tile, uint32_t p_level, uint32_t p_i, uint32_t p_j, uint32_t p_quarter);

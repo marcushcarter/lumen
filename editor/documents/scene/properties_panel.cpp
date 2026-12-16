@@ -255,75 +255,6 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
             if (entry) _live("%s", entry->name.c_str());
             else _live("-");
         }
-        WaterSettings& water = world.water;
-        const WaterWorld* ww = live ? &ctx.play->physics_system.water : nullptr;
-        const WaterSettings* lw = live ? &live->water : nullptr;
-        const auto on_off = [](bool p_on) { return p_on ? "On" : "Off"; };
-        if (_section("Water")) {
-            _name("Simulation");
-            _check("##water_simulate", &water.simulate);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Off freezes the water where it is and turns off buoyancy.");
-            _live("%s", lw ? on_off(lw->simulate) : "-");
-            _name("Rendering");
-            _check("##water_render", &water.render);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Off hides the water. The simulation keeps running.");
-            _live("%s", lw ? on_off(lw->render) : "-");
-            _name("Water Asset");
-            asset_field(ctx, "", "###water_bake", water.bake, AssetType::WATER);
-            const AssetRegistry::Entry* bake_entry = lw && ctx.assets ? ctx.assets->find(lw->bake) : nullptr;
-            if (bake_entry) _live("%s", bake_entry->name.c_str());
-            else _live("-");
-            _name("Bake Time");
-            ImGui::DragFloat("##water_bake_time", &water.bake_time, 1.0f, 5.0f, 3600.0f, "%.0f s", ImGuiSliderFlags_AlwaysClamp);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Simulated seconds the bake runs so rivers and lakes can settle.");
-            _live_float(lw, lw ? lw->bake_time : 0.0f, " s");
-            _name("");
-            const bool baking = ww && ww->bake.active();
-            ImGui::BeginDisabled(baking || !ctx.water_bake);
-            if (ImGui::Button("Bake Water", ImVec2(-FLT_MIN, 0.0f)) && ctx.water_bake) ctx.water_bake();
-            ImGui::EndDisabled();
-            if (baking) _live("%s %.0f%%", ww->bake.collecting() ? "Saving" : "Baking", ww->bake.progress() * 100.0f);
-            else if (ww && !ww->bake.message.empty()) _live("%s", ww->bake.message.c_str());
-            else _live("-");
-            _name("Caustics");
-            _check("##water_caustics", &water.caustics);
-            _live("%s", lw ? on_off(lw->caustics) : "-");
-            _name("Cell Size");
-            ImGui::DragFloat("##water_cell_size", &water.cell_size, 0.01f, 0.1f, 2.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Changing this restarts the simulation.");
-            _live_float(lw, lw ? lw->cell_size : 0.0f, " m");
-            _name("Objects Push Water");
-            _check("##water_push", &water.push_water);
-            _live("%s", lw ? on_off(lw->push_water) : "-");
-            _name("Substeps");
-            int substeps = (int)water.substeps;
-            if (ImGui::DragInt("##water_substeps", &substeps, 0.05f, 1, 8, "%d", ImGuiSliderFlags_AlwaysClamp)) water.substeps = (uint32_t)substeps;
-            if (lw) _live("%u", lw->substeps);
-            else _live("-");
-            _name("Sim Radius");
-            ImGui::DragFloat("##water_sim_radius", &water.sim_radius, 0.5f, 8.0f, 512.0f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("The simulation runs this far from the player. Water further out is frozen.");
-            _live_float(lw, lw ? lw->sim_radius : 0.0f, " m");
-            _name("Vorticity");
-            ImGui::DragFloat("##water_vorticity", &water.vorticity, 0.01f, 0.0f, 10.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-            _live_float(lw, lw ? lw->vorticity : 0.0f);
-            _name("Bed Probe Height");
-            ImGui::DragFloat("##water_bed_probe", &water.bed_probe, 0.1f, 0.5f, 200.0f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("How far above the terrain the riverbed rays start. Must be above the tallest object standing in water.");
-            _live_float(lw, lw ? lw->bed_probe : 0.0f, " m");
-            _name("CFL Limit");
-            ImGui::DragFloat("##water_cfl", &water.cfl_limit, 0.005f, 0.01f, 0.9f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-            _live_float(lw, lw ? lw->cfl_limit : 0.0f);
-            _name("Flux Depth Cap");
-            ImGui::DragFloat("##water_flux_cap", &water.flux_depth_cap, 0.01f, 0.05f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-            _live_float(lw, lw ? lw->flux_depth_cap : 0.0f);
-            _name("Foam Decay");
-            ImGui::DragFloat("##water_foam_decay", &water.foam_decay, 0.01f, 0.0f, 10.0f, "%.2f /s", ImGuiSliderFlags_AlwaysClamp);
-            _live_float(lw, lw ? lw->foam_decay : 0.0f, " /s");
-            _name("Foam Gain");
-            ImGui::DragFloat("##water_foam_gain", &water.foam_gain, 0.01f, 0.0f, 20.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-            _live_float(lw, lw ? lw->foam_gain : 0.0f);
-        }
         _section_end();
         ImGui::EndChild();
         ui_field_pop_style();
@@ -778,38 +709,6 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
         if (remove) world.deferred_remove<AttentionPointComponent>(e);
     }
 
-    const uint32_t water_index = component("water_source");
-    bool revert_water = false;
-    if (WaterSourceComponent* water = world.try_get<WaterSourceComponent>(e)) {
-        bool remove = false;
-        const WaterSourceComponent* lw = has_live ? live->try_get<WaterSourceComponent>(le) : nullptr;
-        if (_section("Water Source", &remove, overridden(water_index) ? &revert_water : nullptr)) {
-            bool changed = false;
-            static constexpr const char* TYPES[] = { "Spring", "Level" };
-            static_assert(std::size(TYPES) == (size_t)WaterSourceType::COUNT);
-            int type = (int)water->type;
-            _name("Type");
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::Combo("##water_type", &type, TYPES, IM_ARRAYSIZE(TYPES))) {
-                water->type = (WaterSourceType)type;
-                changed = true;
-            }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Spring: adds water inside the box. Level: keeps the box filled to its top, for lakes and the sea.");
-            _live("%s", lw ? TYPES[ImClamp((int)lw->type, 0, (int)WaterSourceType::COUNT - 1)] : "-");
-            _name("Half Extents");
-            if (ImGui::DragFloat3("##water_half_extents", &water->half_extents.x, 0.05f, 0.01f, 100000.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp)) changed = true;
-            _live_vec3(lw != nullptr, lw ? lw->half_extents : vec3(0.0f));
-            if (water->type == WaterSourceType::SPRING) {
-                _name("Flow");
-                if (ImGui::DragFloat("##water_flow", &water->flow, 0.05f, 0.0f, 100000.0f, "%.2f m3/s", ImGuiSliderFlags_AlwaysClamp)) changed = true;
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Stream 0.05-0.5, creek 1-5, river 20-100, large river 500+");
-                _live_float(lw != nullptr, lw ? lw->flow : 0.0f, " m3/s");
-            }
-            if (changed) world.touch(e);
-        }
-        if (remove) world.deferred_remove<WaterSourceComponent>(e);
-    }
-
     if (CollisionComponent* col = world.try_get<CollisionComponent>(e)) {
         bool remove = false;
         const CollisionComponent* lc = has_live ? live->try_get<CollisionComponent>(le) : nullptr;
@@ -977,7 +876,6 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
     if (tmpl && revert_character) template_revert_component(world, e, *tmpl, character_index);
     if (tmpl && revert_look_at) template_revert_component(world, e, *tmpl, look_at_index);
     if (tmpl && revert_attention) template_revert_component(world, e, *tmpl, attention_index);
-    if (tmpl && revert_water) template_revert_component(world, e, *tmpl, water_index);
     if (revert_entity) editor_revert_template(ctx, e);
     if (unpack) editor_unpack_template(ctx, e);
 }

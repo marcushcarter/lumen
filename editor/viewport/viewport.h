@@ -17,7 +17,7 @@ namespace lumen {
 
 struct EditorPlay;
 
-enum class ViewOverlay : uint8_t { NONE, COLLISION, BONES, DEBUG_LINES, BUOYANCY, WATER_FLOW, COUNT };
+enum class ViewOverlay : uint8_t { NONE, COLLISION, BONES, DEBUG_LINES, COUNT };
 enum class ViewAction : uint8_t { SELECT, MOVE, ROTATE, SCALE, ALL, COUNT };
 enum class SimTool : uint8_t { SELECT, SPAWN, GRAB, COUNT };
 

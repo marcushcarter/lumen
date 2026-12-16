@@ -34,21 +34,6 @@ struct EnvironmentSettings
     float night_exposure = -1.0f;
     float exposure_speed = 1.5f;
 
-    bool fog = true;
-    float fog_density = 0.0005f;
-    float fog_height = 0.0f;
-    float fog_falloff = 0.02f;
-    float fog_anisotropy = 0.6f;
-    float fog_noise = 0.5f;
-
-    bool clouds = true;
-    float cloud_coverage = 0.45f;
-    float cloud_density = 1.0f;
-    float cloud_bottom = 1500.0f;
-    float cloud_thickness = 2000.0f;
-    float wind_speed = 10.0f;
-    float wind_heading = 30.0f;
-
     vec3 _body_direction(float p_hour_angle) const
     {
         const float lat = radians(latitude);
@@ -111,29 +96,6 @@ struct TerrainSettings
     Guid terrain;
 
     bool operator==(const TerrainSettings&) const = default;
-};
-
-struct WaterSettings
-{
-    bool simulate = true;
-    bool render = true;
-    Guid bake;
-    float bake_time = 120.0f;
-    float cell_size = 0.25f;
-    uint32_t substeps = 2;
-    float sim_radius = 48.0f;
-    float vorticity = 1.6f;
-    float cfl_limit = 0.45f;
-    float flux_depth_cap = 1.0f;
-    float foam_decay = 0.9f;
-    float foam_gain = 2.0f;
-    float bed_probe = 10.0f;
-    bool caustics = true;
-    bool push_water = true;
-
-    bool active() const { return simulate || render; }
-
-    bool operator==(const WaterSettings&) const = default;
 };
 
 }

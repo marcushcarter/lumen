@@ -46,7 +46,7 @@ layout(buffer_reference, scalar) buffer TerrainBuffer {
     TerrainTileBuffer tile_table;
     TerrainPatchBuffer patches;
     uint coarse_base;
-    uint _pad;
+    uint grads_base;
     TerrainBoundsBuffer bounds;
 };
 
@@ -134,39 +134,30 @@ vec2 terrain_run2(TerrainBuffer p_t, TerrainTile p_entry, uvec2 p_tile_origin, u
     return vec2(float(w0 >> 16u), float(p_t.heights.data[w + 1u] & 0xFFFFu));
 }
 
+vec2 terrain_grad(TerrainBuffer p_t, uint p_base, uint p_index) {
+    const int w = int(p_t.heights.data[p_t.grads_base + p_base * 2u + p_index]);
+    return vec2(float(bitfieldExtract(w, 0, 16)), float(bitfieldExtract(w, 16, 16)));
+}
+
 vec3 terrain_normal(TerrainBuffer p_t, vec3 p_world) {
     const float spacing = p_t.origin_spacing.w;
     const vec2 p = (p_world.xz - p_t.origin_spacing.xz) / spacing;
     const uint tile = terrain_tile_at(p_t, p);
     const TerrainTile entry = p_t.tile_table.data[tile];
-    const uint lod = entry.lod;
-    const uint level = lod == TERRAIN_LOD_NONE ? TERRAIN_COARSE_LEVEL : lod;
+    const uint level = entry.lod == TERRAIN_LOD_NONE ? TERRAIN_COARSE_LEVEL : entry.lod;
     const float step = float(1u << level);
-
     const uvec2 origin = terrain_tile_origin(p_t, tile);
     const float n = float(TERRAIN_TILE_QUADS >> level);
-    const vec2 local = (p - vec2(origin)) / step;
-    const vec2 c0 = floor(local);
-    if (all(greaterThanEqual(c0, vec2(1.0))) && all(lessThanEqual(c0, vec2(n - 2.0)))) {
-        const vec2 f = local - c0;
-        const uvec2 c = uvec2(c0);
-        const vec4 a = terrain_run4(p_t, entry, origin, level, uvec2(c.x - 1u, c.y));
-        const vec4 b = terrain_run4(p_t, entry, origin, level, uvec2(c.x - 1u, c.y + 1u));
-        const vec2 d = terrain_run2(p_t, entry, origin, level, uvec2(c.x, c.y - 1u));
-        const vec2 u = terrain_run2(p_t, entry, origin, level, uvec2(c.x, c.y + 2u));
-        const float hl = mix(mix(a.x, a.y, f.x), mix(b.x, b.y, f.x), f.y);
-        const float hr = mix(mix(a.z, a.w, f.x), mix(b.z, b.w, f.x), f.y);
-        const float hd = mix(mix(d.x, d.y, f.x), mix(a.y, a.z, f.x), f.y);
-        const float hu = mix(mix(b.y, b.z, f.x), mix(u.x, u.y, f.x), f.y);
-        return normalize(vec3((hl - hr) * p_t.height_scale, 2.0 * step * spacing, (hd - hu) * p_t.height_scale));
-    }
-
-    float unused;
-    const float hl = terrain_height(p_t, p - vec2(step, 0.0), unused);
-    const float hr = terrain_height(p_t, p + vec2(step, 0.0), unused);
-    const float hd = terrain_height(p_t, p - vec2(0.0, step), unused);
-    const float hu = terrain_height(p_t, p + vec2(0.0, step), unused);
-    return normalize(vec3(hl - hr, 2.0 * step * spacing, hd - hu));
+    const vec2 local = clamp((p - vec2(origin)) / step, vec2(0.0), vec2(n));
+    const vec2 c0 = min(floor(local), vec2(n - 1.0));
+    const vec2 f = local - c0;
+    const uvec2 c = uvec2(c0);
+    uint base;
+    const uint i00 = terrain_sample_index(p_t, entry, origin, level, c, base);
+    uint unused;
+    const uint i01 = terrain_sample_index(p_t, entry, origin, level, c + uvec2(0u, 1u), unused);
+    const vec2 g = mix(mix(terrain_grad(p_t, base, i00), terrain_grad(p_t, base, i00 + 1u), f.x), mix(terrain_grad(p_t, base, i01), terrain_grad(p_t, base, i01 + 1u), f.x), f.y);
+    return normalize(vec3(g.x * p_t.height_scale, step * spacing, g.y * p_t.height_scale));
 }
 
 #endif

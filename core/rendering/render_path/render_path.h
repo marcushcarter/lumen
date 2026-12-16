@@ -18,8 +18,6 @@ struct RenderPath
 
     virtual void _register_features() {}
     virtual bool lit() const { return true; }
-    virtual uint32_t cache_view() const { return 0; }
-    virtual bool reflection_path() const { return false; }
     Error create_resources();
     void destroy_resources();
     void build(RenderGraph& g, bool p_scene = true);

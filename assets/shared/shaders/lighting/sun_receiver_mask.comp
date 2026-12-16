@@ -32,6 +32,8 @@ void flush(uint p_cell, uint p_bits) {
 
 void mask_block(uvec2 origin, inout float r_depth_max) {
     const vec2 to_ndc = 2.0 / vec2(pc.width, pc.height);
+    const mat4 to_light[2] = mat4[2](pc.light.cascade_view_proj[SUN_DYNAMIC0] * pc.camera.inv_view_proj, pc.light.cascade_view_proj[SUN_DYNAMIC0 + 1u] * pc.camera.inv_view_proj);
+    const vec4 w_row = vec4(pc.camera.inv_view_proj[0].w, pc.camera.inv_view_proj[1].w, pc.camera.inv_view_proj[2].w, pc.camera.inv_view_proj[3].w);
     uint cell[2] = uint[2](NO_CELL, NO_CELL);
     uint bits[2] = uint[2](0u, 0u);
 
@@ -42,12 +44,12 @@ void mask_block(uvec2 origin, inout float r_depth_max) {
             const float depth = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], ivec2(p), 0).r;
             if (depth == 0.0) continue;
             r_depth_max = max(r_depth_max, pc.camera.near_z * pc.camera.far_z / (depth * (pc.camera.far_z - pc.camera.near_z) + pc.camera.near_z));
-            const vec4 h = pc.camera.inv_view_proj * vec4((vec2(p) + 0.5) * to_ndc - 1.0, depth, 1.0);
-            const vec3 world = h.xyz / h.w;
+            const vec4 ndc = vec4((vec2(p) + 0.5) * to_ndc - 1.0, depth, 1.0);
+            const float inv_w = 1.0 / dot(w_row, ndc);
             for (uint d = 0u; d < 2u; d++) {
                 const uint c = SUN_DYNAMIC0 + d;
                 if (pc.light.cascade_params[c].z == 0.0) continue;
-                const vec3 s = (pc.light.cascade_view_proj[c] * vec4(world, 1.0)).xyz;
+                const vec3 s = (to_light[d] * ndc).xyz * inv_w;
                 if (abs(s.x) >= 1.0 || abs(s.y) >= 1.0) continue;
                 const uvec2 g = min(uvec2((s.xy * 0.5 + 0.5) * float(SUN_RECEIVER_SIZE)), uvec2(SUN_RECEIVER_SIZE - 1u));
                 const uint index = c * SUN_RECEIVER_CELLS + g.y * SUN_RECEIVER_SIZE + g.x;

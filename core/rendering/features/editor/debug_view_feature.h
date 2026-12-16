@@ -4,14 +4,11 @@
 
 namespace lumen {
 
-struct WaterFeature;
-
 struct DebugViewFeature : Feature
 {
     uint32_t view = 0;
     uint32_t pass_view = 0;
     bool overdraw_active = false;
-    WaterFeature* water = nullptr;
 
     RenderGraph::Pass overdraw_raster_pass;
     RenderGraph::Pass overdraw_raster_pass_2;
@@ -21,7 +18,6 @@ struct DebugViewFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline viewport_resolve_pipe;
     drivers::DeviceDriverVulkan::Pipeline viewport_copy_pipe;
     drivers::DeviceDriverVulkan::Pipeline shadow_debug_pipe;
-    drivers::DeviceDriverVulkan::Pipeline volumetrics_debug_pipe;
 
     void _create_viewport(RenderGraph::Builder& b, const char* p_size_from);
     void _overdraw_raster_setup(RenderGraph::Builder& b, uint32_t phase);

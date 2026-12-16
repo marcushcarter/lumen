@@ -65,7 +65,6 @@ struct Scene
     ShadowSettings shadows;
     PhysicsSettings physics;
     TerrainSettings terrain;
-    WaterSettings water;
 
     uint64_t static_version = 0;
     uint64_t structure_version = 0;

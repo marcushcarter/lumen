@@ -1,7 +1,7 @@
 #ifndef CONTACT_SHADOW_GLSL
 #define CONTACT_SHADOW_GLSL
 
-const uint CONTACT_STEPS = 12u;
+const uint CONTACT_STEPS = 8u;
 const float CONTACT_LENGTH = 0.3;
 const float CONTACT_LENGTH_SLOPE = 0.004;
 const float CONTACT_LENGTH_MAX = 1.0;

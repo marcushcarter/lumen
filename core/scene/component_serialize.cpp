@@ -107,17 +107,6 @@ void serialize(Archive& a, AttentionPointComponent& r_c)
     r_c.radius = std::max(r_c.radius, 0.0f);
 }
 
-void serialize(Archive& a, WaterSourceComponent& r_c)
-{
-    uint32_t type = (uint32_t)r_c.type;
-    a.field("type", type);
-    a.field("half_extents", r_c.half_extents);
-    a.field("flow", r_c.flow);
-    if (!a.loading) return;
-    r_c.type = type < (uint32_t)WaterSourceType::COUNT ? (WaterSourceType)type : WaterSourceType::SPRING;
-    r_c.half_extents = max(r_c.half_extents, vec3(0.01f));
-    r_c.flow = std::max(r_c.flow, 0.0f);
-}
 
 void serialize(Archive& a, CollisionComponent& r_c)
 {
@@ -179,19 +168,6 @@ void serialize(Archive& a, EnvironmentSettings& r_c)
     a.field("exposure_adapt_range", r_c.exposure_adapt_range);
     a.field("night_exposure", r_c.night_exposure);
     a.field("exposure_speed", r_c.exposure_speed);
-    a.field("fog", r_c.fog);
-    a.field("fog_density", r_c.fog_density);
-    a.field("fog_height", r_c.fog_height);
-    a.field("fog_falloff", r_c.fog_falloff);
-    a.field("fog_anisotropy", r_c.fog_anisotropy);
-    a.field("fog_noise", r_c.fog_noise);
-    a.field("clouds", r_c.clouds);
-    a.field("cloud_coverage", r_c.cloud_coverage);
-    a.field("cloud_density", r_c.cloud_density);
-    a.field("cloud_bottom", r_c.cloud_bottom);
-    a.field("cloud_thickness", r_c.cloud_thickness);
-    a.field("wind_speed", r_c.wind_speed);
-    a.field("wind_heading", r_c.wind_heading);
 }
 
 void serialize(Archive& a, ShadowSettings& r_c)
@@ -213,29 +189,5 @@ void serialize(Archive& a, TerrainSettings& r_c)
     a.field("terrain", r_c.terrain);
 }
 
-void serialize(Archive& a, WaterSettings& r_c)
-{
-    a.field("simulate", r_c.simulate);
-    a.field("render", r_c.render);
-    a.field("bake", r_c.bake);
-    a.field("bake_time", r_c.bake_time);
-    a.field("cell_size", r_c.cell_size);
-    a.field("substeps", r_c.substeps);
-    a.field("sim_radius", r_c.sim_radius);
-    a.field("vorticity", r_c.vorticity);
-    a.field("cfl_limit", r_c.cfl_limit);
-    a.field("flux_depth_cap", r_c.flux_depth_cap);
-    a.field("foam_decay", r_c.foam_decay);
-    a.field("foam_gain", r_c.foam_gain);
-    a.field("bed_probe", r_c.bed_probe);
-    a.field("caustics", r_c.caustics);
-    a.field("push_water", r_c.push_water);
-    if (!a.loading) return;
-    r_c.cell_size = std::clamp(r_c.cell_size, 0.1f, 2.0f);
-    r_c.substeps = std::clamp(r_c.substeps, 1u, 8u);
-    r_c.sim_radius = std::clamp(r_c.sim_radius, 8.0f, 512.0f);
-    r_c.bake_time = std::clamp(r_c.bake_time, 5.0f, 3600.0f);
-    r_c.cfl_limit = std::clamp(r_c.cfl_limit, 0.01f, 0.9f);
-}
 
 }

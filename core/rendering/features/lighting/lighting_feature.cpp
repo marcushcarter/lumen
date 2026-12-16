@@ -1,6 +1,7 @@
 #include <core/rendering/features/lighting/lighting_feature.h>
 #include <core/rendering/features/lighting/sun_shadow_feature.h>
-#include <core/rendering/features/lighting/pixel_gi_feature.h>
+#include <core/rendering/features/lighting/diffuse_gi_feature.h>
+#include <core/rendering/features/lighting/specular_gi_feature.h>
 #include <core/rendering/frame_data.h>
 #include <core/io/embedded_resource.h>
 
@@ -21,13 +22,9 @@ struct LightingPush {
     uint32_t contact;
     uint32_t albedo_index;
     uint32_t surface_index;
-    uint32_t rf_index;
-    uint32_t ss_guide_index;
     uint32_t emissive_index;
-    uint32_t ao_index;
-    uint32_t gi_index;
-    uint32_t rf_guide_index;
-    VkDeviceAddress gi_tiles;
+    uint32_t diffuse_index;
+    uint32_t specular_index;
 };
 static_assert(sizeof(LightingPush) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
 
@@ -59,15 +56,9 @@ void LightingFeature::_create_lighting_pass()
         b.read_buffer("Camera", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         SunShadowFeature::read(b);
-        if (b.graph->image_resource("SS_Guide")) {
-            _read_compute(b, "SS_Guide");
-            if (b.graph->image_resource("SS_AoHistory")) _read_compute(b, "SS_AoHistory");
-        }
-        if (b.graph->image_resource("SS_Guide") && b.graph->image_resource("SS_RfFinal")) _read_compute(b, "SS_RfFinal");
-        if (b.graph->image_resource("Diffuse_GI")) _read_compute(b, "Diffuse_GI");
-        if (b.graph->buffer_resource("GiTiles")) b.read_buffer("GiTiles", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        for (const char* name : { "FogVolume", "CloudColor", "CloudDepth", "CloudShadow" }) {
-            if (b.graph->image_resource(name)) _read_compute(b, name);
+        if (b.graph->image_resource(DiffuseGIFeature::OUTPUT_NAME)) {
+            _read_compute(b, DiffuseGIFeature::OUTPUT_NAME);
+            if (b.graph->image_resource(SpecularGIFeature::OUTPUT_NAME)) _read_compute(b, SpecularGIFeature::OUTPUT_NAME);
         }
         b.write_image("SceneColor", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
@@ -81,17 +72,10 @@ void LightingFeature::_create_lighting_pass()
         auto* out = cl.graph->image("SceneColor");
         if (!depth || !normal || !albedo || !camera || !direct_light || !tiles || !out) return;
         LightingPush pc{};
-        auto* gi = cl.graph->image("Diffuse_GI");
-        pc.gi_index = gi ? gi->bindless_sampled : UINT32_MAX;
-        pc.gi_tiles = this->gi && cl.graph->buffer("GiTiles") ? this->gi->current_tiles() : 0;
-        auto* ss_guide = cl.graph->image("SS_Guide");
-        auto* rf_guide = ss_guide;
-        auto* rf = rf_guide && cl.graph->image_resource("SS_RfFinal") ? cl.graph->image("SS_RfFinal") : nullptr;
-        pc.ss_guide_index = ss_guide ? ss_guide->bindless_sampled : UINT32_MAX;
-        pc.rf_index = rf ? rf->bindless_sampled : UINT32_MAX;
-        pc.rf_guide_index = rf_guide ? rf_guide->bindless_sampled : UINT32_MAX;
-        auto* ao = cl.graph->image("SS_AoHistory");
-        pc.ao_index = ao && ss_guide ? ao->bindless_sampled : UINT32_MAX;
+        auto* diffuse_img = cl.graph->image_resource(DiffuseGIFeature::OUTPUT_NAME) ? cl.graph->image(DiffuseGIFeature::OUTPUT_NAME) : nullptr;
+        auto* specular_img = diffuse_img && cl.graph->image_resource(SpecularGIFeature::OUTPUT_NAME) ? cl.graph->image(SpecularGIFeature::OUTPUT_NAME) : nullptr;
+        pc.diffuse_index = diffuse_img ? diffuse_img->bindless_sampled : UINT32_MAX;
+        pc.specular_index = specular_img ? specular_img->bindless_sampled : UINT32_MAX;
         auto* surface = cl.graph->image("G_Surface");
         pc.surface_index = surface ? surface->bindless_sampled : UINT32_MAX;
         auto* emissive = cl.graph->image("G_Emissive");
@@ -196,6 +180,7 @@ void LightingFeature::build(RenderGraph& g)
     }
     if (!g.image_resource("G_Normal")) return;
     g.add(&lighting_pass);
+    if (diffuse) diffuse->add_capture(g);
 }
 
 }

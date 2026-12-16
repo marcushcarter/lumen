@@ -24,12 +24,15 @@ float sun_pcf(uint p_index, uint p_sampler, vec2 p_uv, float p_ref, bool p_wide)
         const vec2 h = texel * 0.5;
         return 0.25 * (sun_tap(p_index, p_sampler, p_uv + vec2(-h.x, -h.y), p_ref) + sun_tap(p_index, p_sampler, p_uv + vec2(h.x, -h.y), p_ref) + sun_tap(p_index, p_sampler, p_uv + vec2(-h.x, h.y), p_ref) + sun_tap(p_index, p_sampler, p_uv + vec2(h.x, h.y), p_ref));
     }
-    const float w[3] = float[3](1.0, 2.0, 1.0);
-    float lit = 0.0;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) lit += w[x + 1] * w[y + 1] * sun_tap(p_index, p_sampler, p_uv + vec2(float(x), float(y)) * texel, p_ref);
-    }
-    return lit * (1.0 / 16.0);
+    const vec2 tc = p_uv / texel;
+    const vec2 base = floor(tc + 0.5);
+    const vec2 st = tc + 0.5 - base;
+    const vec2 origin = (base - 0.5) * texel;
+    const vec2 w0 = 3.0 - 2.0 * st;
+    const vec2 w1 = 1.0 + 2.0 * st;
+    const vec2 o0 = ((2.0 - st) / w0 - 1.0) * texel;
+    const vec2 o1 = (st / w1 + 1.0) * texel;
+    return (w0.x * w0.y * sun_tap(p_index, p_sampler, origin + vec2(o0.x, o0.y), p_ref) + w1.x * w0.y * sun_tap(p_index, p_sampler, origin + vec2(o1.x, o0.y), p_ref) + w0.x * w1.y * sun_tap(p_index, p_sampler, origin + vec2(o0.x, o1.y), p_ref) + w1.x * w1.y * sun_tap(p_index, p_sampler, origin + vec2(o1.x, o1.y), p_ref)) * (1.0 / 16.0);
 }
 
 bool sun_map(SunShadowBuffer p_s, DirectLightBuffer p_l, uint p_c, vec3 p_world, vec3 p_n, uint p_quality, out float r_lit, out float r_edge) {

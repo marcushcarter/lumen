@@ -1,6 +1,5 @@
 #pragma once
 #include <core/physics/physics_types.h>
-#include <core/physics/buoyancy.h>
 #include <core/base/error.h>
 #include <memory>
 #include <vector>
@@ -37,24 +36,6 @@ struct PhysicsWorld
     float accumulator = 0.0f;
     const CollisionCache* collision_cache = nullptr;
     uint64_t _steps = 0;
-
-    static constexpr float WATER_DENSITY = 1000.0f;
-    static constexpr uint32_t BUOYANCY_GRID = 4;
-    static constexpr float BUOYANCY_SQUARE_PX = 7.0f;
-    static constexpr float SPLASH_SPEED = 2.5f;
-    static constexpr float SPLASH_MAX_SUBMERGED = 0.8f;
-    static constexpr float SPLASH_COOLDOWN = 0.4f;
-    static constexpr float WAKE_SUBMERGED = 0.05f;
-    static inline NoWater NO_WATER;
-    WaterQuery* water = &NO_WATER;
-    bool buoyancy_forces = false;
-    bool buoyancy_push = false;
-    vec3 buoyancy_focus = vec3(0.0f);
-    static constexpr size_t BUOYANCY_LOD_STRIDE = 8;
-    static constexpr float BUOYANCY_LOD_VOLUME = 0.05f;
-    static constexpr float BUOYANCY_LOD_DISTANCE = 30.0f;
-    float buoyancy_drag = 1.0f;
-    uint32_t buoyancy_grid = BUOYANCY_GRID;
 
     PhysicsWorld();
     ~PhysicsWorld();
@@ -117,11 +98,6 @@ struct PhysicsWorld
     uint64_t steps() const { return _steps; }
 
     void debug_draw(DebugDraw& r_draw, const vec3& p_camera_position) const;
-
-    const BuoyancyBody* buoyancy(PhysicsBodyId p_body) const;
-    void update_buoyancy() const;
-    void _apply_buoyancy();
-    void debug_draw_buoyancy(DebugDraw& r_draw, const vec3& p_center, float p_radius) const;
 };
 
 Error physics_initialize();

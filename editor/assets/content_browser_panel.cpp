@@ -764,7 +764,7 @@ void ContentBrowserPanel::_delete_folder(EditorContext& ctx, const std::filesyst
         if (ec) break;
         if (it->is_directory(ec)) continue;
         const std::filesystem::path ext = it->path().extension();
-        if (ext == ".ltexture" || ext == ".lmesh" || ext == ".lmaterial" || ext == ".lanim" || ext == ".lterrain" || ext == ".lwater") _delete_content(ctx, it->path(), files);
+        if (ext == ".ltexture" || ext == ".lmesh" || ext == ".lmaterial" || ext == ".lanim" || ext == ".lterrain") _delete_content(ctx, it->path(), files);
     }
     files.push_back(p_folder);
     _delete_files(std::move(files));

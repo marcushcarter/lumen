@@ -8,10 +8,11 @@ layout(local_size_x = 256) in;
 
 layout(push_constant, scalar) uniform Push {
     SunReceiverBuffer receivers;
+    uint first;
 } pc;
 
 void main() {
-    const uint base = gl_WorkGroupID.x * SUN_RECEIVER_CELLS;
+    const uint base = (gl_WorkGroupID.x + pc.first) * SUN_RECEIVER_CELLS;
     for (uint level = 1u; level < SUN_RECEIVER_LEVELS; level++) {
         const uint size = SUN_RECEIVER_SIZE >> level;
         const uint src = base + sun_receiver_level_offset(level - 1u);

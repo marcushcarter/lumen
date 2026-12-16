@@ -71,22 +71,9 @@ struct DirectLight
     vec3 moon_toa = vec3(0.0f);
     float light_scale = 1.0f;
     vec4 star_frame[3] = { vec4(1.0f, 0.0f, 0.0f, 0.0f), vec4(0.0f, 1.0f, 0.0f, 0.0f), vec4(0.0f, 0.0f, 1.0f, 0.0f) };
-    vec4 fog_params = vec4(0.0f);
-    vec4 fog_params2 = vec4(0.0f);
-    vec4 cloud_params = vec4(0.0f);
-    vec4 cloud_wind = vec4(0.0f);
-    vec4 cloud_shadow_rect = vec4(0.0f);
-    uint32_t fog_volume = UINT32_MAX;
-    uint32_t cloud_color = UINT32_MAX;
-    uint32_t cloud_depth = UINT32_MAX;
-    uint32_t cloud_shadow = UINT32_MAX;
-    uint32_t noise_shape = UINT32_MAX;
-    uint32_t noise_detail = UINT32_MAX;
-    uint32_t noise_weather = UINT32_MAX;
-    uint32_t noise_sampler = UINT32_MAX;
 };
 
-static_assert(sizeof(DirectLight) == 2336, "DirectLight layout changed");
+static_assert(sizeof(DirectLight) == 2224, "DirectLight layout changed");
 
 struct SunShadowMapsGpu
 {
@@ -111,49 +98,6 @@ inline uint32_t instance_tint(const vec4& p_tint)
     const vec4 c = glm::clamp(p_tint, vec4(0.0f), vec4(1.0f)) * 255.0f + 0.5f;
     return (uint32_t)c.x | ((uint32_t)c.y << 8) | ((uint32_t)c.z << 16) | ((uint32_t)c.w << 24);
 }
-
-static constexpr uint32_t SDF_CLIPMAP_LEVELS = 8;
-static constexpr float SDF_MAX_DISTANCE = 2000.0f;
-static constexpr uint32_t SDF_CLIPMAP_RESOLUTION = 128;
-static constexpr float SDF_CLIPMAP_VOXEL = 0.25f;
-static constexpr float SDF_CLIPMAP_BAND_VOXELS = 8.0f;
-static constexpr uint32_t SDF_UPDATE_TILE = 8;
-
-struct SdfInstance
-{
-    vec4 world_to_local[3];
-    vec3 box_min;
-    float scale;
-    vec3 box_max;
-    uint32_t sdf;
-    uint32_t slot_base;
-    uint32_t tint;
-    uint32_t slot_count;
-    uint32_t _pad;
-};
-static_assert(sizeof(SdfInstance) == 96, "SdfInstance must match the GPU SdfInstance");
-
-struct SdfLevelGpu
-{
-    vec3 min;
-    float voxel;
-    vec3 max;
-    float band;
-    uint32_t distance_index;
-    uint32_t material_index;
-    uint32_t _pad[2];
-};
-static_assert(sizeof(SdfLevelGpu) == 48, "SdfLevelGpu must match the GPU SdfLevel");
-
-struct SdfClipmapGpu
-{
-    uint32_t level_count;
-    uint32_t valid_mask;
-    uint32_t sampler_index;
-    uint32_t resolution;
-    SdfLevelGpu levels[SDF_CLIPMAP_LEVELS];
-};
-static_assert(sizeof(SdfClipmapGpu) == 16 + 48 * SDF_CLIPMAP_LEVELS, "SdfClipmapGpu must match the GPU SdfClipmap");
 
 struct SkinInstance
 {
@@ -285,7 +229,7 @@ struct TerrainUniform
     uint64_t tile_table;
     uint64_t patches;
     uint32_t coarse_base;
-    uint32_t _pad;
+    uint32_t grads_base;
     uint64_t bounds;
 };
 static_assert(sizeof(TerrainUniform) == 184, "TerrainUniform layout changed");

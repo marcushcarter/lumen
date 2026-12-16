@@ -1,0 +1,86 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/direct_light.glsl"
+#include "common/gbuffer.glsl"
+#include "common/sky.glsl"
+#include "common/brdf.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+
+#include "lighting/gi_screen.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer light;
+    uint depth_index;
+    uint normal_index;
+    uint surface_index;
+    uint motion_index;
+    uint color_index;
+    uint sampler_index;
+    uint out_slot;
+    uint frame;
+    uint width;
+    uint height;
+} pc;
+
+const uint STEPS = 24u;
+const float STEP_EXPONENT = 1.6;
+const float THICKNESS = 0.03;
+const float RANGE = 500.0;
+const float BIAS_BASE = 0.005;
+const float BIAS_SCALE = 0.001;
+const float RADIANCE_MAX = 32.0;
+const float EDGE_FADE = 0.2;
+const float TOWARD_CAMERA_START = 0.0;
+const float TOWARD_CAMERA_END = 0.35;
+
+vec4 trace_tile(ivec2 tile, ivec2 full) {
+    const ivec2 pixel = gi_tile_pixel(tile, pc.frame, full);
+    const float raw = texelFetch(u_textures[pc.depth_index], pixel, 0).r;
+    if (raw == 0.0) return vec4(0.0);
+    const float roughness = texelFetch(u_textures[pc.surface_index], pixel, 0).r;
+    if (roughness >= GI_SPEC_ROUGH_MAX) return vec4(0.0);
+    const float depth = ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z);
+    const vec3 n = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], pixel, 0).rg);
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), pixel, depth, full);
+    const vec3 v = normalize(cam - pos);
+    const vec2 u = ss_random(pixel, pc.frame, 3u);
+    vec3 dir = reflect(-v, brdf_sample_vndf(n, v, brdf_alpha(roughness, 0.0), u.x, u.y));
+    if (dot(dir, n) <= 0.0) dir = reflect(-v, n);
+    vec3 radiance = sky_specular(pc.light, dir, roughness);
+    const float ss_weight = 1.0 - smoothstep(TOWARD_CAMERA_START, TOWARD_CAMERA_END, dot(dir, v));
+    if (ss_weight > 0.0) {
+        const vec3 origin = pos + n * (BIAS_BASE + depth * BIAS_SCALE);
+        vec2 uv;
+        float free_t;
+        bool clear;
+        const int result = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, pc.depth_index, full, origin, dir, RANGE, STEPS, STEP_EXPONENT, THICKNESS, ss_random(pixel, pc.frame, 4u).x, uv, free_t, clear);
+        if (result == SS_TRACE_HIT) {
+            const vec4 hit = gi_screen_radiance(pc.color_index, pc.motion_index, pc.sampler_index, uv, full, RADIANCE_MAX);
+            if (hit.a > 0.0) {
+                const float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+                radiance = mix(radiance, hit.rgb, smoothstep(0.0, EDGE_FADE, edge) * ss_weight);
+            }
+        }
+    }
+    return vec4(radiance, 1.0);
+}
+
+void main() {
+    const ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(tile, imageSize(u_storage_rgba16f[pc.out_slot])))) return;
+    const ivec2 full = ivec2(pc.width, pc.height);
+    imageStore(u_storage_rgba16f[pc.out_slot], tile, all(lessThan(tile * GI_TILE, full)) ? trace_tile(tile, full) : vec4(0.0));
+}

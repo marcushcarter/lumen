@@ -1,5 +1,4 @@
 #pragma once
-#include <core/rendering/water_gpu.h>
 #include <drivers/vulkan/device_driver_vulkan.h>
 #include <core/rendering/scene_gpu.h>
 #include <core/rendering/debug_draw.h>
@@ -116,8 +115,6 @@ struct FrameData
     bool dev = false;
     bool lit = true;
     bool ray_tracing = true;
-    uint32_t cache_view = 0;
-    bool reflection_path = false;
     bool hiz_history_valid = false;
 
     uint32_t output_width = 0;
@@ -135,7 +132,6 @@ struct FrameData
     CameraUniform camera{};
 
     std::vector<DebugLine> debug_lines;
-    WaterGpuLink* water = nullptr;
 
     struct EntityCache {
         mat4 prev_mtx;

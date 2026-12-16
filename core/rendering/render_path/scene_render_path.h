@@ -7,7 +7,8 @@
 #include <core/rendering/features/post/upscale_feature.h>
 #include <core/rendering/features/post/motion_blur_feature.h>
 #include <core/rendering/features/debug/debug_lines_feature.h>
-#include <core/rendering/features/water/water_feature.h>
+#include <core/rendering/features/lighting/diffuse_gi_feature.h>
+#include <core/rendering/features/lighting/specular_gi_feature.h>
 
 namespace lumen {
 
@@ -15,8 +16,9 @@ struct SceneRenderPath : RenderPath
 {
     GeometryFeature geometry;
     SunShadowFeature sun_shadow;
+    DiffuseGIFeature diffuse_gi;
+    SpecularGIFeature specular_gi;
     LightingFeature lighting;
-    WaterFeature water;
     UpscaleFeature upscale;
     MotionBlurFeature motion_blur;
     PostProcessFeature post;
@@ -25,12 +27,15 @@ struct SceneRenderPath : RenderPath
     void _register_features() override {
         features.push_back(&geometry);
         features.push_back(&sun_shadow);
+        features.push_back(&diffuse_gi);
+        features.push_back(&specular_gi);
         features.push_back(&lighting);
-        features.push_back(&water);
         features.push_back(&upscale);
         features.push_back(&motion_blur);
         features.push_back(&post);
         post.motion_blur = &motion_blur;
+        specular_gi.diffuse = &diffuse_gi;
+        lighting.diffuse = &diffuse_gi;
     }
 };
 

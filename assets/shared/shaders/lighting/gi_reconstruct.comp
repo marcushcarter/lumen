@@ -1,0 +1,124 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+#include "lighting/ss_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(constant_id = 0) const bool SPECULAR = false;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    uint sample_index;
+    uint depth_index;
+    uint normal_index;
+    uint surface_index;
+    uint guide_slot;
+    uint out_slot;
+    uint frame;
+    uint width;
+    uint height;
+} pc;
+
+const float PLANE_TOLERANCE = 0.02;
+const float PLANE_MIN = 0.01;
+const float DIFFUSE_SIGMA = 4.0;
+const float SPECULAR_SIGMA_MIN = 1.5;
+const float ROUGHNESS_SCALE = 8.0;
+const float MIN_WEIGHT = 1e-4;
+const int GROUP_TILES = 8 / GI_TILE;
+const int SHARED_TILES = GROUP_TILES + 2;
+
+shared vec4 s_radiance[SHARED_TILES * SHARED_TILES];
+shared vec4 s_position[SHARED_TILES * SHARED_TILES];
+shared vec3 s_normal[SHARED_TILES * SHARED_TILES];
+
+float normal_weight(float p_cos) {
+    const float c2 = p_cos * p_cos;
+    const float c4 = c2 * c2;
+    const float c8 = c4 * c4;
+    if (!SPECULAR) return c8;
+    const float c16 = c8 * c8;
+    return c16 * c16;
+}
+
+void load_tile(uint p_i, ivec2 p_base, ivec2 p_full, vec3 p_cam, vec3 p_forward) {
+    const ivec2 t = p_base + ivec2(int(p_i) % SHARED_TILES, int(p_i) / SHARED_TILES);
+    const ivec2 tiles = (p_full + GI_TILE - 1) / GI_TILE;
+    vec4 radiance = vec4(0.0);
+    vec4 position = vec4(0.0);
+    vec3 normal = vec3(0.0);
+    if (all(greaterThanEqual(t, ivec2(0))) && all(lessThan(t, tiles))) {
+        radiance = texelFetch(u_textures[pc.sample_index], t, 0);
+        const ivec2 q = gi_tile_pixel(t, pc.frame, p_full);
+        const float raw = texelFetch(u_textures[pc.depth_index], q, 0).r;
+        if (radiance.a > 0.0 && ss_finite(radiance) && raw != 0.0) {
+            position.xyz = ss_world_position(pc.camera.inv_view_proj, p_cam, p_forward, q, ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z), p_full);
+            if (SPECULAR) position.w = texelFetch(u_textures[pc.surface_index], q, 0).r;
+            normal = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], q, 0).rg);
+        } else {
+            radiance = vec4(0.0);
+        }
+    }
+    s_radiance[p_i] = radiance;
+    s_position[p_i] = position;
+    s_normal[p_i] = normal;
+}
+
+void main() {
+    const ivec2 full = ivec2(pc.width, pc.height);
+    const ivec2 base = ivec2(gl_WorkGroupID.xy) * GROUP_TILES - 1;
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 forward = ss_camera_forward(pc.camera.inv_view_proj, cam);
+    if (gl_LocalInvocationIndex < uint(SHARED_TILES * SHARED_TILES)) load_tile(gl_LocalInvocationIndex, base, full, cam, forward);
+    barrier();
+
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, full))) return;
+    const float raw = texelFetch(u_textures[pc.depth_index], p, 0).r;
+    if (raw == 0.0) {
+        if (!SPECULAR) imageStore(u_storage_rgba16f[pc.guide_slot], p, vec4(SS_DEPTH_SKY, 0.5, 0.5, 1.0));
+        imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(0.0));
+        return;
+    }
+    const float depth = ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z);
+    const vec2 oct = texelFetch(u_textures[pc.normal_index], p, 0).rg;
+    const float roughness = texelFetch(u_textures[pc.surface_index], p, 0).r;
+    if (!SPECULAR) imageStore(u_storage_rgba16f[pc.guide_slot], p, vec4(depth, oct, roughness));
+    if (SPECULAR && roughness >= GI_SPEC_ROUGH_MAX) {
+        imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(0.0));
+        return;
+    }
+    const vec3 n = gbuffer_decode_normal(oct);
+    const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, forward, p, depth, full);
+    const float sigma = SPECULAR ? mix(SPECULAR_SIGMA_MIN, DIFFUSE_SIGMA, roughness / GI_SPEC_ROUGH_MAX) : DIFFUSE_SIGMA;
+    const float inv_sigma = -1.0 / (2.0 * sigma * sigma);
+    const float inv_plane = -1.0 / (depth * PLANE_TOLERANCE + PLANE_MIN);
+    const ivec2 local = p / GI_TILE - base;
+    vec3 sum = vec3(0.0);
+    float wsum = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            const int i = (local.y + y) * SHARED_TILES + local.x + x;
+            const vec4 s = s_radiance[i];
+            if (s.a <= 0.0) continue;
+            const vec4 q_pos = s_position[i];
+            const ivec2 q = gi_tile_pixel(base + local + ivec2(x, y), pc.frame, full);
+            const vec2 d = vec2(q - p);
+            float w = exp(abs(dot(n, q_pos.xyz - pos)) * inv_plane + dot(d, d) * inv_sigma) * normal_weight(max(dot(s_normal[i], n), 0.0));
+            if (SPECULAR) w *= exp(-abs(q_pos.w - roughness) * ROUGHNESS_SCALE);
+            sum += s.rgb * w;
+            wsum += w;
+        }
+    }
+    imageStore(u_storage_rgba16f[pc.out_slot], p, wsum > MIN_WEIGHT ? vec4(sum / wsum, 1.0) : vec4(0.0));
+}

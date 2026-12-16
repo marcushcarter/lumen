@@ -5,37 +5,19 @@ const uint SS_NONE = 0xFFFFFFFFu;
 const float SS_TRACE_FIRST_PIXELS = 0.5;
 const float SS_DEPTH_SKY = 0.0;
 const vec3 SS_LUMA = vec3(0.2126, 0.7152, 0.0722);
-const float SS_SAME_DEPTH = 0.1;
-const float SS_SAME_NORMAL = 0.85;
 const float SS_PI = 3.14159265359;
-
-const float SS_RF_ROUGH_MAX = 0.5;
-const int SS_SCALE = 2;
-const float SS_RF_DIELECTRIC_ROUGH = 0.3;
-const float SS_RF_FADE = 0.75;
-const float SS_SKIPPED = -1.0;
-const float SS_UNKNOWN = -2.0;
-const float SS_EMPTY = -3.0;
-const float SS_RF_MIRROR_ROUGH = 0.15;
-
-uint ss_rf_order(ivec2 p_h, uint p_frame) {
-    uint x = uint(p_h.x >> 1) * 73856093u ^ uint(p_h.y >> 1) * 19349663u;
-    x ^= x >> 16u;
-    x *= 0x7feb352du;
-    x ^= x >> 15u;
-    x *= 0x846ca68bu;
-    x ^= x >> 16u;
-    return p_frame + x;
-}
+const float SS_EDGE_PIXELS = 2.0;
 
 const int SS_TRACE_MISS = 0;
 const int SS_TRACE_HIT = 1;
 const int SS_TRACE_OFFSCREEN = 2;
 
-float ss_rf_weight(float p_roughness, float p_metallic) {
-    const float limit = mix(SS_RF_DIELECTRIC_ROUGH, SS_RF_ROUGH_MAX, p_metallic);
-    return 1.0 - smoothstep(limit * SS_RF_FADE, limit, p_roughness);
-}
+const int GI_TILE = 4;
+const uint GI_TILE_CELLS = 16u;
+const float GI_SPEC_ROUGH_MAX = 0.6;
+const float GI_SPEC_ROUGH_FADE = 0.45;
+
+const uint GI_CELL_ORDER[16] = uint[16](0u, 10u, 2u, 8u, 5u, 15u, 7u, 13u, 1u, 11u, 3u, 9u, 4u, 14u, 6u, 12u);
 
 float ss_linear_depth(float p_raw, float p_near, float p_far) {
     return p_raw == 0.0 ? SS_DEPTH_SKY : p_near * p_far / (p_raw * (p_far - p_near) + p_near);
@@ -53,28 +35,21 @@ vec3 ss_world_position(mat4 p_inv_view_proj, vec3 p_camera, vec3 p_forward, ivec
     return p_camera + dir * (p_linear / max(dot(dir, p_forward), 1e-4));
 }
 
-float ss_guide_pack(uint p_cell, float p_roughness) {
-    return float(p_cell) + clamp(p_roughness, 0.0, 0.99);
+ivec2 gi_cell_pixel(ivec2 p_tile, uint p_cell, ivec2 p_full) {
+    return min(p_tile * GI_TILE + ivec2(p_cell & 3u, p_cell >> 2u), p_full - 1);
 }
 
-float ss_guide_roughness(float p_w) {
-    return fract(p_w);
+uint gi_tile_cell(ivec2 p_tile, uint p_frame) {
+    return GI_CELL_ORDER[(p_frame + (uint(p_tile.x) * 73856093u ^ uint(p_tile.y) * 19349663u)) & 15u];
 }
 
-ivec2 ss_guide_pixel_scaled(ivec2 p_h, float p_w, ivec2 p_full, int p_scale) {
-    const uint cell = uint(p_w) & 3u;
-    return min(p_h * p_scale + ivec2(cell & 1u, cell >> 1u) * (p_scale - 1), p_full - 1);
-}
-
-ivec2 ss_guide_pixel(ivec2 p_h, float p_w, ivec2 p_full) {
-    return ss_guide_pixel_scaled(p_h, p_w, p_full, SS_SCALE);
+ivec2 gi_tile_pixel(ivec2 p_tile, uint p_frame, ivec2 p_full) {
+    return gi_cell_pixel(p_tile, gi_tile_cell(p_tile, p_frame), p_full);
 }
 
 bool ss_finite(vec4 p_v) {
     return !any(isnan(p_v)) && !any(isinf(p_v));
 }
-
-const float SS_EDGE_PIXELS = 2.0;
 
 bool ss_inside(vec2 p_uv, ivec2 p_full) {
     const vec2 px = p_uv * vec2(p_full);

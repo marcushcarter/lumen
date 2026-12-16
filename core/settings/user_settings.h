@@ -31,9 +31,7 @@ struct UserSettings
     int lighting_quality = 2;
     int reflection_quality = 0;
     int advanced_weather_effect = 0;
-    int water_quality = 0;
     int foliage_density = 0;
-    int volumetric_fog_quality = 0;
     int effect_quality = 0;
     int simulation_quality = 0;
     int post_proc_quality = 0;

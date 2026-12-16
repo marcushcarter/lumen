@@ -29,7 +29,6 @@ Error Scene::initialize()
     component_register_saved<CharacterComponent>("Character", "character");
     component_register_saved<LookAtComponent>("Look At", "look_at");
     component_register_saved<AttentionPointComponent>("Attention Point", "attention_point");
-    component_register_saved<WaterSourceComponent>("Water Source", "water_source");
     component_register_saved<TemplateInstanceComponent>("Template", "template", false);
     component_register<TemplatePartComponent>("Template Part", false);
     component_register_saved<StaticTag>("Static", "static", false);
@@ -72,7 +71,6 @@ void Scene::unload()
     shadows = {};
     physics = {};
     terrain = {};
-    water = {};
     if (track_changes) changed_all = true;
     static_version++;
     structure_version++;

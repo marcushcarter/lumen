@@ -44,7 +44,8 @@ Error TerrainCache::initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_fra
     frame_count = p_frame_count;
 
     const VkDeviceSize words = (VkDeviceSize)COARSE_POOL_WORDS + (VkDeviceSize)TERRAIN_FINE_SLOTS * FINE_SLOT_WORDS + (VkDeviceSize)TERRAIN_SMALL_SLOTS * SMALL_SLOT_WORDS;
-    heights = dd->buffer_create({ .size = words * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = true, .name = "terrain_heights" });
+    grads_words = words;
+    heights = dd->buffer_create({ .size = words * 3 * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = true, .name = "terrain_heights" });
     LUMEN_ERR_FAIL_COND_V(!heights.buffer, FAILED);
 
     staging.resize(frame_count);
@@ -138,6 +139,7 @@ void TerrainCache::_activate(Guid p_terrain)
     tiles.assign(source.tile_count(), Tile{});
     origin = source.origin();
     coarse_pending = true;
+    coarse_grads.clear();
     _compute_ranges();
 
     tile_table.assign(source.tile_count(), TerrainTileGpu{ 0u, TERRAIN_LOD_NONE });
@@ -215,6 +217,23 @@ VkDeviceSize TerrainCache::_slot_word(uint32_t p_slot) const
 {
     if (p_slot < TERRAIN_FINE_SLOTS) return (VkDeviceSize)COARSE_POOL_WORDS + (VkDeviceSize)p_slot * FINE_SLOT_WORDS;
     return (VkDeviceSize)COARSE_POOL_WORDS + (VkDeviceSize)TERRAIN_FINE_SLOTS * FINE_SLOT_WORDS + (VkDeviceSize)(p_slot - TERRAIN_FINE_SLOTS) * SMALL_SLOT_WORDS;
+}
+
+void TerrainCache::_build_grads(const uint16_t* p_heights, uint32_t p_w, uint32_t p_h, uint32_t* r_grads)
+{
+    for (uint32_t y = 0; y < p_h; y++) {
+        const uint32_t y0 = y > 0 ? y - 1 : 0;
+        const uint32_t y1 = std::min(y + 1, p_h - 1);
+        for (uint32_t x = 0; x < p_w; x++) {
+            const uint32_t x0 = x > 0 ? x - 1 : 0;
+            const uint32_t x1 = std::min(x + 1, p_w - 1);
+            const int32_t gx = (((int32_t)p_heights[y * p_w + x0] - (int32_t)p_heights[y * p_w + x1]) * 2) / (int32_t)std::max(x1 - x0, 1u);
+            const int32_t gz = (((int32_t)p_heights[y0 * p_w + x] - (int32_t)p_heights[y1 * p_w + x]) * 2) / (int32_t)std::max(y1 - y0, 1u);
+            const int32_t qx = std::clamp(gx / 2, -32768, 32767);
+            const int32_t qz = std::clamp(gz / 2, -32768, 32767);
+            r_grads[y * p_w + x] = ((uint32_t)qx & 0xFFFFu) | ((uint32_t)qz << 16);
+        }
+    }
 }
 
 bool TerrainCache::_stage(const void* p_data, VkDeviceSize p_bytes, VkDeviceSize p_dst)
@@ -296,11 +315,13 @@ void TerrainCache::_receive(uint64_t p_frame_number)
         }
         uint32_t slot = TERRAIN_LOD_NONE;
         const VkDeviceSize bytes = (VkDeviceSize)r->samples.size() * sizeof(uint16_t);
-        if (upload_used + ((bytes + 3) & ~(VkDeviceSize)3) > UPLOAD_BUDGET || !_alloc_slot(r->lod, p_frame_number, slot)) {
+        const VkDeviceSize grad_bytes = (VkDeviceSize)r->grads.size() * sizeof(uint32_t);
+        if (upload_used + ((bytes + 3) & ~(VkDeviceSize)3) + grad_bytes > UPLOAD_BUDGET || !_alloc_slot(r->lod, p_frame_number, slot)) {
             ready[kept++] = r;
             continue;
         }
         _stage(r->samples.data(), bytes, _slot_word(slot) * sizeof(uint32_t));
+        _stage(r->grads.data(), grad_bytes, (grads_words + _slot_word(slot) * 2) * sizeof(uint32_t));
         _release_slot(tile.slot, p_frame_number);
         tile.slot = slot;
         tile.lod = r->lod;
@@ -343,6 +364,11 @@ void TerrainCache::_plan_streaming(const vec3& p_camera)
         inflight.push_back(r);
         job_system().run_background_owned([r, path, offset] {
             r->ok = _read_range(path, offset, (uint64_t)r->samples.size() * sizeof(uint16_t), r->samples.data());
+            if (r->ok) {
+                const uint32_t n = lterrain_lod_samples(r->lod);
+                r->grads.resize(r->samples.size());
+                _build_grads(r->samples.data(), n, n, r->grads.data());
+            }
             r->done.store(true, std::memory_order_release);
         }, nullptr, "Terrain Stream");
     }
@@ -414,7 +440,21 @@ void TerrainCache::update(Guid p_terrain, const CameraUniform& p_camera, uint64_
     if (p_terrain != _requested) _activate(p_terrain);
     if (!source.valid()) return;
 
-    if (coarse_pending && _stage(source.coarse.data(), (VkDeviceSize)source.coarse.size() * sizeof(uint16_t), 0)) coarse_pending = false;
+    if (coarse_pending) {
+        const VkDeviceSize coarse_bytes = (VkDeviceSize)source.coarse.size() * sizeof(uint16_t);
+        const VkDeviceSize grad_bytes = (VkDeviceSize)source.coarse.size() * sizeof(uint32_t);
+        if (upload_used + ((coarse_bytes + 3) & ~(VkDeviceSize)3) + grad_bytes <= UPLOAD_BUDGET) {
+            if (coarse_grads.size() != source.coarse.size()) {
+                coarse_grads.resize(source.coarse.size());
+                _build_grads(source.coarse.data(), source.header.coarse_w, source.header.coarse_h, coarse_grads.data());
+            }
+            _stage(source.coarse.data(), coarse_bytes, 0);
+            _stage(coarse_grads.data(), grad_bytes, grads_words * sizeof(uint32_t));
+            coarse_grads.clear();
+            coarse_grads.shrink_to_fit();
+            coarse_pending = false;
+        }
+    }
 
     const bool replay = freeze && frozen;
     if (!replay) {
@@ -470,6 +510,7 @@ void TerrainCache::update(Guid p_terrain, const CameraUniform& p_camera, uint64_
     u.tile_table = tb.device_address;
     u.patches = pb.device_address;
     u.coarse_base = 0;
+    u.grads_base = (uint32_t)grads_words;
     u.bounds = bounds.device_address;
     dd->buffer_update(ub, &u, sizeof(TerrainUniform));
     dd->buffer_flush(ub, 0, sizeof(TerrainUniform));

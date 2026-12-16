@@ -77,6 +77,7 @@ GiHit gi_world_trace(GiWorld p_w, vec3 p_start, vec3 p_dir, float p_t_min) {
         if (steps >= SDF_MAX_STEPS && t < SDF_MAX_DISTANCE) {
             vec3 cached;
             if (rc_read(p_w.cache, p_w.camera, p_start + p_dir * t, -p_dir, vec2(0.5), cached)) {
+                h.pos = p_start + p_dir * t;
                 h.radiance = cached;
                 h.source = GI_SOURCE_CACHE;
                 return h;

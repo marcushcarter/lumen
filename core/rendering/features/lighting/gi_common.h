@@ -34,18 +34,18 @@ inline drivers::DeviceDriverVulkan::ImageCreateInfo gi_image(const char* p_name,
     return ci;
 }
 
-inline drivers::DeviceDriverVulkan::ImageCreateInfo gi_block_image(const char* p_name, uint32_t p_width, uint32_t p_height, uint32_t p_block)
+inline drivers::DeviceDriverVulkan::ImageCreateInfo gi_block_image(const char* p_name, uint32_t p_width, uint32_t p_height, uint32_t p_block, VkFormat p_format = VK_FORMAT_R16G16B16A16_SFLOAT)
 {
-    drivers::DeviceDriverVulkan::ImageCreateInfo ci = gi_image(p_name);
+    drivers::DeviceDriverVulkan::ImageCreateInfo ci = gi_image(p_name, p_format);
     ci.sizing = drivers::DeviceDriverVulkan::ImageCreateInfo::Sizing::FIXED;
     ci.fixed_width = std::max((p_width + p_block - 1) / p_block, 1u);
     ci.fixed_height = std::max((p_height + p_block - 1) / p_block, 1u);
     return ci;
 }
 
-inline drivers::DeviceDriverVulkan::ImageCreateInfo gi_tile_image(const char* p_name, uint32_t p_width, uint32_t p_height)
+inline drivers::DeviceDriverVulkan::ImageCreateInfo gi_tile_image(const char* p_name, uint32_t p_width, uint32_t p_height, VkFormat p_format = VK_FORMAT_R16G16B16A16_SFLOAT)
 {
-    return gi_block_image(p_name, p_width, p_height, GI_TILE);
+    return gi_block_image(p_name, p_width, p_height, GI_TILE, p_format);
 }
 
 struct GiPersistent

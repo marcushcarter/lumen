@@ -94,6 +94,7 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Shadow Cascades", &DV_CAT_SHADOWS, nullptr, DebugViewOp::SHADOW_CASCADES, DebugViewInputs::SHADOWS | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
 
     { nullptr, "Diffuse GI Samples", &DV_CAT_GI, "GI_DiffuseSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Diffuse GI ReSTIR", &DV_CAT_GI, "GI_DiffuseRestir", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Diffuse GI Temporal Filter", &DV_CAT_GI, "GI_DiffuseHistory", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Diffuse GI Spatial Filter", &DV_CAT_GI, "GI_Diffuse", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Diffuse GI Near", &DV_CAT_GI, "GI_DiffuseNear", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },

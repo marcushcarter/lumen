@@ -16,6 +16,7 @@ layout(set = 0, binding = 0) uniform texture2D u_textures[];
 layout(set = 0, binding = 0) uniform texture3D u_textures3d[];
 layout(set = 0, binding = 0) uniform utexture3D u_utextures3d[];
 layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 1, rgba32ui) uniform writeonly uimage2D u_storage_rgba32ui[];
 layout(set = 0, binding = 2) uniform sampler u_samplers[];
 layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
 
@@ -24,6 +25,7 @@ layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
 #include "lighting/terrain_trace.glsl"
 #include "lighting/sdf_trace.glsl"
 #include "lighting/gi_world.glsl"
+#include "lighting/gi_restir.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -45,6 +47,7 @@ layout(push_constant, scalar) uniform Push {
     uint width;
     uint height;
     float color_scale;
+    uint hit_slot;
 } pc;
 
 const uint STEPS = 16u;
@@ -55,7 +58,8 @@ const float BIAS_BASE = 0.01;
 const float BIAS_SCALE = 0.002;
 const float RADIANCE_MAX = 32.0;
 
-vec4 trace_tile(ivec2 tile, ivec2 full) {
+vec4 trace_tile(ivec2 tile, ivec2 full, out uvec4 r_hit) {
+    r_hit = uvec4(0u, 0u, 0u, RESTIR_NO_NORMAL);
     const ivec2 pixel = gi_tile_pixel(tile, pc.frame, full);
     const float raw = texelFetch(u_textures[pc.depth_index], pixel, 0).r;
     if (raw == 0.0) return vec4(0.0);
@@ -73,6 +77,10 @@ vec4 trace_tile(ivec2 tile, ivec2 full) {
         const vec4 hit = gi_screen_radiance(pc.color_index, pc.motion_index, pc.sampler_index, uv, full, pc.color_scale, RADIANCE_MAX);
         if (hit.a > 0.0) {
             rc_add(pc.cache, cam, pos, n, hit.rgb);
+            const ivec2 hp = min(ivec2(uv * vec2(full)), full - 1);
+            const float hit_raw = texelFetch(u_textures[pc.depth_index], hp, 0).r;
+            const vec3 hit_pos = hit_raw == 0.0 ? origin + dir * free_t : ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), hp, ss_linear_depth(hit_raw, pc.camera.near_z, pc.camera.far_z), full);
+            r_hit = uvec4(floatBitsToUint(hit_pos), restir_pack_normal(gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], hp, 0).rg)));
             return vec4(hit.rgb, GI_SOURCE_SCREEN);
         }
     }
@@ -80,6 +88,9 @@ vec4 trace_tile(ivec2 tile, ivec2 full) {
     const GiHit h = gi_world_trace(w, origin + dir * free_t, dir, 0.0);
     const vec3 radiance = ss_clamp_luminance(gi_world_shade(w, h, ss_random(pixel, pc.frame, 3u)), RADIANCE_MAX);
     rc_add(pc.cache, cam, pos, n, radiance);
+    const bool far_sky = h.source == GI_SOURCE_SKY;
+    const vec3 hit_pos = far_sky ? pos + dir * RESTIR_SKY_DISTANCE : h.pos;
+    r_hit = uvec4(floatBitsToUint(hit_pos), h.hit ? restir_pack_normal(h.normal) : RESTIR_NO_NORMAL);
     return vec4(radiance, h.source);
 }
 
@@ -87,5 +98,8 @@ void main() {
     const ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(tile, imageSize(u_storage_rgba16f[pc.out_slot])))) return;
     const ivec2 full = ivec2(pc.width, pc.height);
-    imageStore(u_storage_rgba16f[pc.out_slot], tile, all(lessThan(tile * GI_TILE, full)) ? trace_tile(tile, full) : vec4(0.0));
+    uvec4 hit = uvec4(0u, 0u, 0u, RESTIR_NO_NORMAL);
+    const vec4 sample_value = all(lessThan(tile * GI_TILE, full)) ? trace_tile(tile, full, hit) : vec4(0.0);
+    imageStore(u_storage_rgba16f[pc.out_slot], tile, sample_value);
+    imageStore(u_storage_rgba32ui[pc.hit_slot], tile, hit);
 }

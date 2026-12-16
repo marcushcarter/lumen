@@ -1,0 +1,95 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
+layout(set = 0, binding = 1, rgba32ui) uniform writeonly uimage2D u_storage_rgba32ui[];
+
+#include "lighting/ss_common.glsl"
+#include "lighting/gi_restir.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    uint depth_index;
+    uint normal_index;
+    uint motion_index;
+    uint sample_index;
+    uint hit_index;
+    uint prev_index[3];
+    uint out_slot[3];
+    uint frame;
+    uint width;
+    uint height;
+    uint history;
+} pc;
+
+const float M_MAX = 20.0;
+
+void write_reservoir(ivec2 p_tile, GiReservoir p_r) {
+    uvec4 a;
+    uvec4 b;
+    uvec4 c;
+    restir_store(p_r, a, b, c);
+    imageStore(u_storage_rgba32ui[pc.out_slot[0]], p_tile, a);
+    imageStore(u_storage_rgba32ui[pc.out_slot[1]], p_tile, b);
+    imageStore(u_storage_rgba32ui[pc.out_slot[2]], p_tile, c);
+}
+
+void main() {
+    const ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 tiles = textureSize(u_textures[pc.sample_index], 0);
+    if (any(greaterThanEqual(tile, tiles))) return;
+    const ivec2 full = ivec2(pc.width, pc.height);
+    GiReservoir r = restir_empty();
+    if (any(greaterThanEqual(tile * GI_TILE, full))) {
+        write_reservoir(tile, r);
+        return;
+    }
+    const ivec2 pixel = gi_tile_pixel(tile, pc.frame, full);
+    const float raw = texelFetch(u_textures[pc.depth_index], pixel, 0).r;
+    if (raw == 0.0) {
+        write_reservoir(tile, r);
+        return;
+    }
+    const float depth = ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z);
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 n = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], pixel, 0).rg);
+    const vec3 x = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), pixel, depth, full);
+    r.receiver = x;
+    r.receiver_normal = restir_pack_normal(n);
+    float wsum = 0.0;
+
+    const vec4 s = texelFetch(u_textures[pc.sample_index], tile, 0);
+    if (s.a > 0.0 && ss_finite(s)) {
+        const uvec4 h = texelFetch(u_utextures[pc.hit_index], tile, 0);
+        GiReservoir c = r;
+        c.hit = uintBitsToFloat(h.xyz);
+        c.hit_normal = h.w;
+        c.radiance = s.rgb;
+        const float cos_theta = restir_cos(x, n, c.hit);
+        c.m = 1.0;
+        c.w = cos_theta > 1e-4 ? RESTIR_PI / cos_theta : 0.0;
+        restir_merge(r, wsum, c, x, n, 1.0, 0.0);
+    }
+
+    if (pc.history != 0u) {
+        const vec2 uv = (vec2(pixel) + 0.5) / vec2(full);
+        const vec2 prev_uv = uv - texelFetch(u_textures[pc.motion_index], pixel, 0).rg;
+        if (ss_inside(prev_uv, full)) {
+            const ivec2 prev_tile = min(ivec2(prev_uv * vec2(full)) / GI_TILE, tiles - 1);
+            GiReservoir p = restir_load(texelFetch(u_utextures[pc.prev_index[0]], prev_tile, 0), texelFetch(u_utextures[pc.prev_index[1]], prev_tile, 0), texelFetch(u_utextures[pc.prev_index[2]], prev_tile, 0));
+            if (restir_similar(p, x, n, depth) && !isnan(p.w) && !isinf(p.w)) restir_merge(r, wsum, p, x, n, min(p.m, M_MAX), ss_random(pixel, pc.frame, 41u).x);
+        }
+    }
+    restir_finish(r, wsum);
+    r.m = min(r.m, M_MAX);
+    write_reservoir(tile, r);
+}

@@ -1,0 +1,68 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+#include "lighting/ss_common.glsl"
+#include "lighting/gi_restir.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    uint reservoir_index[3];
+    uint out_slot;
+    uint frame;
+    uint width;
+    uint height;
+} pc;
+
+const uint SAMPLES = 4u;
+const float RADIUS = 3.0;
+const float M_MAX = 40.0;
+const float RADIANCE_MAX = 32.0;
+
+GiReservoir load_tile(ivec2 p_tile) {
+    return restir_load(texelFetch(u_utextures[pc.reservoir_index[0]], p_tile, 0), texelFetch(u_utextures[pc.reservoir_index[1]], p_tile, 0), texelFetch(u_utextures[pc.reservoir_index[2]], p_tile, 0));
+}
+
+void main() {
+    const ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 tiles = textureSize(u_utextures[pc.reservoir_index[0]], 0);
+    if (any(greaterThanEqual(tile, tiles))) return;
+    const GiReservoir center = load_tile(tile);
+    if (center.m <= 0.0) {
+        imageStore(u_storage_rgba16f[pc.out_slot], tile, vec4(0.0));
+        return;
+    }
+    const vec3 x = center.receiver;
+    const vec3 n = restir_unpack_normal(center.receiver_normal);
+    const float depth = max(dot(x - pc.camera.position.xyz, ss_camera_forward(pc.camera.inv_view_proj, pc.camera.position.xyz)), 0.0);
+    GiReservoir r = center;
+    r.m = 0.0;
+    float wsum = 0.0;
+    restir_merge(r, wsum, center, x, n, center.m, 0.0);
+    const ivec2 key = tile * GI_TILE;
+    const vec2 u0 = ss_random(key, pc.frame, 51u);
+    const float angle0 = u0.x * 6.28318530718;
+    for (uint i = 0u; i < SAMPLES; i++) {
+        const float angle = angle0 + float(i) * 2.39996322973;
+        const float radius = 1.0 + (RADIUS - 1.0) * sqrt(fract(u0.y + float(i) * 0.61803398875));
+        const ivec2 q = tile + ivec2(round(vec2(cos(angle), sin(angle)) * radius));
+        if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, tiles)) || q == tile) continue;
+        const GiReservoir s = load_tile(q);
+        if (!restir_similar(s, x, n, depth) || isnan(s.w) || isinf(s.w)) continue;
+        restir_merge(r, wsum, s, x, n, min(s.m, M_MAX), ss_random(key, pc.frame, 61u + i).x);
+    }
+    restir_finish(r, wsum);
+    const vec3 e = ss_clamp_luminance(restir_estimate(r), RADIANCE_MAX);
+    imageStore(u_storage_rgba16f[pc.out_slot], tile, vec4(e, 1.0));
+}

@@ -82,6 +82,7 @@ bool sdf_march(SdfClipmapBuffer p_c, vec3 p_o, vec3 p_d, float p_t_min, float p_
         }
         t += max(d, level.voxel * SDF_MIN_STEP_VOXELS);
     }
+    r_t = min(t, t_max);
     return false;
 }
 

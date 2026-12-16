@@ -1,0 +1,67 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "common/tonemap.glsl"
+#include "lighting/ss_common.glsl"
+#include "lighting/radiance_cache.glsl"
+#include "editor/debug_op.glsl"
+#include "editor/debug_palette.glsl"
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    RadianceCacheBuffer cache;
+    uint depth_index;
+    uint normal_index;
+    uint out_slot;
+    uint op;
+    uint width;
+    uint height;
+} pc;
+
+const vec3 MISSING = vec3(0.25, 0.0, 0.25);
+const vec3 EMPTY = vec3(0.04);
+const float SHADE = 0.6;
+
+void main() {
+    const ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= int(pc.width) || coord.y >= int(pc.height)) return;
+    if (!rc_on(pc.cache)) {
+        imageStore(u_storage_rgba16f[pc.out_slot], coord, vec4(MISSING, 1.0));
+        return;
+    }
+    const ivec2 full = textureSize(u_textures[nonuniformEXT(pc.depth_index)], 0);
+    const ivec2 pixel = min(coord * full / ivec2(pc.width, pc.height), full - 1);
+    const float raw = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], pixel, 0).r;
+    if (raw == 0.0) {
+        imageStore(u_storage_rgba16f[pc.out_slot], coord, vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 n = gbuffer_decode_normal(texelFetch(u_textures[nonuniformEXT(pc.normal_index)], pixel, 0).rg);
+    const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), pixel, ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z), full);
+    uint slot;
+    uint key;
+    rc_cell(pos, n, rc_level(pos, cam), slot, key);
+    const uint index = rc_find(pc.cache, slot, key);
+    vec3 color;
+    if (pc.op == OP_RADIANCE_CACHE_CELLS) {
+        const float facing = mix(1.0 - SHADE, 1.0, abs(dot(n, normalize(cam - pos))));
+        color = (index == RC_NONE ? EMPTY : hash_color(key)) * facing;
+    } else {
+        const uvec4 cell = index == RC_NONE ? uvec4(0u) : pc.cache.cells[index];
+        color = (cell.w & 0xFFFFu) == 0u ? MISSING : display_output(vec3(unpackHalf2x16(cell.x), unpackHalf2x16(cell.y).x) * pc.camera.pre_exposure, coord).rgb;
+    }
+    imageStore(u_storage_rgba16f[pc.out_slot], coord, vec4(color, 1.0));
+}

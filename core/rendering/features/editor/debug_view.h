@@ -28,6 +28,8 @@ enum class DebugViewOp : uint32_t {
     SDF_STEPS = 37,
     GI_VISIBILITY = 38,
     GI_SOURCE = 39,
+    RADIANCE_CACHE = 40,
+    RADIANCE_CACHE_CELLS = 41,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -41,6 +43,7 @@ enum class DebugViewInputs : uint32_t {
     GBUFFER = 1u << 7,
     SHADOWS = 1u << 13,
     SDF = 1u << 14,
+    CACHE = 1u << 15,
 };
 
 constexpr DebugViewInputs operator|(DebugViewInputs a, DebugViewInputs b) { return (DebugViewInputs)((uint32_t)a | (uint32_t)b); }
@@ -97,6 +100,8 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Diffuse GI Near Visibility", &DV_CAT_GI, "GI_DiffuseNear", DebugViewOp::GI_VISIBILITY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Diffuse GI Far Source", &DV_CAT_GI, "GI_DiffuseSample", DebugViewOp::GI_SOURCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Diffuse GI History Length", &DV_CAT_GI, "GI_DiffuseHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Radiance Cache", &DV_CAT_GI, nullptr, DebugViewOp::RADIANCE_CACHE, DebugViewInputs::CACHE | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
+    { nullptr, "Radiance Cache Cells", &DV_CAT_GI, nullptr, DebugViewOp::RADIANCE_CACHE_CELLS, DebugViewInputs::CACHE | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
 
     { nullptr, "Specular GI Samples", &DV_CAT_REFLECTIONS, "GI_SpecularSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Specular GI Temporal Filter", &DV_CAT_REFLECTIONS, "GI_SpecularHistory", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },

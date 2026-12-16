@@ -24,5 +24,7 @@ const uint OP_WORLD_REPRESENTATION = 36u;
 const uint OP_SDF_STEPS = 37u;
 const uint OP_GI_VISIBILITY = 38u;
 const uint OP_GI_SOURCE = 39u;
+const uint OP_RADIANCE_CACHE = 40u;
+const uint OP_RADIANCE_CACHE_CELLS = 41u;
 
 #endif

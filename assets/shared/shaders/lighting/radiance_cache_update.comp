@@ -1,0 +1,95 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/direct_light.glsl"
+#include "common/gbuffer.glsl"
+#include "common/sky.glsl"
+#include "common/color.glsl"
+#include "common/geometry.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 0) uniform texture3D u_textures3d[];
+layout(set = 0, binding = 0) uniform utexture3D u_utextures3d[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
+
+#include "lighting/ss_common.glsl"
+#include "lighting/sun_shadow.glsl"
+#include "lighting/terrain_trace.glsl"
+#include "lighting/sdf_trace.glsl"
+#include "lighting/gi_world.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer light;
+    SunShadowBuffer shadows;
+    SdfClipmapBuffer clipmap;
+    UintBuffer materials;
+    TerrainBuffer terrain;
+    RadianceCacheBuffer cache;
+    uint depth_index;
+    uint normal_index;
+    uint frame;
+    uint width;
+    uint height;
+} pc;
+
+const uint BLOCK = 8u;
+const uint BOUNCES = 2u;
+const float BIAS_BASE = 0.01;
+const float BIAS_SCALE = 0.002;
+
+void main() {
+    const ivec2 full = ivec2(pc.width, pc.height);
+    const ivec2 block = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(block * int(BLOCK), full))) return;
+    const uint pick = rc_hash(uint(block.x) * 73856093u ^ uint(block.y) * 19349663u ^ pc.frame * 83492791u);
+    const ivec2 pixel = min(block * int(BLOCK) + ivec2(pick & 7u, (pick >> 3u) & 7u), full - 1);
+    const float raw = texelFetch(u_textures[pc.depth_index], pixel, 0).r;
+    if (raw == 0.0) return;
+    const float depth = ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z);
+    const vec3 cam = pc.camera.position.xyz;
+    GiWorld w = GiWorld(pc.light, pc.shadows, pc.clipmap, pc.materials, pc.terrain, pc.cache, cam);
+
+    vec3 pos[BOUNCES + 1u];
+    vec3 nrm[BOUNCES + 1u];
+    vec3 emitted[BOUNCES];
+    vec3 albedo[BOUNCES];
+    nrm[0] = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], pixel, 0).rg);
+    pos[0] = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), pixel, depth, full);
+
+    uint v = 0u;
+    vec3 incoming = vec3(0.0);
+    int top = -1;
+    for (;;) {
+        const vec3 dir = ss_cosine_direction(nrm[v], ss_random(pixel, pc.frame, 11u + v));
+        const float bias = v == 0u ? BIAS_BASE + depth * BIAS_SCALE : max(sdf_voxel_at(pc.clipmap, pos[v]), BIAS_BASE) * SDF_BIAS_VOXELS;
+        const GiHit h = gi_world_trace(w, pos[v] + nrm[v] * bias, dir, 0.0);
+        if (!h.hit) {
+            incoming = h.radiance;
+            top = int(v);
+            break;
+        }
+        emitted[v] = h.emitted;
+        albedo[v] = h.albedo;
+        pos[v + 1u] = h.pos;
+        nrm[v + 1u] = h.normal;
+        v++;
+        if (v == BOUNCES) {
+            incoming = emitted[v - 1u] + albedo[v - 1u] * gi_world_irradiance(w, pos[v], nrm[v], ss_random(pixel, pc.frame, 21u));
+            top = int(v) - 1;
+            break;
+        }
+    }
+    for (int k = top; k >= 0; k--) {
+        if (k < top) incoming = emitted[k] + albedo[k] * incoming;
+        rc_add(pc.cache, cam, pos[k], nrm[k], incoming);
+    }
+}

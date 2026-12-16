@@ -2,6 +2,7 @@
 #include <core/rendering/frame_data.h>
 #include <core/rendering/features/lighting/sun_shadow_feature.h>
 #include <core/rendering/features/lighting/sdf_feature.h>
+#include <core/rendering/features/lighting/radiance_cache_feature.h>
 #include <algorithm>
 
 namespace lumen {
@@ -56,6 +57,7 @@ void DiffuseGIFeature::_create_passes()
             b.read_buffer("Terrain", GI_COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
             b.read_buffer("TerrainHeights", GI_COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         }
+        RadianceCacheFeature::write(b);
         gi_write(b, SAMPLE_NAME);
     };
     trace_pass.execute = [this](RenderGraph::CommandList& cl) {
@@ -76,6 +78,7 @@ void DiffuseGIFeature::_create_passes()
             VkDeviceAddress clipmap;
             VkDeviceAddress materials;
             VkDeviceAddress terrain;
+            VkDeviceAddress cache;
             uint32_t depth_index;
             uint32_t normal_index;
             uint32_t motion_index;
@@ -86,7 +89,7 @@ void DiffuseGIFeature::_create_passes()
             uint32_t width;
             uint32_t height;
             float color_scale;
-        } pc{ camera->device_address, light->device_address, SunShadowFeature::address(cl), SdfFeature::address(cl), materials ? materials->device_address : 0, terrain ? terrain->device_address : 0, depth->bindless_sampled, normal->bindless_sampled, motion->bindless_sampled, color_ready ? color->bindless_sampled : UINT32_MAX, cl.dd->default_sampler.bindless_sampler, out->bindless_storage, frame, cl.graph->width, cl.graph->height, color_scale };
+        } pc{ camera->device_address, light->device_address, SunShadowFeature::address(cl), SdfFeature::address(cl), materials ? materials->device_address : 0, terrain ? terrain->device_address : 0, RadianceCacheFeature::address(cl), depth->bindless_sampled, normal->bindless_sampled, motion->bindless_sampled, color_ready ? color->bindless_sampled : UINT32_MAX, cl.dd->default_sampler.bindless_sampler, out->bindless_storage, frame, cl.graph->width, cl.graph->height, color_scale };
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         cl.dd->command_bind_pipeline(cl.cmd, trace_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);

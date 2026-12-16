@@ -23,6 +23,7 @@ layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
 #include "lighting/sun_shadow.glsl"
 #include "lighting/terrain_trace.glsl"
 #include "lighting/sdf_trace.glsl"
+#include "lighting/gi_world.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -33,6 +34,7 @@ layout(push_constant, scalar) uniform Push {
     SdfClipmapBuffer clipmap;
     UintBuffer materials;
     TerrainBuffer terrain;
+    RadianceCacheBuffer cache;
     uint depth_index;
     uint normal_index;
     uint motion_index;
@@ -52,41 +54,6 @@ const float RANGE = 50.0;
 const float BIAS_BASE = 0.01;
 const float BIAS_SCALE = 0.002;
 const float RADIANCE_MAX = 32.0;
-const float SHADOW_BIAS_VOXELS = 1.0;
-const float TERRAIN_SHADOW_BIAS = 0.5;
-const float TERRAIN_FAR = 100000.0;
-const float GI_PI = 3.14159265359;
-
-const float SOURCE_SCREEN = 1.0;
-const float SOURCE_SDF = 2.0;
-const float SOURCE_HEIGHTFIELD = 3.0;
-const float SOURCE_SKY = 4.0;
-
-vec3 hit_lighting(vec3 p_albedo, vec3 p_emissive, vec3 p_pos, vec3 p_n, float p_bias) {
-    const float n_dot_l = max(dot(p_n, -pc.light.direction), 0.0);
-    float sun = n_dot_l;
-    if (n_dot_l > 0.0 && any(notEqual(uvec2(pc.shadows), uvec2(0u)))) sun *= sun_far(pc.shadows, pc.light, p_pos + p_n * p_bias, p_n, 0u);
-    return p_albedo * (pc.light.illuminance * (sun / GI_PI) + sky_ambient(pc.light, p_n)) + p_emissive * pc.light.light_scale;
-}
-
-vec4 world_radiance(vec3 p_start, vec3 p_dir) {
-    if (sdf_on(pc.clipmap)) {
-        float t;
-        uint level;
-        if (sdf_trace(pc.clipmap, p_start, p_dir, 0.0, SDF_MAX_DISTANCE, t, level)) {
-            const vec3 p = p_start + p_dir * t;
-            const SdfSurface s = sdf_surface(pc.clipmap, pc.materials, level, p);
-            const vec3 n = sdf_normal(pc.clipmap, level, p);
-            return vec4(hit_lighting(s.base, s.emissive, p, n, pc.clipmap.levels[level].voxel * SHADOW_BIAS_VOXELS), SOURCE_SDF);
-        }
-    }
-    float tt;
-    if (any(notEqual(uvec2(pc.terrain), uvec2(0u))) && terrain_trace(pc.terrain, p_start, p_dir, TERRAIN_FAR, tt)) {
-        const vec3 p = p_start + p_dir * tt;
-        return vec4(hit_lighting(SDF_TERRAIN_ALBEDO, vec3(0.0), p, terrain_normal(pc.terrain, p), TERRAIN_SHADOW_BIAS), SOURCE_HEIGHTFIELD);
-    }
-    return vec4(sky_radiance(pc.light, p_dir), SOURCE_SKY);
-}
 
 vec4 trace_tile(ivec2 tile, ivec2 full) {
     const ivec2 pixel = gi_tile_pixel(tile, pc.frame, full);
@@ -104,10 +71,16 @@ vec4 trace_tile(ivec2 tile, ivec2 full) {
     const int result = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, pc.depth_index, full, origin, dir, RANGE, STEPS, STEP_EXPONENT, THICKNESS, ss_random(pixel, pc.frame, 2u).x, uv, free_t, clear);
     if (result == SS_TRACE_HIT) {
         const vec4 hit = gi_screen_radiance(pc.color_index, pc.motion_index, pc.sampler_index, uv, full, pc.color_scale, RADIANCE_MAX);
-        if (hit.a > 0.0) return vec4(hit.rgb, SOURCE_SCREEN);
+        if (hit.a > 0.0) {
+            rc_add(pc.cache, cam, pos, n, hit.rgb);
+            return vec4(hit.rgb, GI_SOURCE_SCREEN);
+        }
     }
-    const vec4 world = world_radiance(origin + dir * free_t, dir);
-    return vec4(ss_clamp_luminance(world.rgb, RADIANCE_MAX), world.a);
+    GiWorld w = GiWorld(pc.light, pc.shadows, pc.clipmap, pc.materials, pc.terrain, pc.cache, cam);
+    const GiHit h = gi_world_trace(w, origin + dir * free_t, dir, 0.0);
+    const vec3 radiance = ss_clamp_luminance(gi_world_shade(w, h, ss_random(pixel, pc.frame, 3u)), RADIANCE_MAX);
+    rc_add(pc.cache, cam, pos, n, radiance);
+    return vec4(radiance, h.source);
 }
 
 void main() {

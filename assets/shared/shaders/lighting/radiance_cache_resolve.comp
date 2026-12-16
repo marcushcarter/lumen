@@ -1,0 +1,69 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_scalar_block_layout : require
+
+#include "lighting/radiance_cache.glsl"
+
+layout(local_size_x = 256) in;
+
+layout(push_constant, scalar) uniform Push {
+    RadianceCacheBuffer cache;
+    float boost;
+} pc;
+
+const uint MAX_AGE = 64u;
+const uint MAX_HISTORY = 32u;
+const float ALPHA_MIN = 1.0 / float(MAX_HISTORY);
+const float ALPHA_MAX = 0.5;
+const float SIGMA_FLOOR = 0.1;
+const float Z_LOW = 1.5;
+const float Z_HIGH = 4.0;
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x;
+    if (i >= RC_CAPACITY || pc.cache.keys[i] == 0u) return;
+    const uint base = i * 4u;
+    const uint count = pc.cache.accum[base + 3u];
+    uvec4 cell = pc.cache.cells[i];
+    uint age = cell.w >> 16u;
+    uint history = cell.w & 0xFFFFu;
+    if (count == 0u) {
+        age++;
+        if (age > MAX_AGE) {
+            pc.cache.keys[i] = 0u;
+            pc.cache.cells[i] = uvec4(0u);
+        } else {
+            pc.cache.cells[i].w = (age << 16u) | history;
+        }
+        return;
+    }
+    const vec3 sum = vec3(pc.cache.accum[base], pc.cache.accum[base + 1u], pc.cache.accum[base + 2u]);
+    pc.cache.accum[base] = 0u;
+    pc.cache.accum[base + 1u] = 0u;
+    pc.cache.accum[base + 2u] = 0u;
+    pc.cache.accum[base + 3u] = 0u;
+    const vec3 s = sum / (RC_SCALE * float(min(count, RC_FRAME_SAMPLES)));
+    const float l = dot(s, RC_LUMA);
+    vec3 radiance = s;
+    float m1 = l;
+    float m2 = l * l;
+    if (history == 0u) {
+        history = 1u;
+    } else {
+        const vec2 rg = unpackHalf2x16(cell.x);
+        const vec2 bm = unpackHalf2x16(cell.y);
+        const float old_m1 = bm.y;
+        const float old_m2 = unpackHalf2x16(cell.z).x;
+        const float sigma = sqrt(max(old_m2 - old_m1 * old_m1, 0.0)) + old_m1 * SIGMA_FLOOR + 1e-4;
+        const float z = abs(l - old_m1) / sigma;
+        float alpha = max(1.0 / float(history + 1u), ALPHA_MIN);
+        alpha = max(alpha, ALPHA_MAX * clamp((z - Z_LOW) / (Z_HIGH - Z_LOW), 0.0, 1.0));
+        alpha = max(alpha, pc.boost);
+        radiance = mix(vec3(rg, bm.x), s, alpha);
+        m1 = mix(old_m1, l, alpha);
+        m2 = mix(old_m2, l * l, alpha);
+        history = min(min(history + 1u, MAX_HISTORY), uint(1.0 / alpha) + 1u);
+    }
+    pc.cache.cells[i] = uvec4(packHalf2x16(radiance.rg), packHalf2x16(vec2(radiance.b, m1)), packHalf2x16(vec2(m2, 0.0)), history);
+}

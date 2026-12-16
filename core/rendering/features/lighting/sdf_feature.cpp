@@ -178,28 +178,82 @@ void SdfFeature::_gather_static()
     upload_dynamic = true;
 }
 
+void SdfFeature::_dirty_move(uint32_t p_levels, vec3 p_old_lo, vec3 p_old_hi, vec3 p_lo, vec3 p_hi)
+{
+    const bool overlap = glm::all(glm::lessThanEqual(p_old_lo, p_hi)) && glm::all(glm::greaterThanEqual(p_old_hi, p_lo));
+    if (overlap) {
+        _dirty_world(p_levels, glm::min(p_old_lo, p_lo), glm::max(p_old_hi, p_hi));
+    } else {
+        _dirty_world(p_levels, p_old_lo, p_old_hi);
+        _dirty_world(p_levels, p_lo, p_hi);
+    }
+}
+
+bool SdfFeature::_moved(const mat4& p_baked, const mat4& p_model, float p_voxel)
+{
+    if (glm::length(vec3(p_model[3]) - vec3(p_baked[3])) > p_voxel * DYNAMIC_MOVE_VOXELS) return true;
+    for (int a = 0; a < 3; a++) {
+        const float lb = glm::length(vec3(p_baked[a]));
+        const float lm = glm::length(vec3(p_model[a]));
+        if (!(lb > 0.0f) || !(lm > 0.0f)) return true;
+        if (std::abs(lm - lb) > lb * DYNAMIC_SCALE_TOLERANCE) return true;
+        if (glm::dot(vec3(p_baked[a]) / lb, vec3(p_model[a]) / lm) < DYNAMIC_TURN_COS) return true;
+    }
+    return false;
+}
+
 void SdfFeature::_gather_dynamic()
 {
     FrameData& f = *ctx->frame;
     cpu_instances.resize(static_count);
     instance_levels.resize(static_count);
-    _scratch_tracked.clear();
+    dynamic_frame++;
     uint64_t hash = _hash_bytes(&static_count, sizeof(static_count));
     const uint32_t count = std::min((uint32_t)f.instances_scratch.size(), (uint32_t)f.transforms_scratch.size());
     for (uint32_t i = 0; i < count; i++) {
         const Instance& inst = f.instances_scratch[i];
+        const mat4& model = f.transforms_scratch[i].curr_mtx;
         SdfInstance s;
-        if (!_make_instance(inst, f.transforms_scratch[i].curr_mtx, s)) continue;
+        if (!_make_instance(inst, model, s)) continue;
         const uint32_t mask = _instance_levels(s, true);
-        const uint64_t h = _hash_instance(s);
         cpu_instances.push_back(s);
         instance_levels.push_back(mask);
-        hash = _hash_bytes(&h, sizeof(h), hash);
-        _scratch_tracked[inst.entity_id] = { s.box_min, s.box_max, h, mask };
+        hash = _hash_bytes(&s, sizeof(s), hash);
+        const uint64_t content = _hash_bytes(&s.sdf, sizeof(uint32_t) * 4);
+        auto [it, inserted] = dynamic_tracked.try_emplace(inst.entity_id);
+        DynamicTracked& t = it->second;
+        for (uint32_t l = 0; l < DYNAMIC_LEVELS; l++) {
+            const uint32_t bit = 1u << l;
+            const bool want = (mask & bit) != 0;
+            const bool had = !inserted && (t.levels & bit) != 0;
+            Baked& b = t.baked[l];
+            if (!want) {
+                if (had) _dirty_world(bit, b.lo, b.hi);
+                continue;
+            }
+            if (!had) {
+                _dirty_world(bit, s.box_min, s.box_max);
+            } else if (content != t.content || _moved(b.model, model, _level_voxel(l))) {
+                _dirty_move(bit, b.lo, b.hi, s.box_min, s.box_max);
+            } else {
+                continue;
+            }
+            b = { model, s.box_min, s.box_max };
+        }
+        t.content = content;
+        t.levels = mask;
+        t.seen = dynamic_frame;
     }
-    uint32_t changes = 0;
-    _diff(dynamic_tracked, _scratch_tracked, changes);
-    std::swap(dynamic_tracked, _scratch_tracked);
+    for (auto it = dynamic_tracked.begin(); it != dynamic_tracked.end();) {
+        if (it->second.seen == dynamic_frame) {
+            ++it;
+            continue;
+        }
+        for (uint32_t l = 0; l < DYNAMIC_LEVELS; l++) {
+            if (it->second.levels & (1u << l)) _dirty_world(1u << l, it->second.baked[l].lo, it->second.baked[l].hi);
+        }
+        it = dynamic_tracked.erase(it);
+    }
     if (hash != dynamic_hash) {
         dynamic_hash = hash;
         upload_dynamic = true;
@@ -218,13 +272,7 @@ void SdfFeature::_diff(std::unordered_map<uint32_t, Tracked>& r_old, std::unorde
         const Tracked& o = it->second;
         if (o.hash == n.hash) continue;
         r_changes++;
-        const bool overlap = glm::all(glm::lessThanEqual(o.lo, n.hi)) && glm::all(glm::greaterThanEqual(o.hi, n.lo));
-        if (overlap) {
-            _dirty_world(o.levels | n.levels, glm::min(o.lo, n.lo), glm::max(o.hi, n.hi));
-        } else {
-            _dirty_world(o.levels, o.lo, o.hi);
-            _dirty_world(n.levels, n.lo, n.hi);
-        }
+        _dirty_move(o.levels | n.levels, o.lo, o.hi, n.lo, n.hi);
     }
     for (const auto& [key, o] : r_old) {
         if (r_new.find(key) != r_new.end()) continue;
@@ -364,6 +412,15 @@ void SdfFeature::_schedule()
         _add_box(r.level, lo, size);
     }
     regions.resize(keep);
+
+    gpu_boxes.clear();
+    group_count = 0;
+    for (const Box& box : boxes) {
+        const glm::uvec3 groups = (box.size + SDF_UPDATE_TILE - 1u) / SDF_UPDATE_TILE;
+        const float voxel = _level_voxel(box.level);
+        gpu_boxes.push_back({ box.min, box.list_first, box.size, box.list_count, voxel, voxel * SDF_CLIPMAP_BAND_VOXELS, SDF_CLIPMAP_THICKEN_VOXELS[box.level], group_count, distance[box.level].bindless_storage, material[box.level].bindless_storage, groups.x, groups.y });
+        group_count += groups.x * groups.y * groups.z;
+    }
 }
 
 
@@ -415,6 +472,9 @@ Error SdfFeature::create_resources()
         ci.size = (VkDeviceSize)std::max<size_t>(list.size(), 1) * sizeof(uint32_t);
         b.create_buffer(LIST_NAME, ci);
         b.write_buffer(LIST_NAME, COMPUTE_TRANSFER, READ_UPLOAD);
+        ci.size = (VkDeviceSize)std::max<size_t>(gpu_boxes.size(), 1) * sizeof(UpdateBox);
+        b.create_buffer(BOXES_NAME, ci);
+        b.write_buffer(BOXES_NAME, COMPUTE_TRANSFER, READ_UPLOAD);
         if (b.graph->buffer_resource("TerrainHeights")) {
             b.read_buffer("Terrain", COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
             b.read_buffer("TerrainHeights", COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
@@ -436,14 +496,16 @@ Error SdfFeature::create_resources()
         cl.update_buffer("Sdf clipmap", *clipmap, &gpu, sizeof(gpu));
         if (boxes.empty()) return;
         auto* list_buffer = cl.graph->buffer(LIST_NAME);
+        auto* box_buffer = cl.graph->buffer(BOXES_NAME);
         auto* geometry = cl.graph->buffer("Geometry");
         auto* instance_buffer = cl.graph->buffer(INSTANCES_NAME);
-        if (!list_buffer || !geometry || !instance_buffer) return;
+        if (!list_buffer || !box_buffer || !geometry || !instance_buffer || !group_count) return;
         if (upload_static && static_count) _upload(cl, "Sdf static instances", *instance_buffer, cpu_instances.data(), (VkDeviceSize)static_count * sizeof(SdfInstance), 0);
         if (upload_dynamic && cpu_instances.size() > static_count) _upload(cl, "Sdf dynamic instances", *instance_buffer, cpu_instances.data() + static_count, (VkDeviceSize)(cpu_instances.size() - static_count) * sizeof(SdfInstance), (VkDeviceSize)static_count * sizeof(SdfInstance));
         upload_static = false;
         upload_dynamic = false;
-        _upload(cl, "Sdf update list", *list_buffer, list.data(), (VkDeviceSize)list.size() * sizeof(uint32_t), 0);
+        if (!list.empty()) _upload(cl, "Sdf update list", *list_buffer, list.data(), (VkDeviceSize)list.size() * sizeof(uint32_t), 0);
+        _upload(cl, "Sdf update boxes", *box_buffer, gpu_boxes.data(), (VkDeviceSize)gpu_boxes.size() * sizeof(UpdateBox), 0);
         _transfer_to_compute(cl);
 
         struct Push {
@@ -451,16 +513,10 @@ Error SdfFeature::create_resources()
             VkDeviceAddress instances;
             VkDeviceAddress list;
             VkDeviceAddress terrain;
-            int32_t box_min[3];
-            uint32_t list_first;
-            uint32_t box_size[3];
-            uint32_t list_count;
-            float voxel;
-            float band;
-            uint32_t distance_slot;
-            uint32_t material_slot;
+            VkDeviceAddress boxes;
+            uint32_t box_count;
+            uint32_t group_count;
             uint32_t resolution;
-            float thicken;
         } pc{};
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         pc.geometry = geometry->device_address;
@@ -468,23 +524,13 @@ Error SdfFeature::create_resources()
         pc.list = list_buffer->device_address;
         auto* terrain = cl.graph->buffer("TerrainHeights") ? cl.graph->buffer("Terrain") : nullptr;
         pc.terrain = terrain ? terrain->device_address : 0;
+        pc.boxes = box_buffer->device_address;
+        pc.box_count = (uint32_t)gpu_boxes.size();
+        pc.group_count = group_count;
         pc.resolution = SDF_CLIPMAP_RESOLUTION;
         cl.dd->command_bind_pipeline(cl.cmd, update_pipe);
-        for (const Box& box : boxes) {
-            for (int a = 0; a < 3; a++) {
-                pc.box_min[a] = box.min[a];
-                pc.box_size[a] = box.size[a];
-            }
-            pc.list_first = box.list_first;
-            pc.list_count = box.list_count;
-            pc.voxel = _level_voxel(box.level);
-            pc.band = pc.voxel * SDF_CLIPMAP_BAND_VOXELS;
-            pc.thicken = SDF_CLIPMAP_THICKEN_VOXELS[box.level];
-            pc.distance_slot = distance[box.level].bindless_storage;
-            pc.material_slot = material[box.level].bindless_storage;
-            cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-            cl.dispatch("Sdf clipmap update", (box.size.x + SDF_UPDATE_TILE - 1) / SDF_UPDATE_TILE, (box.size.y + SDF_UPDATE_TILE - 1) / SDF_UPDATE_TILE, (box.size.z + SDF_UPDATE_TILE - 1) / SDF_UPDATE_TILE);
-        }
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("Sdf clipmap update", std::min(group_count, DISPATCH_WIDTH), (group_count + DISPATCH_WIDTH - 1) / DISPATCH_WIDTH);
     };
     return Error::OK;
 }

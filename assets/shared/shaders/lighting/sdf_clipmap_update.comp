@@ -6,7 +6,7 @@
 
 #include "common/geometry.glsl"
 #include "common/material.glsl"
-#include "common/terrain.glsl"
+#include "lighting/terrain_trace.glsl"
 #include "lighting/sdf_common.glsl"
 
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
@@ -14,22 +14,37 @@ layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 layout(set = 0, binding = 1, r16f) uniform writeonly image3D u_storage_r16f_3d[];
 layout(set = 0, binding = 1, r32ui) uniform writeonly uimage3D u_storage_r32ui_3d[];
 
+struct SdfBox {
+    ivec3 min;
+    uint list_first;
+    uvec3 size;
+    uint list_count;
+    float voxel;
+    float band;
+    float thicken;
+    uint group_first;
+    uint distance_slot;
+    uint material_slot;
+    uint groups_x;
+    uint groups_y;
+};
+
+layout(buffer_reference, scalar) readonly buffer SdfBoxBuffer { SdfBox data[]; };
+
 layout(push_constant, scalar) uniform Push {
     GeometryBuffer geometry;
     SdfInstanceBuffer instances;
     UintBuffer list;
     TerrainBuffer terrain;
-    ivec3 box_min;
-    uint list_first;
-    uvec3 box_size;
-    uint list_count;
-    float voxel;
-    float band;
-    uint distance_slot;
-    uint material_slot;
+    SdfBoxBuffer boxes;
+    uint box_count;
+    uint group_count;
     uint resolution;
-    float thicken;
 } pc;
+
+const uint DISPATCH_WIDTH = 1024u;
+
+SdfBox g_box;
 
 const uint TILE = 8u;
 const uint GROUP = 64u;
@@ -87,7 +102,7 @@ float instance_distance(SdfInstance p_inst, vec3 p_world, out uint r_slot) {
     UintBuffer words = pc.geometry.sdfs;
     float voxel;
     const float d = mesh_distance(words, p_inst.sdf, local, r_slot, voxel) * p_inst.scale;
-    return d - max(voxel * p_inst.scale * THICKEN_VOXELS, pc.voxel * pc.thicken);
+    return d - max(voxel * p_inst.scale * THICKEN_VOXELS, g_box.voxel * g_box.thicken);
 }
 
 uint instance_material(SdfInstance p_inst, uint p_slot) {
@@ -113,34 +128,53 @@ float terrain_distance(vec3 p_p) {
     TerrainBuffer t = pc.terrain;
     const float spacing = t.origin_spacing.w;
     const vec2 s = (p_p.xz - t.origin_spacing.xz) / spacing;
-    if (any(lessThan(s, vec2(0.0))) || any(greaterThan(s, vec2(t.samples_x - 1u, t.samples_y - 1u)))) return pc.band;
+    if (any(lessThan(s, vec2(0.0))) || any(greaterThan(s, vec2(t.samples_x - 1u, t.samples_y - 1u)))) return g_box.band;
+    const vec2 range = terrain_trace_range(t, terrain_tile_at(t, s));
+    if (p_p.y > range.y + g_box.band) return g_box.band;
+    if (p_p.y < range.x - g_box.band) return -g_box.band;
     float step;
     const float h = t.origin_spacing.y + terrain_height(t, s, step);
     const vec3 n = terrain_normal(t, vec3(p_p.x, h, p_p.z));
     return (p_p.y - h) * n.y;
 }
 
+uvec3 find_tile() {
+    const uint group = gl_WorkGroupID.y * DISPATCH_WIDTH + gl_WorkGroupID.x;
+    uint lo = 0u;
+    uint hi = pc.box_count - 1u;
+    while (lo < hi) {
+        const uint mid = (lo + hi + 1u) >> 1u;
+        if (pc.boxes.data[mid].group_first <= group) lo = mid;
+        else hi = mid - 1u;
+    }
+    g_box = pc.boxes.data[lo];
+    const uint local = group - g_box.group_first;
+    return uvec3(local % g_box.groups_x, (local / g_box.groups_x) % g_box.groups_y, local / (g_box.groups_x * g_box.groups_y));
+}
+
 void main() {
-    const ivec3 box_max = pc.box_min + ivec3(pc.box_size);
-    const ivec3 tile_min = pc.box_min + ivec3(gl_WorkGroupID) * int(TILE);
+    if (gl_WorkGroupID.y * DISPATCH_WIDTH + gl_WorkGroupID.x >= pc.group_count) return;
+    const uvec3 tile = find_tile();
+    const ivec3 box_max = g_box.min + ivec3(g_box.size);
+    const ivec3 tile_min = g_box.min + ivec3(tile) * int(TILE);
     const ivec3 tile_max = min(tile_min + int(TILE), box_max);
-    const vec3 lo = vec3(tile_min) * pc.voxel - pc.band;
-    const vec3 hi = vec3(tile_max) * pc.voxel + pc.band;
+    const vec3 lo = vec3(tile_min) * g_box.voxel - g_box.band;
+    const vec3 hi = vec3(tile_max) * g_box.voxel + g_box.band;
     const ivec3 first = tile_min + ivec3(gl_LocalInvocationID) * 2;
 
     float best[PER_THREAD];
     uint best_material[PER_THREAD];
     for (uint k = 0u; k < PER_THREAD; k++) {
-        best[k] = pc.band;
+        best[k] = g_box.band;
         best_material[k] = NONE;
     }
 
-    for (uint chunk = 0u; chunk < pc.list_count; chunk += GROUP) {
+    for (uint chunk = 0u; chunk < g_box.list_count; chunk += GROUP) {
         if (gl_LocalInvocationIndex == 0u) s_count = 0u;
         barrier();
         const uint li = chunk + gl_LocalInvocationIndex;
-        if (li < pc.list_count) {
-            const uint inst = pc.list.data[pc.list_first + li];
+        if (li < g_box.list_count) {
+            const uint inst = pc.list.data[g_box.list_first + li];
             const SdfInstance s = pc.instances.data[inst];
             if (all(lessThanEqual(s.box_min, hi)) && all(greaterThanEqual(s.box_max, lo))) s_list[atomicAdd(s_count, 1u)] = inst;
         }
@@ -153,7 +187,7 @@ void main() {
                 const ivec3 v = first + ivec3(k & 1u, (k >> 1u) & 1u, k >> 2u);
                 if (any(greaterThanEqual(v, tile_max))) continue;
                 uint slot;
-                const float d = instance_distance(s, (vec3(v) + 0.5) * pc.voxel, slot);
+                const float d = instance_distance(s, (vec3(v) + 0.5) * g_box.voxel, slot);
                 if (d < best[k]) {
                     best[k] = d;
                     best_material[k] = instance_material(s, slot);
@@ -167,7 +201,7 @@ void main() {
         for (uint k = 0u; k < PER_THREAD; k++) {
             const ivec3 v = first + ivec3(k & 1u, (k >> 1u) & 1u, k >> 2u);
             if (any(greaterThanEqual(v, tile_max))) continue;
-            const float d = terrain_distance((vec3(v) + 0.5) * pc.voxel);
+            const float d = terrain_distance((vec3(v) + 0.5) * g_box.voxel);
             if (d < best[k]) {
                 best[k] = d;
                 best_material[k] = SDF_MATERIAL_TERRAIN;
@@ -180,7 +214,7 @@ void main() {
         const ivec3 v = first + ivec3(k & 1u, (k >> 1u) & 1u, k >> 2u);
         if (any(greaterThanEqual(v, tile_max))) continue;
         const ivec3 texel = ((v % n) + n) % n;
-        imageStore(u_storage_r16f_3d[pc.distance_slot], texel, vec4(clamp(best[k] / pc.band, -1.0, 1.0)));
-        imageStore(u_storage_r32ui_3d[pc.material_slot], texel, uvec4(best_material[k]));
+        imageStore(u_storage_r16f_3d[g_box.distance_slot], texel, vec4(clamp(best[k] / g_box.band, -1.0, 1.0)));
+        imageStore(u_storage_r32ui_3d[g_box.material_slot], texel, uvec4(best_material[k]));
     }
 }

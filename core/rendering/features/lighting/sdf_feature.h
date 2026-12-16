@@ -14,6 +14,8 @@ struct SdfFeature : Feature
     static constexpr const char* CLIPMAP_NAME = "SdfClipmap";
     static constexpr const char* INSTANCES_NAME = "SdfInstances";
     static constexpr const char* LIST_NAME = "SdfUpdateList";
+    static constexpr const char* BOXES_NAME = "SdfUpdateBoxes";
+    static constexpr uint32_t DISPATCH_WIDTH = 1024;
     static constexpr const char* MATERIALS_NAME = "SurfaceMaterials";
     static constexpr uint32_t MATERIAL_GROUP = 64;
     static constexpr const char* DISTANCE_NAMES[SDF_CLIPMAP_LEVELS] = { "SdfDistance0", "SdfDistance1", "SdfDistance2", "SdfDistance3", "SdfDistance4" };
@@ -24,7 +26,10 @@ struct SdfFeature : Feature
     static constexpr uint32_t DYNAMIC_LEVELS = 2;
     static constexpr uint32_t STATIC_REGION_LIMIT = 512;
     static constexpr size_t REGION_LIMIT = 4096;
-    static constexpr uint64_t REGION_VOXEL_BUDGET = 512ull * 1024;
+    static constexpr uint64_t REGION_VOXEL_BUDGET = 128ull * 1024;
+    static constexpr float DYNAMIC_MOVE_VOXELS = 0.25f;
+    static constexpr float DYNAMIC_TURN_COS = 0.99863f;
+    static constexpr float DYNAMIC_SCALE_TOLERANCE = 0.02f;
     static constexpr float REGION_PAD_VOXELS = 1.0f;
     static constexpr VkDeviceSize UPLOAD_CHUNK_BYTES = 65536;
 
@@ -46,6 +51,35 @@ struct SdfFeature : Feature
         uint32_t level;
         glm::ivec3 min;
         glm::ivec3 max;
+    };
+
+    struct UpdateBox {
+        glm::ivec3 min;
+        uint32_t list_first;
+        glm::uvec3 size;
+        uint32_t list_count;
+        float voxel;
+        float band;
+        float thicken;
+        uint32_t group_first;
+        uint32_t distance_slot;
+        uint32_t material_slot;
+        uint32_t groups_x;
+        uint32_t groups_y;
+    };
+    static_assert(sizeof(UpdateBox) == 64, "UpdateBox must match the GPU SdfBox");
+
+    struct Baked {
+        mat4 model;
+        vec3 lo;
+        vec3 hi;
+    };
+
+    struct DynamicTracked {
+        Baked baked[DYNAMIC_LEVELS];
+        uint64_t content;
+        uint32_t levels;
+        uint64_t seen;
     };
 
     struct Tracked {
@@ -73,7 +107,10 @@ struct SdfFeature : Feature
     std::vector<uint32_t> static_to_cpu;
     uint32_t static_count = 0;
     std::unordered_map<uint32_t, Tracked> static_tracked;
-    std::unordered_map<uint32_t, Tracked> dynamic_tracked;
+    std::unordered_map<uint32_t, DynamicTracked> dynamic_tracked;
+    uint64_t dynamic_frame = 0;
+    std::vector<UpdateBox> gpu_boxes;
+    uint32_t group_count = 0;
     std::unordered_map<uint32_t, Tracked> _scratch_tracked;
     uint64_t dynamic_hash = 0;
     std::vector<Region> regions;
@@ -98,6 +135,8 @@ struct SdfFeature : Feature
     void _gather_dynamic();
     void _diff(std::unordered_map<uint32_t, Tracked>& r_old, std::unordered_map<uint32_t, Tracked>& r_new, uint32_t& r_changes);
     void _dirty_world(uint32_t p_levels, vec3 p_lo, vec3 p_hi);
+    void _dirty_move(uint32_t p_levels, vec3 p_old_lo, vec3 p_old_hi, vec3 p_lo, vec3 p_hi);
+    static bool _moved(const mat4& p_baked, const mat4& p_model, float p_voxel);
     void _invalidate();
     void _add_box(uint32_t p_level, glm::ivec3 p_min, glm::uvec3 p_size);
     void _schedule();

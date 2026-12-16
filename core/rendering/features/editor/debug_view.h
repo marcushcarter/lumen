@@ -26,6 +26,8 @@ enum class DebugViewOp : uint32_t {
     TAA_HISTORY = 35,
     WORLD_REPRESENTATION = 36,
     SDF_STEPS = 37,
+    GI_VISIBILITY = 38,
+    GI_SOURCE = 39,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -91,6 +93,9 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Diffuse GI Samples", &DV_CAT_GI, "GI_DiffuseSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Diffuse GI Temporal Filter", &DV_CAT_GI, "GI_DiffuseHistory", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Diffuse GI Spatial Filter", &DV_CAT_GI, "GI_Diffuse", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Diffuse GI Near", &DV_CAT_GI, "GI_DiffuseNear", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Diffuse GI Near Visibility", &DV_CAT_GI, "GI_DiffuseNear", DebugViewOp::GI_VISIBILITY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Diffuse GI Far Source", &DV_CAT_GI, "GI_DiffuseSample", DebugViewOp::GI_SOURCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Diffuse GI History Length", &DV_CAT_GI, "GI_DiffuseHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
 
     { nullptr, "Specular GI Samples", &DV_CAT_REFLECTIONS, "GI_SpecularSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
@@ -104,8 +109,8 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Terrain Streaming", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TERRAIN_STREAMING, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
     { nullptr, "Terrain LOD", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TERRAIN_LOD, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
     { nullptr, "Overdraw", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::OVERDRAW, DebugViewInputs::DEPTH },
-    { nullptr, "World Representation", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::WORLD_REPRESENTATION, DebugViewInputs::SDF | DebugViewInputs::TERRAIN },
-    { nullptr, "SDF Steps", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::SDF_STEPS, DebugViewInputs::SDF },
+    { nullptr, "World SDF", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::WORLD_REPRESENTATION, DebugViewInputs::SDF | DebugViewInputs::TERRAIN },
+    { nullptr, "World SDF Steps", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::SDF_STEPS, DebugViewInputs::SDF },
 };
 static constexpr int DEBUG_VIEW_COUNT = (int)(sizeof(DEBUG_VIEWS) / sizeof(DEBUG_VIEWS[0]));
 

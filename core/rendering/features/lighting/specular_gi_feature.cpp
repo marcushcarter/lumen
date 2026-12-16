@@ -77,7 +77,8 @@ void SpecularGIFeature::_create_passes()
             uint32_t width;
             uint32_t height;
             uint32_t mask_index;
-        } pc{ camera->device_address, sample->bindless_sampled, depth->bindless_sampled, normal->bindless_sampled, surface->bindless_sampled, UINT32_MAX, out->bindless_storage, frame + FRAME_OFFSET, cl.graph->width, cl.graph->height, mask->bindless_sampled };
+            uint32_t near_index;
+        } pc{ camera->device_address, sample->bindless_sampled, depth->bindless_sampled, normal->bindless_sampled, surface->bindless_sampled, UINT32_MAX, out->bindless_storage, frame + FRAME_OFFSET, cl.graph->width, cl.graph->height, mask->bindless_sampled, UINT32_MAX };
         cl.dd->command_bind_pipeline(cl.cmd, reconstruct_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
         cl.dispatch("Specular GI reconstruct", gi_groups(out->extent.width), gi_groups(out->extent.height));

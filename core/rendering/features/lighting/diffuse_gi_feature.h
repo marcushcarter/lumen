@@ -10,15 +10,18 @@ struct DiffuseGIFeature : Feature
     static constexpr const char* GUIDE_NAMES[2] = { "GI_Guide", "GI_GuidePrev" };
     static constexpr const char* HISTORY_NAMES[2] = { "GI_DiffuseHistory", "GI_DiffuseHistoryPrev" };
     static constexpr const char* SAMPLE_NAME = "GI_DiffuseSample";
+    static constexpr const char* NEAR_NAME = "GI_DiffuseNear";
     static constexpr const char* CURRENT_NAME = "GI_DiffuseCurrent";
     static constexpr const char* OUTPUT_NAME = "GI_Diffuse";
     static constexpr const char* COLOR_NAME = "PrevSceneColor";
     static constexpr const char* SCENE_NAME = "SceneColor";
 
+    RenderGraph::Pass near_pass;
     RenderGraph::Pass trace_pass;
     RenderGraph::Pass reconstruct_pass;
     RenderGraph::Pass temporal_pass;
     RenderGraph::Pass filter_pass;
+    drivers::DeviceDriverVulkan::Pipeline near_pipe;
     drivers::DeviceDriverVulkan::Pipeline trace_pipe;
     drivers::DeviceDriverVulkan::Pipeline reconstruct_pipe;
     drivers::DeviceDriverVulkan::Pipeline temporal_pipe;

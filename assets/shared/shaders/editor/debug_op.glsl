@@ -22,5 +22,7 @@ const uint OP_METALLIC = 18u;
 const uint OP_TAA_HISTORY = 35u;
 const uint OP_WORLD_REPRESENTATION = 36u;
 const uint OP_SDF_STEPS = 37u;
+const uint OP_GI_VISIBILITY = 38u;
+const uint OP_GI_SOURCE = 39u;
 
 #endif

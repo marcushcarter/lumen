@@ -1,0 +1,65 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+
+#include "lighting/gi_screen.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    uint depth_index;
+    uint normal_index;
+    uint motion_index;
+    uint color_index;
+    uint sampler_index;
+    uint out_slot;
+    uint frame;
+    uint width;
+    uint height;
+    float color_scale;
+} pc;
+
+const uint STEPS = 8u;
+const float STEP_EXPONENT = 1.5;
+const float THICKNESS = 0.05;
+const float BIAS_BASE = 0.01;
+const float BIAS_SCALE = 0.002;
+const float RADIANCE_MAX = 32.0;
+
+vec4 trace_block(ivec2 p_block, ivec2 p_full) {
+    const ivec2 pixel = gi_near_pixel(p_block, pc.frame, p_full);
+    const float raw = texelFetch(u_textures[pc.depth_index], pixel, 0).r;
+    if (raw == 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
+    const float depth = ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z);
+    const vec3 n = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], pixel, 0).rg);
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), pixel, depth, p_full);
+    const vec3 dir = ss_cosine_direction(n, ss_random(pixel, pc.frame, 5u));
+    const vec3 origin = pos + n * (BIAS_BASE + depth * BIAS_SCALE);
+    vec2 uv;
+    float free_t;
+    bool clear;
+    const int result = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, pc.depth_index, p_full, origin, dir, GI_NEAR_DISTANCE, STEPS, STEP_EXPONENT, THICKNESS, ss_random(pixel, pc.frame, 6u).x, uv, free_t, clear);
+    if (result != SS_TRACE_HIT) return vec4(0.0, 0.0, 0.0, 1.0);
+    const vec4 hit = gi_screen_radiance(pc.color_index, pc.motion_index, pc.sampler_index, uv, p_full, pc.color_scale, RADIANCE_MAX);
+    if (hit.a <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
+    return vec4(hit.rgb, 0.0);
+}
+
+void main() {
+    const ivec2 block = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(block, imageSize(u_storage_rgba16f[pc.out_slot])))) return;
+    const ivec2 full = ivec2(pc.width, pc.height);
+    imageStore(u_storage_rgba16f[pc.out_slot], block, all(lessThan(block * GI_NEAR_BLOCK, full)) ? trace_block(block, full) : vec4(0.0, 0.0, 0.0, 1.0));
+}

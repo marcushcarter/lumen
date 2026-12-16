@@ -46,6 +46,14 @@ ivec2 gi_tile_pixel(ivec2 p_tile, uint p_frame, ivec2 p_full) {
     return gi_cell_pixel(p_tile, gi_tile_cell(p_tile, p_frame), p_full);
 }
 
+const int GI_NEAR_BLOCK = 2;
+const float GI_NEAR_DISTANCE = 1.5;
+
+ivec2 gi_near_pixel(ivec2 p_block, uint p_frame, ivec2 p_full) {
+    const uint c = (p_frame + (uint(p_block.x) * 73856093u ^ uint(p_block.y) * 19349663u)) & 3u;
+    return min(p_block * GI_NEAR_BLOCK + ivec2(c & 1u, c >> 1u), p_full - 1);
+}
+
 ivec2 gi_masked_pixel(ivec2 p_tile, uint p_mask, uint p_frame, ivec2 p_full) {
     uint k = (p_frame + (uint(p_tile.x) * 73856093u ^ uint(p_tile.y) * 19349663u)) % uint(bitCount(p_mask));
     uint bits = p_mask;

@@ -1,11 +1,47 @@
 #include <core/rendering/features/lighting/diffuse_gi_feature.h>
 #include <core/rendering/frame_data.h>
+#include <core/rendering/features/lighting/sun_shadow_feature.h>
+#include <core/rendering/features/lighting/sdf_feature.h>
 #include <algorithm>
 
 namespace lumen {
 
 void DiffuseGIFeature::_create_passes()
 {
+    near_pass.name = "DiffuseGINear";
+    near_pass.category = PASS_CATEGORY_GI;
+    near_pass.setup = [](RenderGraph::Builder& b) {
+        b.create_image(NEAR_NAME, gi_block_image(NEAR_NAME, b.graph->width, b.graph->height, GI_NEAR_BLOCK));
+        for (const char* name : { "G_Depth", "G_Normal", "G_Motion", COLOR_NAME }) gi_read(b, name);
+        b.read_buffer("Camera", GI_COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+        gi_write(b, NEAR_NAME);
+    };
+    near_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* depth = cl.graph->image("G_Depth");
+        auto* normal = cl.graph->image("G_Normal");
+        auto* motion = cl.graph->image("G_Motion");
+        auto* color = cl.graph->image(COLOR_NAME);
+        auto* out = cl.graph->image(NEAR_NAME);
+        auto* camera = cl.graph->buffer("Camera");
+        if (!depth || !normal || !motion || !color || !out || !camera) return;
+        struct Push {
+            VkDeviceAddress camera;
+            uint32_t depth_index;
+            uint32_t normal_index;
+            uint32_t motion_index;
+            uint32_t color_index;
+            uint32_t sampler_index;
+            uint32_t out_slot;
+            uint32_t frame;
+            uint32_t width;
+            uint32_t height;
+            float color_scale;
+        } pc{ camera->device_address, depth->bindless_sampled, normal->bindless_sampled, motion->bindless_sampled, color_ready ? color->bindless_sampled : UINT32_MAX, cl.dd->default_sampler.bindless_sampler, out->bindless_storage, frame, cl.graph->width, cl.graph->height, color_scale };
+        cl.dd->command_bind_pipeline(cl.cmd, near_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch("Diffuse GI near", gi_groups(out->extent.width), gi_groups(out->extent.height));
+    };
+
     trace_pass.name = "DiffuseGITrace";
     trace_pass.category = PASS_CATEGORY_GI;
     trace_pass.setup = [](RenderGraph::Builder& b) {
@@ -13,6 +49,13 @@ void DiffuseGIFeature::_create_passes()
         for (const char* name : { "G_Depth", "G_Normal", "G_Motion", COLOR_NAME }) gi_read(b, name);
         b.read_buffer("Camera", GI_COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("DirectLight", GI_COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+        SunShadowFeature::read(b);
+        SdfFeature::read(b);
+        if (b.graph->buffer_resource(SdfFeature::MATERIALS_NAME)) b.read_buffer(SdfFeature::MATERIALS_NAME, GI_COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        if (b.graph->buffer_resource("TerrainHeights")) {
+            b.read_buffer("Terrain", GI_COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
+            b.read_buffer("TerrainHeights", GI_COMPUTE, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        }
         gi_write(b, SAMPLE_NAME);
     };
     trace_pass.execute = [this](RenderGraph::CommandList& cl) {
@@ -24,9 +67,15 @@ void DiffuseGIFeature::_create_passes()
         auto* camera = cl.graph->buffer("Camera");
         auto* light = cl.graph->buffer("DirectLight");
         if (!depth || !normal || !motion || !color || !out || !camera || !light) return;
+        auto* materials = cl.graph->buffer(SdfFeature::MATERIALS_NAME);
+        auto* terrain = cl.graph->buffer("TerrainHeights") ? cl.graph->buffer("Terrain") : nullptr;
         struct Push {
             VkDeviceAddress camera;
             VkDeviceAddress light;
+            VkDeviceAddress shadows;
+            VkDeviceAddress clipmap;
+            VkDeviceAddress materials;
+            VkDeviceAddress terrain;
             uint32_t depth_index;
             uint32_t normal_index;
             uint32_t motion_index;
@@ -37,7 +86,7 @@ void DiffuseGIFeature::_create_passes()
             uint32_t width;
             uint32_t height;
             float color_scale;
-        } pc{ camera->device_address, light->device_address, depth->bindless_sampled, normal->bindless_sampled, motion->bindless_sampled, color_ready ? color->bindless_sampled : UINT32_MAX, cl.dd->default_sampler.bindless_sampler, out->bindless_storage, frame, cl.graph->width, cl.graph->height, color_scale };
+        } pc{ camera->device_address, light->device_address, SunShadowFeature::address(cl), SdfFeature::address(cl), materials ? materials->device_address : 0, terrain ? terrain->device_address : 0, depth->bindless_sampled, normal->bindless_sampled, motion->bindless_sampled, color_ready ? color->bindless_sampled : UINT32_MAX, cl.dd->default_sampler.bindless_sampler, out->bindless_storage, frame, cl.graph->width, cl.graph->height, color_scale };
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         cl.dd->command_bind_pipeline(cl.cmd, trace_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
@@ -48,7 +97,7 @@ void DiffuseGIFeature::_create_passes()
     reconstruct_pass.category = PASS_CATEGORY_GI;
     reconstruct_pass.setup = [](RenderGraph::Builder& b) {
         b.create_image(CURRENT_NAME, gi_image(CURRENT_NAME));
-        for (const char* name : { "G_Depth", "G_Normal", "G_Surface", SAMPLE_NAME }) gi_read(b, name);
+        for (const char* name : { "G_Depth", "G_Normal", "G_Surface", SAMPLE_NAME, NEAR_NAME }) gi_read(b, name);
         b.read_buffer("Camera", GI_COMPUTE, VK_ACCESS_2_UNIFORM_READ_BIT);
         gi_write(b, GUIDE_NAMES[0]);
         gi_write(b, CURRENT_NAME);
@@ -59,6 +108,7 @@ void DiffuseGIFeature::_create_passes()
         auto* surface = cl.graph->image("G_Surface");
         auto* sample = cl.graph->image(SAMPLE_NAME);
         auto* guide_img = cl.graph->image(GUIDE_NAMES[0]);
+        auto* near_img = cl.graph->image(NEAR_NAME);
         auto* out = cl.graph->image(CURRENT_NAME);
         auto* camera = cl.graph->buffer("Camera");
         if (!depth || !normal || !surface || !sample || !guide_img || !out || !camera) return;
@@ -74,7 +124,8 @@ void DiffuseGIFeature::_create_passes()
             uint32_t width;
             uint32_t height;
             uint32_t mask_index;
-        } pc{ camera->device_address, sample->bindless_sampled, depth->bindless_sampled, normal->bindless_sampled, surface->bindless_sampled, guide_img->bindless_storage, out->bindless_storage, frame, cl.graph->width, cl.graph->height, UINT32_MAX };
+            uint32_t near_index;
+        } pc{ camera->device_address, sample->bindless_sampled, depth->bindless_sampled, normal->bindless_sampled, surface->bindless_sampled, guide_img->bindless_storage, out->bindless_storage, frame, cl.graph->width, cl.graph->height, UINT32_MAX, near_img ? near_img->bindless_sampled : UINT32_MAX };
         cl.dd->command_bind_pipeline(cl.cmd, reconstruct_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
         cl.dispatch("Diffuse GI reconstruct", gi_groups(std::min(out->extent.width, guide_img->extent.width)), gi_groups(std::min(out->extent.height, guide_img->extent.height)));
@@ -172,6 +223,7 @@ Error DiffuseGIFeature::create_pipelines()
     const VkSpecializationMapEntry entry{ 0, 0, sizeof(VkBool32) };
     const VkBool32 diffuse = VK_FALSE;
     const VkSpecializationInfo spec{ 1, &entry, sizeof(diffuse), &diffuse };
+    near_pipe = _compute_pipeline(L"SHADERS_LIGHTING_GI_DIFFUSE_NEAR_COMP", "lighting/gi_diffuse_near.comp");
     trace_pipe = _compute_pipeline(L"SHADERS_LIGHTING_GI_DIFFUSE_TRACE_COMP", "lighting/gi_diffuse_trace.comp");
     reconstruct_pipe = _compute_pipeline(L"SHADERS_LIGHTING_GI_RECONSTRUCT_COMP", "lighting/gi_reconstruct.comp (diffuse)", &spec);
     temporal_pipe = _compute_pipeline(L"SHADERS_LIGHTING_GI_TEMPORAL_COMP", "lighting/gi_temporal.comp (diffuse)", &spec);
@@ -181,7 +233,7 @@ Error DiffuseGIFeature::create_pipelines()
 
 void DiffuseGIFeature::destroy_resources()
 {
-    for (drivers::DeviceDriverVulkan::Pipeline* p : { &trace_pipe, &reconstruct_pipe, &temporal_pipe, &filter_pipe }) {
+    for (drivers::DeviceDriverVulkan::Pipeline* p : { &near_pipe, &trace_pipe, &reconstruct_pipe, &temporal_pipe, &filter_pipe }) {
         ctx->dd->pipeline_free(*p);
         *p = {};
     }
@@ -203,7 +255,7 @@ void DiffuseGIFeature::build(RenderGraph& g)
         return;
     }
     persistent.collect(ctx, g.epoch, false);
-    if (!_fit(g) || !trace_pipe.pipeline || !reconstruct_pipe.pipeline || !temporal_pipe.pipeline || !filter_pipe.pipeline) {
+    if (!_fit(g) || !near_pipe.pipeline || !trace_pipe.pipeline || !reconstruct_pipe.pipeline || !temporal_pipe.pipeline || !filter_pipe.pipeline) {
         _reset();
         return;
     }
@@ -227,6 +279,7 @@ void DiffuseGIFeature::build(RenderGraph& g)
     g.import_image(SCENE_NAME, &color[parity], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, GI_COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
     g.import_image(COLOR_NAME, &color[parity ^ 1u], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, GI_COMPUTE, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, true);
 
+    g.add(&near_pass);
     if (f->ray_tracing) {
         g.add(&trace_pass);
     } else {

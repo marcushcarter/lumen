@@ -7,8 +7,9 @@
 
 layout(set = 0, binding = 0) uniform texture2D u_textures[];
 layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
 
-#include "lighting/ss_common.glsl"
+
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -18,53 +19,15 @@ layout(push_constant, scalar) uniform Push {
     uint history_index;
     uint guide_index;
     uint out_slot;
+    uint surface_index;
 } pc;
 
-const float DEPTH_SIGMA = 0.05;
-const float YOUNG_FRAMES = 4.0;
-const float SETTLED_FRAMES = 8.0;
-const float SPECULAR_ROUGH_FULL = 0.25;
-
-float normal_weight(float p_cos) {
-    const float c2 = p_cos * p_cos;
-    const float c4 = c2 * c2;
-    const float c8 = c4 * c4;
-    if (!SPECULAR) return c8;
-    const float c16 = c8 * c8;
-    return c16 * c16;
-}
+#include "lighting/gi_guide.glsl"
 
 void main() {
     const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     const ivec2 full = imageSize(u_storage_rgba16f[pc.out_slot]);
     if (any(greaterThanEqual(p, full))) return;
-    const vec4 center = texelFetch(u_textures[pc.history_index], p, 0);
-    if (center.a <= 0.0 || center.a >= SETTLED_FRAMES) {
-        imageStore(u_storage_rgba16f[pc.out_slot], p, center);
-        return;
-    }
-    const vec4 guide = texelFetch(u_textures[pc.guide_index], p, 0);
-    if (guide.x == SS_DEPTH_SKY || (SPECULAR && guide.w >= GI_SPEC_ROUGH_MAX)) {
-        imageStore(u_storage_rgba16f[pc.out_slot], p, center);
-        return;
-    }
-    const vec3 n = gbuffer_decode_normal(guide.yz);
-    const int stride = center.a < YOUNG_FRAMES ? 2 : 1;
-    const float spread = SPECULAR ? clamp(guide.w / SPECULAR_ROUGH_FULL, 0.0, 1.0) : 1.0;
-    const float inv_depth = -1.0 / (guide.x * DEPTH_SIGMA);
-    const ivec2 cross_offsets[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
-    vec3 sum = center.rgb;
-    float wsum = 1.0;
-    for (int k = 0; k < 4; k++) {
-        const ivec2 t = p + cross_offsets[k] * stride;
-        if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, full))) continue;
-        const vec4 g = texelFetch(u_textures[pc.guide_index], t, 0);
-        if (g.x == SS_DEPTH_SKY) continue;
-        const vec4 h = texelFetch(u_textures[pc.history_index], t, 0);
-        if (h.a <= 0.0) continue;
-        const float w = 0.5 * spread * exp(abs(g.x - guide.x) * inv_depth) * normal_weight(max(dot(gbuffer_decode_normal(g.yz), n), 0.0));
-        sum += h.rgb * w;
-        wsum += w;
-    }
-    imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(sum / wsum, center.a));
+    const float roughness = SPECULAR ? texelFetch(u_textures[pc.surface_index], p, 0).r : 1.0;
+    imageStore(u_storage_rgba16f[pc.out_slot], p, gi_blur(pc.history_index, pc.guide_index, p, full, SPECULAR, roughness));
 }

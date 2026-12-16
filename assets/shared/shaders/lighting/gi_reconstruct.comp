@@ -9,8 +9,10 @@
 
 layout(set = 0, binding = 0) uniform texture2D u_textures[];
 layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 1, r32ui) uniform writeonly uimage2D u_storage_r32ui[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
 
-#include "lighting/ss_common.glsl"
+#include "lighting/gi_guide.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -27,6 +29,7 @@ layout(push_constant, scalar) uniform Push {
     uint frame;
     uint width;
     uint height;
+    uint mask_index;
 } pc;
 
 const float PLANE_TOLERANCE = 0.02;
@@ -41,15 +44,7 @@ const int SHARED_TILES = GROUP_TILES + 2;
 shared vec4 s_radiance[SHARED_TILES * SHARED_TILES];
 shared vec4 s_position[SHARED_TILES * SHARED_TILES];
 shared vec3 s_normal[SHARED_TILES * SHARED_TILES];
-
-float normal_weight(float p_cos) {
-    const float c2 = p_cos * p_cos;
-    const float c4 = c2 * c2;
-    const float c8 = c4 * c4;
-    if (!SPECULAR) return c8;
-    const float c16 = c8 * c8;
-    return c16 * c16;
-}
+shared ivec2 s_pixel[SHARED_TILES * SHARED_TILES];
 
 void load_tile(uint p_i, ivec2 p_base, ivec2 p_full, vec3 p_cam, vec3 p_forward) {
     const ivec2 t = p_base + ivec2(int(p_i) % SHARED_TILES, int(p_i) / SHARED_TILES);
@@ -57,9 +52,13 @@ void load_tile(uint p_i, ivec2 p_base, ivec2 p_full, vec3 p_cam, vec3 p_forward)
     vec4 radiance = vec4(0.0);
     vec4 position = vec4(0.0);
     vec3 normal = vec3(0.0);
+    ivec2 q = ivec2(0);
     if (all(greaterThanEqual(t, ivec2(0))) && all(lessThan(t, tiles))) {
         radiance = texelFetch(u_textures[pc.sample_index], t, 0);
-        const ivec2 q = gi_tile_pixel(t, pc.frame, p_full);
+        uint mask = 0xFFFFu;
+        if (SPECULAR) mask = texelFetch(u_utextures[pc.mask_index], t, 0).x;
+        if (mask == 0u) radiance = vec4(0.0);
+        q = SPECULAR ? (mask != 0u ? gi_masked_pixel(t, mask, pc.frame, p_full) : t * GI_TILE) : gi_tile_pixel(t, pc.frame, p_full);
         const float raw = texelFetch(u_textures[pc.depth_index], q, 0).r;
         if (radiance.a > 0.0 && ss_finite(radiance) && raw != 0.0) {
             position.xyz = ss_world_position(pc.camera.inv_view_proj, p_cam, p_forward, q, ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z), p_full);
@@ -72,6 +71,7 @@ void load_tile(uint p_i, ivec2 p_base, ivec2 p_full, vec3 p_cam, vec3 p_forward)
     s_radiance[p_i] = radiance;
     s_position[p_i] = position;
     s_normal[p_i] = normal;
+    s_pixel[p_i] = q;
 }
 
 void main() {
@@ -86,14 +86,14 @@ void main() {
     if (any(greaterThanEqual(p, full))) return;
     const float raw = texelFetch(u_textures[pc.depth_index], p, 0).r;
     if (raw == 0.0) {
-        if (!SPECULAR) imageStore(u_storage_rgba16f[pc.guide_slot], p, vec4(SS_DEPTH_SKY, 0.5, 0.5, 1.0));
+        if (!SPECULAR) imageStore(u_storage_r32ui[pc.guide_slot], p, uvec4(0u));
         imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(0.0));
         return;
     }
     const float depth = ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z);
     const vec2 oct = texelFetch(u_textures[pc.normal_index], p, 0).rg;
     const float roughness = texelFetch(u_textures[pc.surface_index], p, 0).r;
-    if (!SPECULAR) imageStore(u_storage_rgba16f[pc.guide_slot], p, vec4(depth, oct, roughness));
+    if (!SPECULAR) imageStore(u_storage_r32ui[pc.guide_slot], p, uvec4(gi_guide_pack(depth, oct)));
     if (SPECULAR && roughness >= GI_SPEC_ROUGH_MAX) {
         imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(0.0));
         return;
@@ -112,9 +112,9 @@ void main() {
             const vec4 s = s_radiance[i];
             if (s.a <= 0.0) continue;
             const vec4 q_pos = s_position[i];
-            const ivec2 q = gi_tile_pixel(base + local + ivec2(x, y), pc.frame, full);
+            const ivec2 q = s_pixel[i];
             const vec2 d = vec2(q - p);
-            float w = exp(abs(dot(n, q_pos.xyz - pos)) * inv_plane + dot(d, d) * inv_sigma) * normal_weight(max(dot(s_normal[i], n), 0.0));
+            float w = exp(abs(dot(n, q_pos.xyz - pos)) * inv_plane + dot(d, d) * inv_sigma) * float(gi_normal_weight(float16_t(max(dot(s_normal[i], n), 0.0)), SPECULAR));
             if (SPECULAR) w *= exp(-abs(q_pos.w - roughness) * ROUGHNESS_SCALE);
             sum += s.rgb * w;
             wsum += w;

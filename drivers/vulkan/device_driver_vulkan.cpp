@@ -376,6 +376,7 @@ Error DeviceDriverVulkan::_initialize_device(const std::vector<VkDeviceQueueCrea
     LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.drawIndirectCount, FAILED, "GPU lacks drawIndirectCount, required for GPU-driven indirect-count draws.");
     LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.vulkanMemoryModel, FAILED, "GPU lacks vulkanMemoryModel, required for single-pass Hi-Z.");
     LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.vulkanMemoryModelDeviceScope, FAILED, "GPU lacks vulkanMemoryModelDeviceScope.");
+    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.shaderFloat16, FAILED, "GPU lacks shaderFloat16, required for 16-bit denoiser math.");
     LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.bufferDeviceAddress, FAILED, "GPU lacks bufferDeviceAddress, required for BDA push constants.");
     LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.separateDepthStencilLayouts, FAILED, "GPU lacks separateDepthStencilLayouts.");
     LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.descriptorBindingUpdateUnusedWhilePending, FAILED, "GPU lacks descriptorBindingUpdateUnusedWhilePending, required to update bindless slots while frames are in flight.");
@@ -437,6 +438,7 @@ Error DeviceDriverVulkan::_initialize_device(const std::vector<VkDeviceQueueCrea
 
     VkPhysicalDeviceVulkan12Features features_1_2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
     features_1_2.descriptorIndexing = VK_TRUE;
+    features_1_2.shaderFloat16 = VK_TRUE;
     features_1_2.runtimeDescriptorArray = VK_TRUE;
     features_1_2.bufferDeviceAddress = VK_TRUE;
     features_1_2.descriptorBindingPartiallyBound = VK_TRUE;

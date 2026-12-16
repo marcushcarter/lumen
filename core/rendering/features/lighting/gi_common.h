@@ -46,7 +46,7 @@ struct GiPersistent
 {
     std::vector<std::pair<uint64_t, drivers::DeviceDriverVulkan::Image>> retired;
 
-    bool fit(const RenderContext* p_ctx, uint64_t p_epoch, drivers::DeviceDriverVulkan::Image& r_img, const char* p_name, uint32_t p_w, uint32_t p_h, VkFormat p_format)
+    bool fit(const RenderContext* p_ctx, uint64_t p_epoch, drivers::DeviceDriverVulkan::Image& r_img, const char* p_name, uint32_t p_w, uint32_t p_h, VkFormat p_format, VkImageUsageFlags p_extra = 0)
     {
         if (r_img.image && r_img.extent.width == p_w && r_img.extent.height == p_h) return false;
         if (r_img.image) retired.emplace_back(p_epoch, std::move(r_img));
@@ -54,7 +54,7 @@ struct GiPersistent
         drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
         ci.name = p_name;
         ci.format = p_format;
-        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | p_extra;
         ci.sizing = drivers::DeviceDriverVulkan::ImageCreateInfo::Sizing::FIXED;
         ci.fixed_width = p_w;
         ci.fixed_height = p_h;

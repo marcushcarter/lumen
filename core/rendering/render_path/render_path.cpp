@@ -57,6 +57,7 @@ void RenderPath::build(RenderGraph& g, bool p_scene)
 {
     if (ctx.frame) {
         ctx.frame->lit = lit();
+        ctx.frame->world_sdf = world_sdf();
     }
     for (Feature* f : features) {
         if (f->enabled && (p_scene || !f->scene)) f->build(g);

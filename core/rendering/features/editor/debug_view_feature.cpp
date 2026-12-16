@@ -1,5 +1,6 @@
 #include <core/rendering/features/editor/debug_view_feature.h>
 #include <core/rendering/features/lighting/sun_shadow_feature.h>
+#include <core/rendering/features/lighting/sdf_feature.h>
 #include <core/rendering/features/editor/debug_view.h>
 #include <core/rendering/features/post/post_process_feature.h>
 #include <string_view>
@@ -142,6 +143,12 @@ void DebugViewFeature::_create_viewport_resolve_pass()
             b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         }
 
+        if (d.inputs & DebugViewInputs::SDF) {
+            SdfFeature::read(b);
+            if (b.graph->buffer_resource(SdfFeature::MATERIALS_NAME)) b.read_buffer(SdfFeature::MATERIALS_NAME, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+            b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
+        }
+
         if (d.inputs & DebugViewInputs::GBUFFER) {
             for (const char* name : { "G_Normal", "G_Albedo", "G_Surface", "G_Emissive" }) {
                 if (b.graph->image_resource(name)) b.read_image(name, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
@@ -235,6 +242,36 @@ void DebugViewFeature::_create_viewport_resolve_pass()
             return;
         }
 
+        if (pc.op == (uint32_t)DebugViewOp::WORLD_REPRESENTATION || pc.op == (uint32_t)DebugViewOp::SDF_STEPS) {
+            struct {
+                VkDeviceAddress camera;
+                VkDeviceAddress light;
+                VkDeviceAddress clipmap;
+                VkDeviceAddress materials;
+                VkDeviceAddress terrain;
+                uint32_t out_slot;
+                uint32_t op;
+                uint32_t width;
+                uint32_t height;
+            } sdf_pc{};
+            auto* light = cl.graph->buffer("DirectLight");
+            auto* materials = cl.graph->buffer(SdfFeature::MATERIALS_NAME);
+            if (!light) return;
+            sdf_pc.camera = pc.camera_addr;
+            sdf_pc.light = light->device_address;
+            sdf_pc.clipmap = SdfFeature::address(cl);
+            sdf_pc.materials = materials ? materials->device_address : 0;
+            sdf_pc.terrain = pc.terrain_addr;
+            sdf_pc.out_slot = pc.out_slot;
+            sdf_pc.op = pc.op;
+            sdf_pc.width = pc.width;
+            sdf_pc.height = pc.height;
+            cl.dd->command_bind_pipeline(cl.cmd, sdf_debug_pipe);
+            cl.dd->command_bind_push_constants(cl.cmd, sizeof(sdf_pc), &sdf_pc);
+            cl.dispatch("SDF debug", gx, gy);
+            return;
+        }
+
         if (pc.op == (uint32_t)DebugViewOp::COPY) {
             struct {
                 uint32_t src_index;
@@ -266,6 +303,7 @@ Error DebugViewFeature::create_pipelines()
     viewport_resolve_pipe = _compute_pipeline(L"SHADERS_EDITOR_DEBUG_VIEW_COMP", "editor/debug_view.comp");
     viewport_copy_pipe = _compute_pipeline(L"SHADERS_EDITOR_VIEWPORT_COPY_COMP", "editor/viewport_copy.comp");
     shadow_debug_pipe = _compute_pipeline(L"SHADERS_EDITOR_SHADOW_DEBUG_COMP", "editor/shadow_debug.comp");
+    sdf_debug_pipe = _compute_pipeline(L"SHADERS_EDITOR_SDF_DEBUG_COMP", "editor/sdf_debug.comp");
 
     {
     VkRenderPass rp = ctx->graph->acquire_render_pass(overdraw_raster_pass);
@@ -300,6 +338,7 @@ void DebugViewFeature::destroy_resources()
     ctx->dd->pipeline_free(viewport_resolve_pipe);
     ctx->dd->pipeline_free(viewport_copy_pipe);
     ctx->dd->pipeline_free(shadow_debug_pipe);
+    ctx->dd->pipeline_free(sdf_debug_pipe);
 }
 
 void DebugViewFeature::build(RenderGraph& g)

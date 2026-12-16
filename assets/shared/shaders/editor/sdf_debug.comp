@@ -1,0 +1,78 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture3D u_textures3d[];
+layout(set = 0, binding = 0) uniform utexture3D u_utextures3d[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 2) uniform sampler u_samplers[];
+
+#include "common/camera.glsl"
+#include "common/direct_light.glsl"
+#include "common/color.glsl"
+#include "common/geometry.glsl"
+#include "common/terrain.glsl"
+#include "lighting/terrain_trace.glsl"
+#include "lighting/sdf_trace.glsl"
+#include "editor/debug_op.glsl"
+#include "editor/debug_palette.glsl"
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    DirectLightBuffer light;
+    SdfClipmapBuffer clipmap;
+    UintBuffer materials;
+    TerrainBuffer terrain;
+    uint out_slot;
+    uint op;
+    uint width;
+    uint height;
+} pc;
+
+const vec3 MISSING = vec3(0.25, 0.0, 0.25);
+const vec3 SKY = vec3(0.35, 0.45, 0.6);
+const float AMBIENT = 0.2;
+const float TERRAIN_FAR = 100000.0;
+
+vec3 flat_light(vec3 p_albedo, vec3 p_normal) {
+    return p_albedo * (AMBIENT + (1.0 - AMBIENT) * max(dot(p_normal, -pc.light.direction), 0.0));
+}
+
+vec3 world_view(ivec2 p_coord) {
+    if (!sdf_on(pc.clipmap)) return MISSING;
+    const vec3 origin = pc.camera.position.xyz;
+    const vec2 ndc = (vec2(p_coord) + 0.5) * (2.0 / vec2(pc.width, pc.height)) - 1.0;
+    const vec4 h = pc.camera.inv_view_proj * vec4(ndc, 0.5, 1.0);
+    const vec3 dir = normalize(h.xyz / h.w - origin);
+
+    float t;
+    uint level;
+    uint steps;
+    const bool hit = sdf_march(pc.clipmap, origin, dir, 0.0, SDF_MAX_DISTANCE, SDF_ALL_LEVELS, SDF_DEBUG_STEPS, t, level, steps);
+    if (pc.op == OP_SDF_STEPS) return color_map_heat(float(steps) / float(SDF_DEBUG_STEPS));
+
+    if (hit) {
+        const vec3 p = origin + dir * t;
+        const SdfSurface s = sdf_surface(pc.clipmap, pc.materials, level, p);
+        return flat_light(s.base, sdf_normal(pc.clipmap, level, p)) + s.emissive;
+    }
+
+    const bool terrain = any(notEqual(uvec2(pc.terrain), uvec2(0u)));
+    float tt;
+    if (terrain && terrain_trace(pc.terrain, origin, dir, TERRAIN_FAR, tt)) {
+        const vec3 p = origin + dir * tt;
+        return flat_light(SDF_TERRAIN_ALBEDO, terrain_normal(pc.terrain, p));
+    }
+    return SKY;
+}
+
+void main() {
+    const ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= int(pc.width) || coord.y >= int(pc.height)) return;
+    imageStore(u_storage_rgba16f[nonuniformEXT(pc.out_slot)], coord, vec4(world_view(coord), 1.0));
+}

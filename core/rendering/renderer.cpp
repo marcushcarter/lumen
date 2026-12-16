@@ -392,6 +392,8 @@ static constexpr float SUN_NEAR_FIELD_MIN_ELEVATION_SIN = 0.035f;
 static constexpr float SUN_STATIC_RECENTER = 0.2f;
 static constexpr float SUN_STATIC_BACK = 600.0f;
 static constexpr float SUN_STATIC_SUN_COS[3] = { 0.99999391f, 0.99996192f, 0.99996192f };
+static constexpr float SUN_DYNAMIC_REUSE_SHIFT = 0.05f;
+static constexpr float SUN_DYNAMIC_REUSE_SUN_COS = 0.99999391f;
 static constexpr uint64_t SUN_STATIC_REFRESH_FRAMES[3] = { 240, 480, 960 };
 
 struct SunOrtho {
@@ -569,6 +571,32 @@ static void _sun_static_cascades(FrameData& r_frame, const Camera& p_camera, con
     }
 }
 
+static bool _sun_dynamic_reuse(FrameData& r_frame, uint32_t p_cascade, const vec3& p_center, float p_radius)
+{
+    SunCascadeCache& c = r_frame.sun_cache[p_cascade];
+    if (!c.valid || (r_frame.sun_frame & 1u) == 0 || c.frame + 1 != r_frame.sun_frame) return false;
+    if (c.size != r_frame.shadow.cascade_size[p_cascade] || std::abs(c.sphere.w - p_radius) > 1e-3f) return false;
+    if (length(p_center - vec3(c.sphere)) > p_radius * SUN_DYNAMIC_REUSE_SHIFT) return false;
+    if (dot(normalize(c.sun), normalize(r_frame.direct_light.direction)) < SUN_DYNAMIC_REUSE_SUN_COS) return false;
+    _sun_cascade_set(r_frame, p_cascade, c.view_proj, c.params, c.planes, c.plane_count, c.sphere);
+    return true;
+}
+
+static void _sun_dynamic_store(FrameData& r_frame, uint32_t p_cascade)
+{
+    const DirectLight& light = r_frame.direct_light;
+    SunCascadeCache& c = r_frame.sun_cache[p_cascade];
+    c.view_proj = light.cascade_view_proj[p_cascade];
+    c.params = light.cascade_params[p_cascade];
+    c.plane_count = light.cascade_plane_count[p_cascade];
+    for (uint32_t i = 0; i < c.plane_count; i++) c.planes[i] = light.cascade_planes[p_cascade][i];
+    c.sphere = r_frame.sun_cascade_sphere[p_cascade];
+    c.sun = light.direction;
+    c.frame = r_frame.sun_frame;
+    c.size = r_frame.shadow.cascade_size[p_cascade];
+    c.valid = true;
+}
+
 static void _sun_cascade_fit(FrameData& r_frame, const Camera& p_camera, const ShadowSettings& p_settings)
 {
     DirectLight& light = r_frame.direct_light;
@@ -582,6 +610,7 @@ static void _sun_cascade_fit(FrameData& r_frame, const Camera& p_camera, const S
         else on = on && p_settings.terrain_cascade;
         enabled[c] = on;
         if (!on) r_frame.sun_cascade_history[c] = false;
+        if (!on && c == SUN_DYNAMIC1) r_frame.sun_cache[c].valid = false;
         r_frame.sun_cascade_render[c] = false;
         light.cascade_params[c] = vec4(0.0f);
         light.cascade_plane_count[c] = 0;
@@ -607,9 +636,12 @@ static void _sun_cascade_fit(FrameData& r_frame, const Camera& p_camera, const S
         float radius = std::sqrt(std::max((f - z) * (f - z) + f * f * k2, (z - n) * (z - n) + n * n * k2));
         radius = std::ceil(radius / SUN_CASCADE_RADIUS_STEP) * SUN_CASCADE_RADIUS_STEP;
         if (!std::isfinite(radius) || radius <= 0.0f) continue;
-        _sun_cascade_ortho(r_frame, c, p_camera.position + forward * z, radius, radius * SUN_CASCADE_BACK_SCALE, radius * SUN_CASCADE_FRONT_SCALE);
+        const vec3 center = p_camera.position + forward * z;
+        if (c == SUN_DYNAMIC1 && r_frame.sun_cascade_history[c] && _sun_dynamic_reuse(r_frame, c, center, radius)) continue;
+        _sun_cascade_ortho(r_frame, c, center, radius, radius * SUN_CASCADE_BACK_SCALE, radius * SUN_CASCADE_FRONT_SCALE);
         _sun_cascade_volume(light, c, p_camera, r_frame.aspect, n, z + radius * SUN_CASCADE_RECEIVER_REACH);
         r_frame.sun_cascade_render[c] = true;
+        if (c == SUN_DYNAMIC1) _sun_dynamic_store(r_frame, c);
     }
 
     _sun_static_cascades(r_frame, p_camera, enabled);

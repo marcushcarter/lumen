@@ -25,6 +25,7 @@ struct LightingPush {
     uint32_t emissive_index;
     uint32_t diffuse_index;
     uint32_t specular_index;
+    uint32_t guide_index;
 };
 static_assert(sizeof(LightingPush) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
 
@@ -47,7 +48,7 @@ void LightingFeature::_create_lighting_pass()
     lighting_pass.name = "DeferredLighting";
     lighting_pass.category = PASS_CATEGORY_LIGHTING;
     lighting_pass.setup = [](RenderGraph::Builder& b) {
-        _create_scene_color(b);
+        if (!b.graph->image_resource("SceneColor")) _create_scene_color(b);
         for (const char* name : { "G_Depth", "G_Normal", "G_Albedo" }) _read_compute(b, name);
         for (const char* name : { "G_Surface", "G_Emissive" }) {
             if (b.graph->image_resource(name)) _read_compute(b, name);
@@ -56,9 +57,10 @@ void LightingFeature::_create_lighting_pass()
         b.read_buffer("Camera", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         SunShadowFeature::read(b);
-        if (b.graph->image_resource(DiffuseGIFeature::OUTPUT_NAME)) {
-            _read_compute(b, DiffuseGIFeature::OUTPUT_NAME);
-            if (b.graph->image_resource(SpecularGIFeature::OUTPUT_NAME)) _read_compute(b, SpecularGIFeature::OUTPUT_NAME);
+        if (b.graph->image_resource(DiffuseGIFeature::HISTORY_NAMES[0]) && b.graph->image_resource(DiffuseGIFeature::GUIDE_NAMES[0])) {
+            _read_compute(b, DiffuseGIFeature::HISTORY_NAMES[0]);
+            _read_compute(b, DiffuseGIFeature::GUIDE_NAMES[0]);
+            if (b.graph->image_resource(SpecularGIFeature::HISTORY_NAMES[0])) _read_compute(b, SpecularGIFeature::HISTORY_NAMES[0]);
         }
         b.write_image("SceneColor", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
@@ -72,8 +74,10 @@ void LightingFeature::_create_lighting_pass()
         auto* out = cl.graph->image("SceneColor");
         if (!depth || !normal || !albedo || !camera || !direct_light || !tiles || !out) return;
         LightingPush pc{};
-        auto* diffuse_img = cl.graph->image_resource(DiffuseGIFeature::OUTPUT_NAME) ? cl.graph->image(DiffuseGIFeature::OUTPUT_NAME) : nullptr;
-        auto* specular_img = diffuse_img && cl.graph->image_resource(SpecularGIFeature::OUTPUT_NAME) ? cl.graph->image(SpecularGIFeature::OUTPUT_NAME) : nullptr;
+        auto* guide_img = cl.graph->image_resource(DiffuseGIFeature::GUIDE_NAMES[0]) ? cl.graph->image(DiffuseGIFeature::GUIDE_NAMES[0]) : nullptr;
+        auto* diffuse_img = guide_img && cl.graph->image_resource(DiffuseGIFeature::HISTORY_NAMES[0]) ? cl.graph->image(DiffuseGIFeature::HISTORY_NAMES[0]) : nullptr;
+        auto* specular_img = diffuse_img && cl.graph->image_resource(SpecularGIFeature::HISTORY_NAMES[0]) ? cl.graph->image(SpecularGIFeature::HISTORY_NAMES[0]) : nullptr;
+        pc.guide_index = guide_img ? guide_img->bindless_sampled : UINT32_MAX;
         pc.diffuse_index = diffuse_img ? diffuse_img->bindless_sampled : UINT32_MAX;
         pc.specular_index = specular_img ? specular_img->bindless_sampled : UINT32_MAX;
         auto* surface = cl.graph->image("G_Surface");
@@ -180,7 +184,7 @@ void LightingFeature::build(RenderGraph& g)
     }
     if (!g.image_resource("G_Normal")) return;
     g.add(&lighting_pass);
-    if (diffuse) diffuse->add_capture(g);
+
 }
 
 }

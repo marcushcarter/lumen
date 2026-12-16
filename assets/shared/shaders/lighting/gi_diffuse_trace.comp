@@ -30,6 +30,7 @@ layout(push_constant, scalar) uniform Push {
     uint frame;
     uint width;
     uint height;
+    float color_scale;
 } pc;
 
 const uint STEPS = 16u;
@@ -56,7 +57,7 @@ vec4 trace_tile(ivec2 tile, ivec2 full) {
     const int result = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, pc.depth_index, full, origin, dir, RANGE, STEPS, STEP_EXPONENT, THICKNESS, ss_random(pixel, pc.frame, 2u).x, uv, free_t, clear);
     vec3 radiance = sky_radiance(pc.light, dir);
     if (result == SS_TRACE_HIT) {
-        const vec4 hit = gi_screen_radiance(pc.color_index, pc.motion_index, pc.sampler_index, uv, full, RADIANCE_MAX);
+        const vec4 hit = gi_screen_radiance(pc.color_index, pc.motion_index, pc.sampler_index, uv, full, pc.color_scale, RADIANCE_MAX);
         if (hit.a > 0.0) radiance = hit.rgb;
     }
     return vec4(radiance, 1.0);

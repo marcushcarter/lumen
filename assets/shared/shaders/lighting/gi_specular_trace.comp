@@ -14,6 +14,7 @@
 layout(set = 0, binding = 0) uniform texture2D u_textures[];
 layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
 layout(set = 0, binding = 2) uniform sampler u_samplers[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
 
 #include "lighting/gi_screen.glsl"
 
@@ -32,6 +33,8 @@ layout(push_constant, scalar) uniform Push {
     uint frame;
     uint width;
     uint height;
+    float color_scale;
+    uint mask_index;
 } pc;
 
 const uint STEPS = 24u;
@@ -46,7 +49,9 @@ const float TOWARD_CAMERA_START = 0.0;
 const float TOWARD_CAMERA_END = 0.35;
 
 vec4 trace_tile(ivec2 tile, ivec2 full) {
-    const ivec2 pixel = gi_tile_pixel(tile, pc.frame, full);
+    const uint mask = texelFetch(u_utextures[pc.mask_index], tile, 0).x;
+    if (mask == 0u) return vec4(0.0);
+    const ivec2 pixel = gi_masked_pixel(tile, mask, pc.frame, full);
     const float raw = texelFetch(u_textures[pc.depth_index], pixel, 0).r;
     if (raw == 0.0) return vec4(0.0);
     const float roughness = texelFetch(u_textures[pc.surface_index], pixel, 0).r;
@@ -68,7 +73,7 @@ vec4 trace_tile(ivec2 tile, ivec2 full) {
         bool clear;
         const int result = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, pc.depth_index, full, origin, dir, RANGE, STEPS, STEP_EXPONENT, THICKNESS, ss_random(pixel, pc.frame, 4u).x, uv, free_t, clear);
         if (result == SS_TRACE_HIT) {
-            const vec4 hit = gi_screen_radiance(pc.color_index, pc.motion_index, pc.sampler_index, uv, full, RADIANCE_MAX);
+            const vec4 hit = gi_screen_radiance(pc.color_index, pc.motion_index, pc.sampler_index, uv, full, pc.color_scale, RADIANCE_MAX);
             if (hit.a > 0.0) {
                 const float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
                 radiance = mix(radiance, hit.rgb, smoothstep(0.0, EDGE_FADE, edge) * ss_weight);

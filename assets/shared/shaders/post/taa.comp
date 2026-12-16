@@ -1,6 +1,7 @@
 #version 460
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -77,7 +78,8 @@ vec4 sample_history(vec2 uv) {
 }
 
 const int TILE = 12;
-shared vec4 s_tile[TILE * TILE];
+shared f16vec3 s_color[TILE * TILE];
+shared float s_depth[TILE * TILE];
 
 void main() {
     const vec2 out_size = vec2(pc.output_size);
@@ -91,7 +93,8 @@ void main() {
         const ivec2 tp = clamp(tile_base + ivec2(int(i) % TILE, int(i) / TILE), ivec2(0), render_max);
         const vec3 c = tonemap(fetch_color(tp));
         const float z = texelFetch(sampler2D(u_textures[pc.depth_index], u_samplers[pc.sampler_index]), tp, 0).r;
-        s_tile[i] = vec4(c, z);
+        s_color[i] = f16vec3(c);
+        s_depth[i] = z;
     }
     barrier();
 
@@ -104,14 +107,14 @@ void main() {
     const float ratio = out_size.x / render_size.x;
     const float sharp_k = -3.3038 * ratio * ratio;
 
-    vec3 sharp = vec3(0.0);
-    float sharp_w = 0.0;
-    vec3 soft = vec3(0.0);
-    float soft_w = 0.0;
-    vec3 m1 = vec3(0.0);
-    vec3 m2 = vec3(0.0);
-    vec3 box_min = vec3(1e9);
-    vec3 box_max = vec3(-1e9);
+    f16vec3 sharp = f16vec3(0.0);
+    float16_t sharp_w = float16_t(0.0);
+    f16vec3 soft = f16vec3(0.0);
+    float16_t soft_w = float16_t(0.0);
+    f16vec3 m1 = f16vec3(0.0);
+    f16vec3 m2 = f16vec3(0.0);
+    f16vec3 box_min = f16vec3(60000.0);
+    f16vec3 box_max = f16vec3(-60000.0);
     float closest = -1.0;
     ivec2 closest_p = center;
 
@@ -119,37 +122,38 @@ void main() {
         for (int x = -1; x <= 1; x++) {
             const ivec2 rp = center + ivec2(x, y);
             const ivec2 lp = clamp(rp - tile_base, ivec2(0), ivec2(TILE - 1));
-            const vec4 t = s_tile[lp.y * TILE + lp.x];
-            const vec3 c = t.rgb;
+            const int li = lp.y * TILE + lp.x;
+            const f16vec3 c = s_color[li];
             const vec2 d = vec2(rp) + 0.5 - pos;
             const float d2 = dot(d, d);
-            const float ws = exp2(sharp_k * d2);
-            const float wb = exp2(-3.3038 * d2);
+            const float16_t ws = float16_t(exp2(sharp_k * d2));
+            const float16_t wb = float16_t(exp2(-3.3038 * d2));
             sharp += c * ws;
             sharp_w += ws;
             soft += c * wb;
             soft_w += wb;
-            const vec3 y_c = to_ycocg(c);
+            const f16vec3 y_c = f16vec3(to_ycocg(vec3(c)));
             m1 += y_c;
             m2 += y_c * y_c;
             box_min = min(box_min, y_c);
             box_max = max(box_max, y_c);
-            if (t.a > closest) {
-                closest = t.a;
+            const float z = s_depth[li];
+            if (z > closest) {
+                closest = z;
                 closest_p = rp;
             }
         }
     }
-    soft /= max(soft_w, 1e-6);
-    const vec3 current = sharp_w > 1e-4 ? sharp / sharp_w : soft;
-    const float confidence = clamp(sharp_w, 0.0, 1.0);
+    const vec3 soft_c = vec3(soft) / max(float(soft_w), 1e-6);
+    const vec3 current = float(sharp_w) > 1e-4 ? vec3(sharp) / float(sharp_w) : soft_c;
+    const float confidence = clamp(float(sharp_w), 0.0, 1.0);
 
     const vec2 motion = texelFetch(sampler2D(u_textures[pc.motion_index], u_samplers[pc.sampler_index]), clamp(closest_p, ivec2(0), render_max), 0).xy;
     const vec2 prev_uv = uv - motion;
     const bool on_screen = all(greaterThanEqual(prev_uv, vec2(0.0))) && all(lessThanEqual(prev_uv, vec2(1.0)));
 
     if (pc.history_valid == 0u || !on_screen) {
-        imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(tonemap_inverse(soft), 1.0));
+        imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(tonemap_inverse(soft_c), 1.0));
         return;
     }
 
@@ -157,10 +161,10 @@ void main() {
     if (any(isnan(history)) || any(isinf(history))) history = vec4(0.0);
     const vec3 history_tm = tonemap(history.rgb * pc.exposure_ratio);
 
-    const vec3 mean = m1 / 9.0;
-    const vec3 sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3(0.0)));
-    const vec3 lo = max(box_min, mean - CLIP_GAMMA * sigma);
-    const vec3 hi = min(box_max, mean + CLIP_GAMMA * sigma);
+    const vec3 mean = vec3(m1) / 9.0;
+    const vec3 sigma = sqrt(max(vec3(m2) / 9.0 - mean * mean, vec3(0.0)));
+    const vec3 lo = max(vec3(box_min), mean - CLIP_GAMMA * sigma);
+    const vec3 hi = min(vec3(box_max), mean + CLIP_GAMMA * sigma);
     const vec3 h = to_ycocg(history_tm);
     const vec3 center_box = 0.5 * (hi + lo);
     const vec3 extent = max(0.5 * (hi - lo), vec3(1e-5));

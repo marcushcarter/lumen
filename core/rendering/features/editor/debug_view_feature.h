@@ -18,6 +18,7 @@ struct DebugViewFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline viewport_resolve_pipe;
     drivers::DeviceDriverVulkan::Pipeline viewport_copy_pipe;
     drivers::DeviceDriverVulkan::Pipeline shadow_debug_pipe;
+    drivers::DeviceDriverVulkan::Pipeline sdf_debug_pipe;
 
     void _create_viewport(RenderGraph::Builder& b, const char* p_size_from);
     void _overdraw_raster_setup(RenderGraph::Builder& b, uint32_t phase);

@@ -990,6 +990,15 @@ void GeometryFeature::_create_material_resolve_pass()
         motion_ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         b.create_image("G_Motion", motion_ci);
 
+        drivers::DeviceDriverVulkan::ImageCreateInfo spec_ci{};
+        spec_ci.name = "G_SpecMask";
+        spec_ci.format = VK_FORMAT_R32_UINT;
+        spec_ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        spec_ci.sizing = drivers::DeviceDriverVulkan::ImageCreateInfo::Sizing::FIXED;
+        spec_ci.fixed_width = std::max((b.graph->width + 3) / 4, 1u);
+        spec_ci.fixed_height = std::max((b.graph->height + 3) / 4, 1u);
+        b.create_image("G_SpecMask", spec_ci);
+
         drivers::DeviceDriverVulkan::BufferCreateInfo tiles_ci{};
         tiles_ci.size = SHADING_TILES_HEADER_SIZE + (VkDeviceSize)SHADING_TILE_TYPES * shading_tile_count(b.graph->width, b.graph->height) * sizeof(uint32_t);
         tiles_ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -1015,6 +1024,7 @@ void GeometryFeature::_create_material_resolve_pass()
         b.write_image("G_Surface", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         b.write_image("G_Emissive", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         b.write_image("G_Motion", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.write_image("G_SpecMask", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     material_resolve_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto vis = cl.graph->image("G_Visibility");
@@ -1023,6 +1033,7 @@ void GeometryFeature::_create_material_resolve_pass()
         auto surface = cl.graph->image("G_Surface");
         auto emissive = cl.graph->image("G_Emissive");
         auto motion = cl.graph->image("G_Motion");
+        auto spec_mask = cl.graph->image("G_SpecMask");
         auto camera = cl.graph->buffer("Camera");
         auto geometry = cl.graph->buffer("Geometry");
         auto inst = cl.graph->buffer("Instances");
@@ -1058,6 +1069,7 @@ void GeometryFeature::_create_material_resolve_pass()
             uint32_t surface_slot;
             uint32_t emissive_slot;
             float mip_scale;
+            uint32_t spec_mask_slot;
         } pc;
         pc.camera_addr = camera->device_address;
         pc.geometry_addr = geometry->device_address;
@@ -1072,6 +1084,7 @@ void GeometryFeature::_create_material_resolve_pass()
         pc.depth_index = depth ? depth->bindless_sampled : 0u;
         pc.normal_slot = normal->bindless_storage;
         pc.motion_slot = motion->bindless_storage;
+        pc.spec_mask_slot = spec_mask->bindless_storage;
         pc.albedo_slot = albedo->bindless_storage;
         pc.surface_slot = surface->bindless_storage;
         pc.emissive_slot = emissive->bindless_storage;

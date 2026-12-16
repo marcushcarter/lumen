@@ -1,6 +1,8 @@
 #ifndef SS_COMMON_GLSL
 #define SS_COMMON_GLSL
 
+#include "common/gi_params.glsl"
+
 const uint SS_NONE = 0xFFFFFFFFu;
 const float SS_TRACE_FIRST_PIXELS = 0.5;
 const float SS_DEPTH_SKY = 0.0;
@@ -12,10 +14,7 @@ const int SS_TRACE_MISS = 0;
 const int SS_TRACE_HIT = 1;
 const int SS_TRACE_OFFSCREEN = 2;
 
-const int GI_TILE = 4;
 const uint GI_TILE_CELLS = 16u;
-const float GI_SPEC_ROUGH_MAX = 0.6;
-const float GI_SPEC_ROUGH_FADE = 0.45;
 
 const uint GI_CELL_ORDER[16] = uint[16](0u, 10u, 2u, 8u, 5u, 15u, 7u, 13u, 1u, 11u, 3u, 9u, 4u, 14u, 6u, 12u);
 
@@ -45,6 +44,13 @@ uint gi_tile_cell(ivec2 p_tile, uint p_frame) {
 
 ivec2 gi_tile_pixel(ivec2 p_tile, uint p_frame, ivec2 p_full) {
     return gi_cell_pixel(p_tile, gi_tile_cell(p_tile, p_frame), p_full);
+}
+
+ivec2 gi_masked_pixel(ivec2 p_tile, uint p_mask, uint p_frame, ivec2 p_full) {
+    uint k = (p_frame + (uint(p_tile.x) * 73856093u ^ uint(p_tile.y) * 19349663u)) % uint(bitCount(p_mask));
+    uint bits = p_mask;
+    for (uint i = 0u; i < k; i++) bits &= bits - 1u;
+    return gi_cell_pixel(p_tile, uint(findLSB(bits)), p_full);
 }
 
 bool ss_finite(vec4 p_v) {

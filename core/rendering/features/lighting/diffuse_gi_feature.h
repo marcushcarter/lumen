@@ -13,21 +13,22 @@ struct DiffuseGIFeature : Feature
     static constexpr const char* CURRENT_NAME = "GI_DiffuseCurrent";
     static constexpr const char* OUTPUT_NAME = "GI_Diffuse";
     static constexpr const char* COLOR_NAME = "PrevSceneColor";
+    static constexpr const char* SCENE_NAME = "SceneColor";
 
     RenderGraph::Pass trace_pass;
     RenderGraph::Pass reconstruct_pass;
     RenderGraph::Pass temporal_pass;
     RenderGraph::Pass filter_pass;
-    RenderGraph::Pass capture_pass;
     drivers::DeviceDriverVulkan::Pipeline trace_pipe;
     drivers::DeviceDriverVulkan::Pipeline reconstruct_pipe;
     drivers::DeviceDriverVulkan::Pipeline temporal_pipe;
     drivers::DeviceDriverVulkan::Pipeline filter_pipe;
-    drivers::DeviceDriverVulkan::Pipeline capture_pipe;
 
     drivers::DeviceDriverVulkan::Image guide[2];
     drivers::DeviceDriverVulkan::Image history[2];
-    drivers::DeviceDriverVulkan::Image prev_color;
+    drivers::DeviceDriverVulkan::Image color[2];
+    float exposure = 1.0f;
+    float color_scale = 1.0f;
     GiPersistent persistent;
     uint32_t parity = 0;
     uint32_t frame = 0;
@@ -35,14 +36,13 @@ struct DiffuseGIFeature : Feature
     bool guide_valid = false;
     bool history_written = false;
     bool history_valid = false;
-    bool captured = false;
+    bool color_written = false;
     bool color_ready = false;
     bool active = false;
 
     void _create_passes();
     bool _fit(RenderGraph& g);
     void _reset();
-    void add_capture(RenderGraph& g);
 
     Error create_resources() override;
     Error create_pipelines() override;

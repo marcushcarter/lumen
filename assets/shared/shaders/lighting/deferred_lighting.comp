@@ -41,17 +41,18 @@ layout(push_constant, scalar) uniform Push {
     uint emissive_index;
     uint diffuse_index;
     uint specular_index;
+    uint guide_index;
 } pc;
 
-#include "lighting/ss_common.glsl"
+#include "lighting/gi_guide.glsl"
 #include "lighting/contact_shadow.glsl"
 
 float specular_occlusion(float p_n_dot_v, float p_visibility, float p_roughness) {
     return clamp(pow(p_n_dot_v + p_visibility, exp2(-16.0 * p_roughness - 1.0)) - 1.0 + p_visibility, 0.0, 1.0);
 }
 
-bool gi_fetch(uint p_index, ivec2 p_pixel, out vec3 r_value) {
-    const vec4 v = texelFetch(u_textures[nonuniformEXT(p_index)], p_pixel, 0);
+bool gi_fetch(uint p_index, ivec2 p_pixel, bool p_specular, float p_roughness, out vec3 r_value) {
+    const vec4 v = gi_blur(p_index, pc.guide_index, p_pixel, ivec2(pc.width, pc.height), p_specular, p_roughness);
     r_value = v.rgb;
     return v.a > 0.0 && ss_finite(v);
 }
@@ -179,12 +180,12 @@ void main() {
     vec3 direct = vec3(0.0);
     if (n_dot_l > 0.0 && shadow > 0.0) direct = (diffuse / PI + brdf_specular(n, v, l, f0, brdf_alpha(roughness, pc.direct_light.angular_radius))) * pc.direct_light.illuminance * n_dot_l * shadow;
     vec3 irradiance;
-    if (pc.diffuse_index == SS_NONE || !gi_fetch(pc.diffuse_index, p, irradiance)) irradiance = sky_ambient(pc.direct_light, n);
+    if (pc.diffuse_index == SS_NONE || !gi_fetch(pc.diffuse_index, p, false, roughness, irradiance)) irradiance = sky_ambient(pc.direct_light, n);
     const float occlusion = clamp(ao, 0.0, 1.0);
     vec3 specular_light = irradiance;
     if (pc.specular_index != SS_NONE && roughness < GI_SPEC_ROUGH_MAX) {
         vec3 reflected;
-        if (gi_fetch(pc.specular_index, p, reflected)) specular_light = mix(reflected, irradiance, smoothstep(GI_SPEC_ROUGH_FADE, GI_SPEC_ROUGH_MAX, roughness));
+        if (gi_fetch(pc.specular_index, p, true, roughness, reflected)) specular_light = mix(reflected, irradiance, smoothstep(GI_SPEC_ROUGH_FADE, GI_SPEC_ROUGH_MAX, roughness));
     }
     const vec3 ambient = diffuse * irradiance * occlusion + (pc.reflections != 0u ? brdf_env(f0, roughness, n_dot_v) * specular_light * specular_occlusion(n_dot_v, occlusion, roughness) : vec3(0.0));
     const float view_distance = distance(world, pc.camera.position.xyz);

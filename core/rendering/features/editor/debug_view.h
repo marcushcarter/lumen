@@ -24,6 +24,8 @@ enum class DebugViewOp : uint32_t {
     SHADOW_CASCADES = 23,
     CONTACT_SHADOW = 27,
     TAA_HISTORY = 35,
+    WORLD_REPRESENTATION = 36,
+    SDF_STEPS = 37,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -36,6 +38,7 @@ enum class DebugViewInputs : uint32_t {
     LIT = 1u << 5,
     GBUFFER = 1u << 7,
     SHADOWS = 1u << 13,
+    SDF = 1u << 14,
 };
 
 constexpr DebugViewInputs operator|(DebugViewInputs a, DebugViewInputs b) { return (DebugViewInputs)((uint32_t)a | (uint32_t)b); }
@@ -101,6 +104,8 @@ static constexpr DebugView DEBUG_VIEWS[] = {
     { nullptr, "Terrain Streaming", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TERRAIN_STREAMING, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
     { nullptr, "Terrain LOD", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::TERRAIN_LOD, DebugViewInputs::VISBUF | DebugViewInputs::TERRAIN },
     { nullptr, "Overdraw", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::OVERDRAW, DebugViewInputs::DEPTH },
+    { nullptr, "World Representation", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::WORLD_REPRESENTATION, DebugViewInputs::SDF | DebugViewInputs::TERRAIN },
+    { nullptr, "SDF Steps", &DV_CAT_GEOMETRY, nullptr, DebugViewOp::SDF_STEPS, DebugViewInputs::SDF },
 };
 static constexpr int DEBUG_VIEW_COUNT = (int)(sizeof(DEBUG_VIEWS) / sizeof(DEBUG_VIEWS[0]));
 

@@ -33,14 +33,21 @@ const float STREAM_PRIORITY_SCALE = 0.5;
 const float RECEIVER_FILTER_TEXELS = 4.0;
 const float RECEIVER_TEXELS = 2048.0;
 
-bool outside_volume(vec3 p_center, float p_radius) {
+const uint VOLUME_OUTSIDE = 0u;
+const uint VOLUME_CROSSING = 1u;
+const uint VOLUME_INSIDE = 2u;
+
+uint volume_test(vec3 p_center, float p_radius) {
     const uint count = pc.light.cascade_plane_count[pc.cascade];
     const uint base = pc.cascade * MAX_PLANES;
+    uint result = VOLUME_INSIDE;
     for (uint i = 0u; i < count; i++) {
         const vec4 plane = pc.light.cascade_planes[base + i];
-        if (dot(plane.xyz, p_center) + plane.w < -p_radius) return true;
+        const float d = dot(plane.xyz, p_center) + plane.w;
+        if (d < -p_radius) return VOLUME_OUTSIDE;
+        if (d < p_radius) result = VOLUME_CROSSING;
     }
-    return false;
+    return result;
 }
 
 bool no_receivers(mat4 p_vp, vec4 p_params, vec3 p_center, float p_radius) {
@@ -64,8 +71,8 @@ bool no_receivers(mat4 p_vp, vec4 p_params, vec3 p_center, float p_radius) {
     return near_depth > uintBitsToFloat(deepest) + 2.0 * p_params.y;
 }
 
-bool culled(mat4 p_vp, vec4 p_params, vec3 p_center, float p_radius) {
-    return outside_volume(p_center, p_radius) || no_receivers(p_vp, p_params, p_center, p_radius);
+bool culled(mat4 p_vp, vec4 p_params, vec3 p_center, float p_radius, bool p_inside) {
+    return (!p_inside && volume_test(p_center, p_radius) == VOLUME_OUTSIDE) || no_receivers(p_vp, p_params, p_center, p_radius);
 }
 
 bool sun_backfacing(Instance p_inst, mat4 p_model, uint p_cluster, vec3 p_dir) {
@@ -99,7 +106,14 @@ void main() {
     const vec4 params = pc.light.cascade_params[pc.cascade];
     const vec3 dir = pc.light.direction;
     const bool skinned = inst.skin_id != SKIN_NONE;
-    if (!skinned && culled(vp, params, (model * vec4(node.cull_sphere.xyz, 1.0)).xyz, node.cull_sphere.w * scale)) return;
+    bool inside = skinned;
+    if (!skinned) {
+        const vec3 node_center = (model * vec4(node.cull_sphere.xyz, 1.0)).xyz;
+        const float node_radius = node.cull_sphere.w * scale;
+        const uint volume = volume_test(node_center, node_radius);
+        if (volume == VOLUME_OUTSIDE || no_receivers(vp, params, node_center, node_radius)) return;
+        inside = volume == VOLUME_INSIDE;
+    }
 
     const uint page = mesh.page_base + node.page;
     const uint residency = pc.geometry.page_resident.data[page];
@@ -118,7 +132,7 @@ void main() {
         const uint id = node.first + k;
         const Cluster c = pc.geometry.clusters.data[id];
         if (!lod_selected_density(pc.geometry, c, density)) continue;
-        if (!skinned && culled(vp, params, (model * vec4(c.cull_sphere.xyz, 1.0)).xyz, c.cull_sphere.w * scale)) continue;
+        if (!skinned && culled(vp, params, (model * vec4(c.cull_sphere.xyz, 1.0)).xyz, c.cull_sphere.w * scale, inside)) continue;
         if (sun_backfacing(inst, model, id, dir)) continue;
         const uint slot = atomicAdd(pc.list.cluster_count, 1u);
         if (slot < pc.list.capacity) pc.list.entries[slot] = uvec2(item.x, id);

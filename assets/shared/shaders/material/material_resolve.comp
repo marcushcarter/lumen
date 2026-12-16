@@ -18,6 +18,7 @@
 #include "common/skinning.glsl"
 #include "common/terrain.glsl"
 #include "common/color.glsl"
+#include "common/gi_params.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -53,6 +54,7 @@ layout(push_constant) uniform Push {
     uint surface_slot;
     uint emissive_slot;
     float mip_scale;
+    uint spec_mask_slot;
 } pc;
 
 const uint RESOLVE_WRITE_MOTION = 1u << 0;
@@ -354,6 +356,7 @@ uvec2 swizzled_group(uint p_groups_x, uint p_groups_y) {
 }
 
 shared uint s_paths;
+shared uint s_spec[4];
 
 bool resolve_pixel(ivec2 coord, out Surface s) {
     const uint v = texelFetch(u_textures_uint[pc.vis_index], coord, 0).x;
@@ -417,6 +420,7 @@ void main() {
     const uvec2 px = tile * SHADING_TILE_SIZE + quad_local(gl_LocalInvocationIndex);
 
     if (gl_LocalInvocationIndex == 0u) s_paths = 0u;
+    if (gl_LocalInvocationIndex < 4u) s_spec[gl_LocalInvocationIndex] = 0u;
     barrier();
     Surface s;
     surface_defaults(s, DEFAULT_ROUGHNESS);
@@ -427,9 +431,14 @@ void main() {
     if (path == SHADING_PATH_LIT) {
         s.roughness = spec_aa_roughness(s.roughness, dot(nx, nx) > 0.0 ? nx - n : vec3(0.0), dot(ny, ny) > 0.0 ? ny - n : vec3(0.0));
         write_surface(ivec2(px), s);
+        if (s.roughness < GI_SPEC_ROUGH_MAX && (s.bits & GB_MODEL_UNLIT) == 0u) atomicOr(s_spec[gl_LocalInvocationIndex >> 4u], 1u << ((px.x & 3u) | ((px.y & 3u) << 2u)));
     }
     const uint wave_paths = subgroupOr(path);
     if (subgroupElect()) atomicOr(s_paths, wave_paths);
     barrier();
+    if ((gl_LocalInvocationIndex & 15u) == 0u) {
+        const ivec2 spec_tile = ivec2(px) / GI_TILE;
+        if (all(lessThan(spec_tile, imageSize(u_storage_r32ui[pc.spec_mask_slot])))) imageStore(u_storage_r32ui[pc.spec_mask_slot], spec_tile, uvec4(s_spec[gl_LocalInvocationIndex >> 4u]));
+    }
     if (gl_LocalInvocationIndex == 0u) classify_tile(tile, tiles);
 }

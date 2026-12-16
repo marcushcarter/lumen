@@ -9,8 +9,9 @@
 
 layout(set = 0, binding = 0) uniform texture2D u_textures[];
 layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
 
-#include "lighting/ss_common.glsl"
+#include "lighting/gi_guide.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -25,6 +26,7 @@ layout(push_constant, scalar) uniform Push {
     uint motion_index;
     uint out_slot;
     uint history;
+    uint surface_index;
 } pc;
 
 const float DEPTH_TOLERANCE = 0.1;
@@ -42,12 +44,13 @@ void main() {
     const ivec2 full = imageSize(u_storage_rgba16f[pc.out_slot]);
     if (any(greaterThanEqual(p, full))) return;
     const vec4 current = texelFetch(u_textures[pc.sample_index], p, 0);
-    const vec4 guide = texelFetch(u_textures[pc.guide_index], p, 0);
-    if (guide.x == SS_DEPTH_SKY || (SPECULAR && guide.w >= GI_SPEC_ROUGH_MAX)) {
+    const uint guide = texelFetch(u_utextures[pc.guide_index], p, 0).x;
+    const float depth = gi_guide_depth(guide);
+    if (guide == 0u || (SPECULAR && texelFetch(u_textures[pc.surface_index], p, 0).r >= GI_SPEC_ROUGH_MAX)) {
         imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(0.0));
         return;
     }
-    const vec3 n = gbuffer_decode_normal(guide.yz);
+    const vec3 n = gi_guide_normal(guide);
     vec4 history = vec4(0.0);
     if (pc.history != 0u) {
         const vec2 uv = (vec2(p) + 0.5) / vec2(full);
@@ -61,10 +64,10 @@ void main() {
                 const ivec2 o = ivec2(k & 1, k >> 1);
                 const ivec2 t = base + o;
                 if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, full))) continue;
-                const vec4 pg = texelFetch(u_textures[pc.prev_guide_index], t, 0);
-                if (pg.x == SS_DEPTH_SKY) continue;
-                if (abs(pg.x - guide.x) > guide.x * DEPTH_TOLERANCE) continue;
-                if (dot(gbuffer_decode_normal(pg.yz), n) < NORMAL_MIN) continue;
+                const uint pg = texelFetch(u_utextures[pc.prev_guide_index], t, 0).x;
+                if (pg == 0u) continue;
+                if (abs(gi_guide_depth(pg) - depth) > depth * DEPTH_TOLERANCE) continue;
+                if (dot(gi_guide_normal(pg), n) < NORMAL_MIN) continue;
                 const vec4 h = texelFetch(u_textures[pc.prev_history_index], t, 0);
                 if (h.a <= 0.0 || !ss_finite(h)) continue;
                 const vec2 b = mix(1.0 - f, f, vec2(o));

@@ -577,7 +577,7 @@ void SdfFeature::build(RenderGraph& g)
 {
     active = false;
     const FrameData* f = ctx->frame;
-    if (!enabled || !f || f->dev || !(f->world_sdf || (f->lit && !f->ray_tracing))) return;
+    if (!enabled || !f || f->dev || !(f->world_sdf || (f->lit && f->ray_tracing))) return;
     if (!update_pipe.pipeline || !ctx->geometry || !sampler.sampler) {
         _invalidate();
         return;

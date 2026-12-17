@@ -28,6 +28,9 @@ layout(push_constant, scalar) uniform Push {
 
 const uint SAMPLES = 4u;
 const float RADIUS = 3.0;
+const uint SAMPLES_YOUNG = 10u;
+const float RADIUS_YOUNG = 7.0;
+const float YOUNG_M = 2.0;
 const float M_MAX = 16.0;
 const float RADIANCE_MAX = 32.0;
 
@@ -55,9 +58,12 @@ void main() {
     const ivec2 key = tile * GI_DIFFUSE_TILE;
     const vec2 u0 = ss_random(key, pc.frame, 51u);
     const float angle0 = u0.x * 6.28318530718;
-    for (uint i = 0u; i < SAMPLES; i++) {
+    const bool young = center.m <= YOUNG_M;
+    const uint count = young ? SAMPLES_YOUNG : SAMPLES;
+    const float max_radius = young ? RADIUS_YOUNG : RADIUS;
+    for (uint i = 0u; i < count; i++) {
         const float angle = angle0 + float(i) * 2.39996322973;
-        const float radius = 1.0 + (RADIUS - 1.0) * sqrt(fract(u0.y + float(i) * 0.61803398875));
+        const float radius = 1.0 + (max_radius - 1.0) * sqrt(fract(u0.y + float(i) * 0.61803398875));
         const ivec2 q = tile + ivec2(round(vec2(cos(angle), sin(angle)) * radius));
         if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, tiles)) || q == tile) continue;
         const GiReservoir s = load_tile(q);

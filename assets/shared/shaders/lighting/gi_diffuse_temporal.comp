@@ -41,8 +41,8 @@ layout(push_constant, scalar) uniform Push {
 const float DEPTH_TOLERANCE = 0.1;
 const float NORMAL_MIN = 0.8;
 const float MAX_FRAMES = 32.0;
-const float FIX_FRAMES = 4.0;
-const float FIX_MAX = 0.75;
+const float FIX_FRAMES = 6.0;
+const float FIX_MAX = 0.95;
 const float ANTILAG_FRAMES = 2.0;
 const float GRADIENT_LOW = 0.15;
 const float GRADIENT_HIGH = 0.5;
@@ -139,7 +139,7 @@ GiSh temporal(ivec2 p_p, ivec2 p_size, uint p_guide, out GiSh r_fixed, out vec2 
         const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), q, depth, full);
         vec3 cached;
         if (rc_read(pc.cache, cam, pos, n, ss_random(q, pc.frame, 71u), cached)) {
-            r_fixed = gi_sh_mix(result, gi_sh_hemisphere(cached, n), FIX_MAX * (1.0 - result.c.w / FIX_FRAMES));
+            r_fixed = gi_sh_mix(result, gi_sh_hemisphere(cached, n), FIX_MAX * clamp(1.0 - (result.c.w - 1.0) / (FIX_FRAMES - 1.0), 0.0, 1.0));
             r_fixed.c.w = result.c.w;
         }
     }

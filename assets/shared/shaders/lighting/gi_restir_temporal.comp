@@ -44,6 +44,8 @@ const float M_STALE = 4.0;
 const float GRADIENT_FLOOR = 0.1;
 const float REFRESH_DEPTH_TOLERANCE = 0.05;
 const float RADIANCE_MAX = 32.0;
+const uint SEARCH = 9u;
+const float SEARCH_RADIUS = 2.0;
 
 bool refresh_radiance(inout GiReservoir r_p, ivec2 p_full) {
     if (r_p.hit_normal == RESTIR_NO_NORMAL || pc.color_index == SS_NONE) return false;
@@ -113,9 +115,18 @@ void main() {
         const vec2 uv = (vec2(pixel) + 0.5) / vec2(full);
         const vec2 prev_uv = uv - texelFetch(u_textures[pc.motion_index], pixel, 0).rg;
         if (ss_inside(prev_uv, full)) {
-            const ivec2 prev_tile = min(ivec2(prev_uv * vec2(full)) / GI_DIFFUSE_TILE, tiles - 1);
-            GiReservoir p = restir_load(texelFetch(u_utextures[pc.prev_index[0]], prev_tile, 0), texelFetch(u_utextures[pc.prev_index[1]], prev_tile, 0), texelFetch(u_utextures[pc.prev_index[2]], prev_tile, 0));
-            if (restir_similar(p, x, n, depth) && !isnan(p.w) && !isinf(p.w)) {
+            const ivec2 base = min(ivec2(prev_uv * vec2(full)) / GI_DIFFUSE_TILE, tiles - 1);
+            const vec2 u0 = ss_random(pixel, pc.frame, 45u);
+            for (uint i = 0u; i < SEARCH; i++) {
+                ivec2 prev_tile = base;
+                if (i > 0u) {
+                    const float angle = (u0.x + float(i) * 0.61803398875) * 6.28318530718;
+                    const float radius = 1.0 + (SEARCH_RADIUS - 1.0) * fract(u0.y + float(i) * 0.75487766625);
+                    prev_tile = clamp(base + ivec2(round(vec2(cos(angle), sin(angle)) * radius)), ivec2(0), tiles - 1);
+                    if (prev_tile == base) continue;
+                }
+                GiReservoir p = restir_load(texelFetch(u_utextures[pc.prev_index[0]], prev_tile, 0), texelFetch(u_utextures[pc.prev_index[1]], prev_tile, 0), texelFetch(u_utextures[pc.prev_index[2]], prev_tile, 0));
+                if (!restir_similar(p, x, n, depth) || isnan(p.w) || isinf(p.w)) continue;
                 const float old_l = dot(p.radiance, RESTIR_LUMA);
                 const bool fresh = refresh_radiance(p, full);
                 if (fresh) {
@@ -124,6 +135,7 @@ void main() {
                 }
                 const float m_cap = fresh ? M_MAX : M_STALE;
                 restir_merge(r, wsum, p, x, n, min(p.m, m_cap), ss_random(pixel, pc.frame, 41u).x);
+                break;
             }
         }
     }

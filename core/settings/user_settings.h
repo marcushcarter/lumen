@@ -27,7 +27,7 @@ struct UserSettings
     int model_quality = 2;
     int texture_quality = 0;
     int shadow_quality = 2;
-    int ray_tracing = 1;
+    int ray_tracing = 0;
     int lighting_quality = 2;
     int gi_rays = 0;
     int reflection_quality = 0;

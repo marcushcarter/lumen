@@ -20,7 +20,7 @@ void settings_detect_support(const drivers::DeviceDriverVulkan& p_dd)
     settings_support.xess = caps.upscaling.xess;
     settings_support.hdr = caps.presentation.hdr10;
     settings_support.reflex = caps.presentation.low_latency;
-    settings_support.ray_tracing = caps.hwrt;
+    settings_support.ray_tracing = true;
 }
 
 void settings_apply_view(const UserSettings& p_settings, RenderView& r_view)

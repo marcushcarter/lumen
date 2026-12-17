@@ -488,7 +488,7 @@ void DiffuseGIFeature::build(RenderGraph& g)
 {
     active = false;
     FrameData* f = ctx->frame;
-    if (!f || !f->lit || f->dev || g.width == 0 || g.height == 0 || !g.image_resource("G_Depth") || !g.image_resource("G_Normal") || !g.image_resource("G_Motion") || !g.image_resource("G_Surface")) {
+    if (!f || !f->lit || f->dev || !f->ray_tracing || g.width == 0 || g.height == 0 || !g.image_resource("G_Depth") || !g.image_resource("G_Normal") || !g.image_resource("G_Motion") || !g.image_resource("G_Surface")) {
         _reset();
         return;
     }

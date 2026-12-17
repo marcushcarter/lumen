@@ -132,6 +132,11 @@ void RadianceCacheFeature::build(RenderGraph& g)
     const FrameData* f = ctx->frame;
     if (!enabled || !f || !f->lit || f->dev || g.width == 0 || g.height == 0 || !g.image_resource("G_Depth") || !g.image_resource("G_Normal")) return;
     if (!resolve_pipe.pipeline || !update_pipe.pipeline) return;
+    if (!f->ray_tracing) {
+        clear = true;
+        last_light = -1.0f;
+        return;
+    }
     if (!cache.buffer) {
         cache = ctx->dd->buffer_create({ .size = BYTES, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = true, .name = "radiance_cache" });
         if (!cache.buffer) return;

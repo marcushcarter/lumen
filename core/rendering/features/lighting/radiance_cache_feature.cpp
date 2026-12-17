@@ -94,9 +94,10 @@ Error RadianceCacheFeature::create_resources()
             uint32_t frame;
             uint32_t width;
             uint32_t height;
-        } pc{ camera->device_address, light->device_address, SunShadowFeature::address(cl), SdfFeature::address(cl), materials ? materials->device_address : 0, terrain ? terrain->device_address : 0, buffer->device_address, depth->bindless_sampled, normal->bindless_sampled, frame, cl.graph->width, cl.graph->height };
+            uint32_t blocks_x;
+        } pc{ camera->device_address, light->device_address, SunShadowFeature::address(cl), SdfFeature::address(cl), materials ? materials->device_address : 0, terrain ? terrain->device_address : 0, buffer->device_address, depth->bindless_sampled, normal->bindless_sampled, frame, cl.graph->width, cl.graph->height, (cl.graph->width + UPDATE_BLOCK - 1) / UPDATE_BLOCK };
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
-        const uint32_t blocks_x = (cl.graph->width + UPDATE_BLOCK - 1) / UPDATE_BLOCK;
+        const uint32_t blocks_x = (pc.blocks_x + 1) / 2;
         const uint32_t blocks_y = (cl.graph->height + UPDATE_BLOCK - 1) / UPDATE_BLOCK;
         cl.dd->command_bind_pipeline(cl.cmd, update_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
@@ -150,7 +151,6 @@ void RadianceCacheFeature::build(RenderGraph& g)
 
     g.import_buffer(CACHE_NAME, &cache, GI_COMPUTE, CACHE_ACCESS);
     g.add(&resolve_pass);
-    g.add(&update_pass);
     active = true;
 }
 

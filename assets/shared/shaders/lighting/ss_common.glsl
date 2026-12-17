@@ -38,12 +38,21 @@ ivec2 gi_cell_pixel(ivec2 p_tile, uint p_cell, ivec2 p_full) {
     return min(p_tile * GI_TILE + ivec2(p_cell & 3u, p_cell >> 2u), p_full - 1);
 }
 
+layout(constant_id = 40) const int GI_DIFFUSE_TILE = 4;
+const uint GI_DENSE_ORDER[4] = uint[4](0u, 3u, 1u, 2u);
+
 uint gi_tile_cell(ivec2 p_tile, uint p_frame) {
     return GI_CELL_ORDER[(p_frame + (uint(p_tile.x) * 73856093u ^ uint(p_tile.y) * 19349663u)) & 15u];
 }
 
 ivec2 gi_tile_pixel(ivec2 p_tile, uint p_frame, ivec2 p_full) {
     return gi_cell_pixel(p_tile, gi_tile_cell(p_tile, p_frame), p_full);
+}
+
+ivec2 gi_diffuse_pixel(ivec2 p_tile, uint p_frame, ivec2 p_full) {
+    if (GI_DIFFUSE_TILE == GI_TILE) return gi_tile_pixel(p_tile, p_frame, p_full);
+    const uint c = GI_DENSE_ORDER[(p_frame + (uint(p_tile.x) * 73856093u ^ uint(p_tile.y) * 19349663u)) & 3u];
+    return min(p_tile * GI_DIFFUSE_TILE + ivec2(c & 1u, c >> 1u), p_full - 1);
 }
 
 const int GI_NEAR_BLOCK = 2;

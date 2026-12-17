@@ -930,6 +930,7 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
     ShadowSettings shadows = p_world.shadows;
     frame.dev = r_view.dev;
     frame.ray_tracing = r_view.ray_tracing;
+    frame.gi_dense = r_view.gi_dense;
     if (frame.dev) {
         for (uint32_t& size : frame.shadow.cascade_size) size = 0;
         frame.shadow.cascade_size[SUN_DYNAMIC0] = DEV_CASCADE_SIZE;

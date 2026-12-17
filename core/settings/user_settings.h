@@ -29,6 +29,7 @@ struct UserSettings
     int shadow_quality = 2;
     int ray_tracing = 1;
     int lighting_quality = 2;
+    int gi_rays = 0;
     int reflection_quality = 0;
     int advanced_weather_effect = 0;
     int foliage_density = 0;

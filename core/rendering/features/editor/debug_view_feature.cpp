@@ -275,6 +275,33 @@ void DebugViewFeature::_create_viewport_resolve_pass()
             return;
         }
 
+        if (pc.op == (uint32_t)DebugViewOp::GI_SH || pc.op == (uint32_t)DebugViewOp::GI_SH_HISTORY) {
+            struct {
+                VkDeviceAddress camera;
+                uint32_t sh_index;
+                uint32_t op;
+                uint32_t normal_index;
+                uint32_t depth_index;
+                uint32_t out_slot;
+                uint32_t width;
+                uint32_t height;
+            } sh_pc{};
+            auto* normal = cl.graph->image("G_Normal");
+            if (!normal) return;
+            sh_pc.camera = pc.camera_addr;
+            sh_pc.sh_index = pc.src_index;
+            sh_pc.op = pc.op;
+            sh_pc.normal_index = normal->bindless_sampled;
+            sh_pc.depth_index = pc.depth_index;
+            sh_pc.out_slot = pc.out_slot;
+            sh_pc.width = pc.width;
+            sh_pc.height = pc.height;
+            cl.dd->command_bind_pipeline(cl.cmd, sh_debug_pipe);
+            cl.dd->command_bind_push_constants(cl.cmd, sizeof(sh_pc), &sh_pc);
+            cl.dispatch("GI SH debug", gx, gy);
+            return;
+        }
+
         if (pc.op == (uint32_t)DebugViewOp::RADIANCE_CACHE || pc.op == (uint32_t)DebugViewOp::RADIANCE_CACHE_CELLS) {
             struct {
                 VkDeviceAddress camera;
@@ -334,6 +361,7 @@ Error DebugViewFeature::create_pipelines()
     viewport_copy_pipe = _compute_pipeline(L"SHADERS_EDITOR_VIEWPORT_COPY_COMP", "editor/viewport_copy.comp");
     shadow_debug_pipe = _compute_pipeline(L"SHADERS_EDITOR_SHADOW_DEBUG_COMP", "editor/shadow_debug.comp");
     sdf_debug_pipe = _compute_pipeline(L"SHADERS_EDITOR_SDF_DEBUG_COMP", "editor/sdf_debug.comp");
+    sh_debug_pipe = _compute_pipeline(L"SHADERS_EDITOR_GI_SH_DEBUG_COMP", "editor/gi_sh_debug.comp");
     cache_debug_pipe = _compute_pipeline(L"SHADERS_EDITOR_RADIANCE_CACHE_DEBUG_COMP", "editor/radiance_cache_debug.comp");
 
     {
@@ -371,6 +399,7 @@ void DebugViewFeature::destroy_resources()
     ctx->dd->pipeline_free(shadow_debug_pipe);
     ctx->dd->pipeline_free(sdf_debug_pipe);
     ctx->dd->pipeline_free(cache_debug_pipe);
+    ctx->dd->pipeline_free(sh_debug_pipe);
 }
 
 void DebugViewFeature::build(RenderGraph& g)

@@ -1,0 +1,227 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba32ui) uniform writeonly uimage2D u_storage_rgba32ui[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
+
+#include "lighting/gi_guide.glsl"
+#include "lighting/gi_sh.glsl"
+#include "lighting/radiance_cache.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    RadianceCacheBuffer cache;
+    uint sh_index;
+    uint guide_index;
+    uint prev_guide_index;
+    uint prev_sh_index;
+    uint motion_index;
+    uint sh_slot;
+    uint out_slot;
+    uint history;
+    uint frame;
+    uint width;
+    uint height;
+    uint prev_moments_index;
+    uint moments_slot;
+    uint gradient_index;
+} pc;
+
+const float DEPTH_TOLERANCE = 0.1;
+const float NORMAL_MIN = 0.8;
+const float MAX_FRAMES = 32.0;
+const float FIX_FRAMES = 4.0;
+const float FIX_MAX = 0.75;
+const float ANTILAG_FRAMES = 2.0;
+const float GRADIENT_LOW = 0.15;
+const float GRADIENT_HIGH = 0.5;
+const float DEPTH_SIGMA = 0.03;
+const float SETTLED_FRAMES = 16.0;
+const float SETTLED_NOISE = 0.03;
+const float VARIANCE_FRAMES = 4.0;
+const float SIGMA_L = 4.0;
+const float LUMA_FLOOR = 1e-3;
+const float KERNEL[3] = float[3](0.25, 0.5, 0.25);
+const int GROUP = 8;
+const int SIDE = GROUP + 2;
+
+shared uvec4 s_sh[SIDE * SIDE];
+shared uint s_guide[SIDE * SIDE];
+shared uint s_busy;
+
+float lighting_gradient(ivec2 p_q) {
+    const ivec2 tiles = textureSize(u_textures[pc.gradient_index], 0);
+    const ivec2 tile = p_q / GI_DIFFUSE_TILE;
+    float g = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) g += texelFetch(u_textures[pc.gradient_index], clamp(tile + ivec2(x, y), ivec2(0), tiles - 1), 0).r;
+    }
+    return g * (1.0 / 9.0);
+}
+
+bool needs_filter(GiSh p_sh, vec2 p_moments) {
+    if (p_sh.c.w <= 0.0) return false;
+    if (p_sh.c.w < SETTLED_FRAMES) return true;
+    const float variance = max(p_moments.y - p_moments.x * p_moments.x, 0.0);
+    return sqrt(variance / p_sh.c.w) > SETTLED_NOISE * max(p_moments.x, LUMA_FLOOR);
+}
+
+GiSh temporal(ivec2 p_p, ivec2 p_size, uint p_guide, out GiSh r_fixed, out vec2 r_moments) {
+    const ivec2 full = ivec2(pc.width, pc.height);
+    const ivec2 q = min(p_p * 2, full - 1);
+    const GiSh current = gi_sh_unpack(texelFetch(u_utextures[pc.sh_index], p_p, 0));
+    const float depth = gi_guide_depth(p_guide);
+    const vec3 n = gi_guide_normal(p_guide);
+    GiSh history = gi_sh_zero();
+    vec2 moments = vec2(0.0);
+    float frames = 0.0;
+    if (pc.history != 0u) {
+        const vec2 uv = (vec2(q) + 0.5) / vec2(full);
+        const vec2 prev_uv = uv - texelFetch(u_textures[pc.motion_index], q, 0).rg;
+        if (all(greaterThanEqual(prev_uv, vec2(0.0))) && all(lessThan(prev_uv, vec2(1.0)))) {
+            const vec2 hp = (prev_uv * vec2(full) - 0.5) * 0.5;
+            const ivec2 base = ivec2(floor(hp));
+            const vec2 f = hp - vec2(base);
+            float wsum = 0.0;
+            for (int k = 0; k < 4; k++) {
+                const ivec2 o = ivec2(k & 1, k >> 1);
+                const ivec2 t = base + o;
+                if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, p_size))) continue;
+                const uint pg = texelFetch(u_utextures[pc.prev_guide_index], t, 0).x;
+                if (pg == 0u) continue;
+                if (abs(gi_guide_depth(pg) - depth) > depth * DEPTH_TOLERANCE) continue;
+                if (dot(gi_guide_normal(pg), n) < NORMAL_MIN) continue;
+                const GiSh h = gi_sh_unpack(texelFetch(u_utextures[pc.prev_sh_index], t, 0));
+                if (h.c.w <= 0.0 || !gi_sh_finite(h)) continue;
+                const vec2 b = mix(1.0 - f, f, vec2(o));
+                const float w = b.x * b.y;
+                history = gi_sh_add(history, h, w);
+                moments += texelFetch(u_textures[pc.prev_moments_index], t, 0).xy * w;
+                frames += h.c.w * w;
+                wsum += w;
+            }
+            if (wsum > 1e-4) {
+                history = gi_sh_scale(history, 1.0 / wsum);
+                moments /= wsum;
+                frames /= wsum;
+            } else {
+                frames = 0.0;
+            }
+        }
+    }
+    if (frames > ANTILAG_FRAMES) frames = min(frames, mix(MAX_FRAMES, ANTILAG_FRAMES, smoothstep(GRADIENT_LOW, GRADIENT_HIGH, lighting_gradient(q))));
+    GiSh result;
+    if (current.c.w <= 0.0 || !gi_sh_finite(current)) {
+        result = history;
+        result.c.w = frames;
+        r_moments = moments;
+    } else {
+        const float total = min(frames + 1.0, MAX_FRAMES);
+        const vec2 m = vec2(current.c.z, current.c.z * current.c.z);
+        result = frames > 0.0 ? gi_sh_mix(history, current, 1.0 / total) : current;
+        r_moments = frames > 0.0 ? mix(moments, m, 1.0 / total) : m;
+        result.c.w = total;
+    }
+    r_fixed = result;
+    if (result.c.w < FIX_FRAMES && rc_on(pc.cache)) {
+        const vec3 cam = pc.camera.position.xyz;
+        const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), q, depth, full);
+        vec3 cached;
+        if (rc_read(pc.cache, cam, pos, n, ss_random(q, pc.frame, 71u), cached)) {
+            r_fixed = gi_sh_mix(result, gi_sh_hemisphere(cached, n), FIX_MAX * (1.0 - result.c.w / FIX_FRAMES));
+            r_fixed.c.w = result.c.w;
+        }
+    }
+    return result;
+}
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 size = imageSize(u_storage_rgba32ui[pc.out_slot]);
+    const bool inside = all(lessThan(p, size));
+    if (gl_LocalInvocationIndex == 0u) s_busy = 0u;
+    barrier();
+    const uint guide = inside ? texelFetch(u_utextures[pc.guide_index], p, 0).x : 0u;
+    GiSh fixed_sh = gi_sh_zero();
+    vec2 center_moments = vec2(0.0);
+    if (guide != 0u) {
+        const GiSh result = temporal(p, size, guide, fixed_sh, center_moments);
+        imageStore(u_storage_rgba32ui[pc.sh_slot], p, gi_sh_pack(result));
+        imageStore(u_storage_rgba16f[pc.moments_slot], p, vec4(center_moments, 0.0, 0.0));
+        if (needs_filter(result, center_moments)) atomicOr(s_busy, 1u);
+    } else if (inside) {
+        imageStore(u_storage_rgba32ui[pc.sh_slot], p, uvec4(0u));
+        imageStore(u_storage_rgba16f[pc.moments_slot], p, vec4(0.0));
+    }
+    const uvec4 center_raw = gi_sh_pack(fixed_sh);
+    const ivec2 local = ivec2(gl_LocalInvocationID.xy) + 1;
+    s_sh[local.y * SIDE + local.x] = center_raw;
+    s_guide[local.y * SIDE + local.x] = guide;
+    barrier();
+    if (s_busy == 0u) {
+        if (inside) imageStore(u_storage_rgba32ui[pc.out_slot], p, center_raw);
+        return;
+    }
+
+    const ivec2 origin = ivec2(gl_WorkGroupID.xy) * GROUP - 1;
+    for (int i = int(gl_LocalInvocationIndex); i < SIDE * SIDE; i += GROUP * GROUP) {
+        const ivec2 l = ivec2(i % SIDE, i / SIDE);
+        if (all(greaterThanEqual(l, ivec2(1))) && all(lessThanEqual(l, ivec2(GROUP)))) continue;
+        const ivec2 t = origin + l;
+        uint g = 0u;
+        GiSh f = gi_sh_zero();
+        if (all(greaterThanEqual(t, ivec2(0))) && all(lessThan(t, size))) {
+            g = texelFetch(u_utextures[pc.guide_index], t, 0).x;
+            vec2 m;
+            if (g != 0u) temporal(t, size, g, f, m);
+        }
+        s_sh[i] = gi_sh_pack(f);
+        s_guide[i] = g;
+    }
+    barrier();
+    if (!inside) return;
+
+    const GiSh center = gi_sh_unpack(center_raw);
+    if (guide == 0u || !needs_filter(center, center_moments)) {
+        imageStore(u_storage_rgba32ui[pc.out_slot], p, center_raw);
+        return;
+    }
+    const float depth = gi_guide_depth(guide);
+    const vec3 n = gi_guide_normal(guide);
+    const float inv_depth = -1.0 / (depth * DEPTH_SIGMA);
+    const float sigma = SIGMA_L * sqrt(max(center_moments.y - center_moments.x * center_moments.x, 0.0)) + LUMA_FLOOR;
+    const float inv_luma = center.c.w >= VARIANCE_FRAMES ? -1.0 / sigma : 0.0;
+    GiSh sum = gi_sh_scale(center, KERNEL[1] * KERNEL[1]);
+    float wsum = KERNEL[1] * KERNEL[1];
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            if (x == 0 && y == 0) continue;
+            const int i = (local.y + y) * SIDE + local.x + x;
+            const uint g = s_guide[i];
+            if (g == 0u) continue;
+            const GiSh s = gi_sh_unpack(s_sh[i]);
+            if (s.c.w <= 0.0 || !gi_sh_finite(s)) continue;
+            const float cos_n = max(dot(gi_guide_normal(g), n), 0.0);
+            const float wn = cos_n * cos_n;
+            const float wd = exp(abs(gi_guide_depth(g) - depth) * inv_depth);
+            const float wl = exp(abs(s.c.z - center.c.z) * inv_luma);
+            const float w = KERNEL[x + 1] * KERNEL[y + 1] * wn * wn * wd * wl;
+            sum = gi_sh_add(sum, s, w);
+            wsum += w;
+        }
+    }
+    GiSh result = gi_sh_scale(sum, 1.0 / wsum);
+    result.c.w = center.c.w;
+    imageStore(u_storage_rgba32ui[pc.out_slot], p, gi_sh_pack(result));
+}

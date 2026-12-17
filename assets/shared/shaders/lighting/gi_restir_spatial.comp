@@ -20,6 +20,7 @@ layout(push_constant, scalar) uniform Push {
     CameraBuffer camera;
     uint reservoir_index[3];
     uint out_slot;
+    uint dir_slot;
     uint frame;
     uint width;
     uint height;
@@ -27,7 +28,7 @@ layout(push_constant, scalar) uniform Push {
 
 const uint SAMPLES = 4u;
 const float RADIUS = 3.0;
-const float M_MAX = 40.0;
+const float M_MAX = 16.0;
 const float RADIANCE_MAX = 32.0;
 
 GiReservoir load_tile(ivec2 p_tile) {
@@ -41,6 +42,7 @@ void main() {
     const GiReservoir center = load_tile(tile);
     if (center.m <= 0.0) {
         imageStore(u_storage_rgba16f[pc.out_slot], tile, vec4(0.0));
+        imageStore(u_storage_rgba16f[pc.dir_slot], tile, vec4(0.0));
         return;
     }
     const vec3 x = center.receiver;
@@ -50,7 +52,7 @@ void main() {
     r.m = 0.0;
     float wsum = 0.0;
     restir_merge(r, wsum, center, x, n, center.m, 0.0);
-    const ivec2 key = tile * GI_TILE;
+    const ivec2 key = tile * GI_DIFFUSE_TILE;
     const vec2 u0 = ss_random(key, pc.frame, 51u);
     const float angle0 = u0.x * 6.28318530718;
     for (uint i = 0u; i < SAMPLES; i++) {
@@ -64,5 +66,9 @@ void main() {
     }
     restir_finish(r, wsum);
     const vec3 e = ss_clamp_luminance(restir_estimate(r), RADIANCE_MAX);
-    imageStore(u_storage_rgba16f[pc.out_slot], tile, vec4(e, 1.0));
+    const vec3 d = r.hit - x;
+    const float len = length(d);
+    const vec3 dir = len > 1e-6 ? d / len : n;
+    imageStore(u_storage_rgba16f[pc.out_slot], tile, vec4(e, max(dot(n, dir), 0.0)));
+    imageStore(u_storage_rgba16f[pc.dir_slot], tile, vec4(dir, 1.0));
 }

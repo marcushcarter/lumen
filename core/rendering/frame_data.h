@@ -115,6 +115,7 @@ struct FrameData
     bool dev = false;
     bool lit = true;
     bool ray_tracing = true;
+    bool gi_dense = false;
     bool world_sdf = false;
     bool hiz_history_valid = false;
 

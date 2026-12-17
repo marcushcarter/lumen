@@ -1,0 +1,219 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+layout(set = 0, binding = 1, r32ui) uniform writeonly uimage2D u_storage_r32ui[];
+layout(set = 0, binding = 1, rgba32ui) uniform writeonly uimage2D u_storage_rgba32ui[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
+
+#include "lighting/gi_guide.glsl"
+#include "lighting/gi_sh.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    uint sample_index;
+    uint dir_index;
+    uint near_index;
+    uint depth_index;
+    uint normal_index;
+    uint guide_slot;
+    uint half_guide_slot;
+    uint sh_slot;
+    uint frame;
+    uint width;
+    uint height;
+} pc;
+
+const float PLANE_TOLERANCE = 0.02;
+const float PLANE_MIN = 0.01;
+const float NEAR_SIGMA = 2.0;
+const float MIN_WEIGHT = 1e-4;
+const int GROUP_PIXELS = 16;
+const int GROUP_TILES = GROUP_PIXELS / GI_DIFFUSE_TILE;
+const int SHARED_TILES = GROUP_TILES + 2;
+const int NEAR_GROUP = GROUP_PIXELS / GI_NEAR_BLOCK;
+const int NEAR_SHARED = NEAR_GROUP + 2;
+
+shared vec4 s_sh_y[SHARED_TILES * SHARED_TILES];
+shared vec3 s_sh_c[SHARED_TILES * SHARED_TILES];
+shared vec4 s_position[SHARED_TILES * SHARED_TILES];
+shared vec3 s_normal[SHARED_TILES * SHARED_TILES];
+shared ivec2 s_pixel[SHARED_TILES * SHARED_TILES];
+shared float s_scale[SHARED_TILES * SHARED_TILES];
+shared vec4 s_near[NEAR_SHARED * NEAR_SHARED];
+shared vec4 s_near_position[NEAR_SHARED * NEAR_SHARED];
+shared vec3 s_near_normal[NEAR_SHARED * NEAR_SHARED];
+
+const float FIREFLY_MEDIAN = 4.0;
+const float FIREFLY_FLOOR = 1e-3;
+
+float firefly_scale(int p_i) {
+    if (s_position[p_i].w <= 0.0) return 1.0;
+    const float center = s_sh_y[p_i].x;
+    const ivec2 l = ivec2(p_i % SHARED_TILES, p_i / SHARED_TILES);
+    float v[9];
+    int count = 0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            const ivec2 t = l + ivec2(x, y);
+            if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, ivec2(SHARED_TILES)))) continue;
+            const int j = t.y * SHARED_TILES + t.x;
+            if (s_position[j].w <= 0.0) continue;
+            v[count++] = s_sh_y[j].x;
+        }
+    }
+    if (count < 3) return 1.0;
+    for (int a = 1; a < count; a++) {
+        const float key = v[a];
+        int b = a - 1;
+        while (b >= 0 && v[b] > key) {
+            v[b + 1] = v[b];
+            b--;
+        }
+        v[b + 1] = key;
+    }
+    const float limit = max(v[count / 2], FIREFLY_FLOOR) * FIREFLY_MEDIAN;
+    return center > limit ? limit / center : 1.0;
+}
+
+void load_tile(uint p_i, ivec2 p_base, ivec2 p_full, vec3 p_cam, vec3 p_forward) {
+    const ivec2 t = p_base + ivec2(int(p_i) % SHARED_TILES, int(p_i) / SHARED_TILES);
+    const ivec2 tiles = (p_full + GI_DIFFUSE_TILE - 1) / GI_DIFFUSE_TILE;
+    GiSh sh = gi_sh_zero();
+    vec4 position = vec4(0.0);
+    vec3 normal = vec3(0.0);
+    ivec2 q = ivec2(0);
+    if (all(greaterThanEqual(t, ivec2(0))) && all(lessThan(t, tiles))) {
+        q = gi_diffuse_pixel(t, pc.frame, p_full);
+        const vec4 dir = texelFetch(u_textures[pc.dir_index], t, 0);
+        const vec4 value = texelFetch(u_textures[pc.sample_index], t, 0);
+        const float raw = texelFetch(u_textures[pc.depth_index], q, 0).r;
+        if (dir.w > 0.0 && ss_finite(value) && ss_finite(dir) && raw != 0.0) {
+            position = vec4(ss_world_position(pc.camera.inv_view_proj, p_cam, p_forward, q, ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z), p_full), 1.0);
+            normal = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], q, 0).rg);
+            sh = gi_sh_sample(value.rgb, value.a, dir.xyz);
+        }
+    }
+    s_sh_y[p_i] = sh.y;
+    s_sh_c[p_i] = sh.c.xyz;
+    s_position[p_i] = position;
+    s_normal[p_i] = normal;
+    s_pixel[p_i] = q;
+}
+
+void load_near(uint p_i, ivec2 p_base, ivec2 p_full, vec3 p_cam, vec3 p_forward) {
+    const ivec2 b = p_base + ivec2(int(p_i) % NEAR_SHARED, int(p_i) / NEAR_SHARED);
+    const ivec2 blocks = (p_full + GI_NEAR_BLOCK - 1) / GI_NEAR_BLOCK;
+    vec4 near = vec4(0.0);
+    vec4 position = vec4(0.0);
+    vec3 normal = vec3(0.0);
+    if (all(greaterThanEqual(b, ivec2(0))) && all(lessThan(b, blocks))) {
+        const ivec2 q = gi_near_pixel(b, pc.frame, p_full);
+        const float raw = texelFetch(u_textures[pc.depth_index], q, 0).r;
+        const vec4 v = texelFetch(u_textures[pc.near_index], b, 0);
+        if (raw != 0.0 && ss_finite(v)) {
+            near = v;
+            position = vec4(ss_world_position(pc.camera.inv_view_proj, p_cam, p_forward, q, ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z), p_full), 1.0);
+            normal = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], q, 0).rg);
+        }
+    }
+    s_near[p_i] = near;
+    s_near_position[p_i] = position;
+    s_near_normal[p_i] = normal;
+}
+
+void store(ivec2 p_p, uint p_guide, GiSh p_sh) {
+    imageStore(u_storage_r32ui[pc.half_guide_slot], p_p, uvec4(p_guide));
+    imageStore(u_storage_rgba32ui[pc.sh_slot], p_p, gi_sh_pack(p_sh));
+}
+
+uint write_guide(ivec2 p_q, ivec2 p_full) {
+    if (any(greaterThanEqual(p_q, p_full))) return 0u;
+    const float raw = texelFetch(u_textures[pc.depth_index], p_q, 0).r;
+    const uint g = raw == 0.0 ? 0u : gi_guide_pack(ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z), texelFetch(u_textures[pc.normal_index], p_q, 0).rg);
+    imageStore(u_storage_r32ui[pc.guide_slot], p_q, uvec4(g));
+    return g;
+}
+
+void main() {
+    const ivec2 full = ivec2(pc.width, pc.height);
+    const ivec2 base = ivec2(gl_WorkGroupID.xy) * GROUP_TILES - 1;
+    const ivec2 near_base = ivec2(gl_WorkGroupID.xy) * NEAR_GROUP - 1;
+    const vec3 cam = pc.camera.position.xyz;
+    const vec3 forward = ss_camera_forward(pc.camera.inv_view_proj, cam);
+    for (uint i = gl_LocalInvocationIndex; i < uint(SHARED_TILES * SHARED_TILES); i += 64u) load_tile(i, base, full, cam, forward);
+    for (uint i = gl_LocalInvocationIndex; i < uint(NEAR_SHARED * NEAR_SHARED); i += 64u) load_near(i, near_base, full, cam, forward);
+    barrier();
+    for (uint i = gl_LocalInvocationIndex; i < uint(SHARED_TILES * SHARED_TILES); i += 64u) s_scale[i] = firefly_scale(int(i));
+    barrier();
+
+    const ivec2 hp = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 half_size = (full + 1) / 2;
+    if (any(greaterThanEqual(hp, half_size))) return;
+    const ivec2 p = hp * 2;
+    const uint guide = write_guide(p, full);
+    write_guide(p + ivec2(1, 0), full);
+    write_guide(p + ivec2(0, 1), full);
+    write_guide(p + ivec2(1, 1), full);
+    if (guide == 0u) {
+        store(hp, 0u, gi_sh_zero());
+        return;
+    }
+    const float depth = gi_guide_depth(guide);
+    const vec3 n = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], p, 0).rg);
+    const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, forward, p, depth, full);
+    const float sigma = float(GI_DIFFUSE_TILE);
+    const float inv_sigma = -1.0 / (2.0 * sigma * sigma);
+    const float inv_plane = -1.0 / (depth * PLANE_TOLERANCE + PLANE_MIN);
+    const ivec2 local = p / GI_DIFFUSE_TILE - base;
+    GiSh far = gi_sh_zero();
+    float wsum = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            const int i = (local.y + y) * SHARED_TILES + local.x + x;
+            const vec4 q_pos = s_position[i];
+            if (q_pos.w <= 0.0) continue;
+            const vec2 d = vec2(s_pixel[i] - p);
+            const float w = exp(abs(dot(n, q_pos.xyz - pos)) * inv_plane + dot(d, d) * inv_sigma) * float(gi_normal_weight(float16_t(max(dot(s_normal[i], n), 0.0)), false));
+            far = gi_sh_add(far, GiSh(s_sh_y[i], vec4(s_sh_c[i], 0.0)), w * s_scale[i]);
+            wsum += w;
+        }
+    }
+    if (wsum <= MIN_WEIGHT) {
+        store(hp, guide, gi_sh_zero());
+        return;
+    }
+    far = gi_sh_scale(far, 1.0 / wsum);
+
+    const float near_inv_sigma = -1.0 / (2.0 * NEAR_SIGMA * NEAR_SIGMA);
+    const ivec2 near_local = p / GI_NEAR_BLOCK - near_base;
+    vec4 near_sum = vec4(0.0);
+    float near_w = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            const int i = (near_local.y + y) * NEAR_SHARED + near_local.x + x;
+            const vec4 q_pos = s_near_position[i];
+            if (q_pos.w <= 0.0) continue;
+            const vec2 d = vec2((near_base + near_local + ivec2(x, y)) * GI_NEAR_BLOCK - p);
+            const float w = exp(abs(dot(n, q_pos.xyz - pos)) * inv_plane + dot(d, d) * near_inv_sigma) * float(gi_normal_weight(float16_t(max(dot(s_near_normal[i], n), 0.0)), false));
+            near_sum += s_near[i] * w;
+            near_w += w;
+        }
+    }
+    GiSh result = far;
+    if (near_w > MIN_WEIGHT) {
+        const vec4 near = near_sum / near_w;
+        result = gi_sh_add(gi_sh_hemisphere(near.rgb, n), far, near.a);
+    }
+    result.c.w = 1.0;
+    store(hp, guide, result);
+}

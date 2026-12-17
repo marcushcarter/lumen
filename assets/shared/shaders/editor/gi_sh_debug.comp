@@ -1,0 +1,51 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
+
+#include "common/camera.glsl"
+#include "common/gbuffer.glsl"
+#include "common/tonemap.glsl"
+#include "lighting/gi_sh.glsl"
+#include "editor/debug_op.glsl"
+#include "editor/debug_palette.glsl"
+
+layout(push_constant, scalar) uniform Push {
+    CameraBuffer camera;
+    uint sh_index;
+    uint op;
+    uint normal_index;
+    uint depth_index;
+    uint out_slot;
+    uint width;
+    uint height;
+} pc;
+
+const float HISTORY_MAX = 32.0;
+
+void main() {
+    const ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= int(pc.width) || coord.y >= int(pc.height)) return;
+    const ivec2 size = textureSize(u_utextures[nonuniformEXT(pc.sh_index)], 0);
+    const ivec2 p = min(coord * size / ivec2(pc.width, pc.height), size - 1);
+    const ivec2 depth_size = textureSize(u_textures[nonuniformEXT(pc.depth_index)], 0);
+    const ivec2 q = min(coord * depth_size / ivec2(pc.width, pc.height), depth_size - 1);
+    vec3 color = vec3(0.0);
+    if (texelFetch(u_textures[nonuniformEXT(pc.depth_index)], q, 0).r != 0.0) {
+        const GiSh sh = gi_sh_unpack(texelFetch(u_utextures[nonuniformEXT(pc.sh_index)], p, 0));
+        if (pc.op == OP_GI_SH_HISTORY) {
+            color = color_map_heat(clamp(sh.c.w / HISTORY_MAX, 0.0, 1.0));
+        } else if (sh.c.w > 0.0 && gi_sh_finite(sh)) {
+            const vec3 n = gbuffer_decode_normal(texelFetch(u_textures[nonuniformEXT(pc.normal_index)], q, 0).rg);
+            color = display_output(gi_sh_resolve(sh, n) * pc.camera.pre_exposure, coord).rgb;
+        }
+    }
+    imageStore(u_storage_rgba16f[pc.out_slot], coord, vec4(color, 1.0));
+}

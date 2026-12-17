@@ -15,6 +15,7 @@
 layout(set = 0, binding = 0) uniform texture2D u_textures[];
 layout(set = 0, binding = 0) uniform texture3D u_textures3d[];
 layout(set = 0, binding = 0) uniform utexture3D u_utextures3d[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
 layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_storage_rgba16f[];
 layout(set = 0, binding = 1, rgba32ui) uniform writeonly uimage2D u_storage_rgba32ui[];
 layout(set = 0, binding = 2) uniform sampler u_samplers[];
@@ -26,6 +27,8 @@ layout(set = 0, binding = 2) uniform samplerShadow u_shadow_samplers[];
 #include "lighting/sdf_trace.glsl"
 #include "lighting/gi_world.glsl"
 #include "lighting/gi_restir.glsl"
+#include "lighting/gi_guide.glsl"
+#include "lighting/gi_sh.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -37,17 +40,21 @@ layout(push_constant, scalar) uniform Push {
     UintBuffer materials;
     TerrainBuffer terrain;
     RadianceCacheBuffer cache;
+    UintBuffer noise;
     uint depth_index;
     uint normal_index;
     uint motion_index;
     uint color_index;
     uint sampler_index;
-    uint out_slot;
+    uint out_slot[2];
+    uint hit_slot[2];
+    uint prev_sh_index;
+    uint prev_guide_index;
     uint frame;
     uint width;
     uint height;
+    uint history;
     float color_scale;
-    uint hit_slot;
 } pc;
 
 const uint STEPS = 16u;
@@ -57,22 +64,39 @@ const float RANGE = 50.0;
 const float BIAS_BASE = 0.01;
 const float BIAS_SCALE = 0.002;
 const float RADIANCE_MAX = 32.0;
+const int NOISE_SIZE = 64;
+const float NOISE_SCALE = 1.0 / 4096.0;
+const float YOUNG_FRAMES = 4.0;
+const float YOUNG_DEPTH_TOLERANCE = 0.1;
 
-vec4 trace_tile(ivec2 tile, ivec2 full, out uvec4 r_hit) {
+vec2 blue_noise(ivec2 p_tile, uint p_salt) {
+    const ivec2 t = (p_tile + ivec2(int(p_salt) * 23, int(p_salt) * 41)) & (NOISE_SIZE - 1);
+    const uint v = pc.noise.data[t.y * NOISE_SIZE + t.x];
+    const vec2 u = (vec2(float(v & 0xFFFFu), float(v >> 16u)) + 0.5) * NOISE_SCALE;
+    return fract(u + vec2(0.7548776662, 0.5698402910) * float(pc.frame & 1023u));
+}
+
+bool young(ivec2 p_pixel, float p_depth, ivec2 p_full) {
+    if (pc.history == 0u) return true;
+    const vec2 uv = (vec2(p_pixel) + 0.5) / vec2(p_full);
+    const vec2 prev_uv = uv - texelFetch(u_textures[pc.motion_index], p_pixel, 0).rg;
+    if (!ss_inside(prev_uv, p_full)) return true;
+    const ivec2 size = textureSize(u_utextures[pc.prev_sh_index], 0);
+    const ivec2 h = clamp(ivec2(round((prev_uv * vec2(p_full) - 0.5) * 0.5)), ivec2(0), size - 1);
+    const uint g = texelFetch(u_utextures[pc.prev_guide_index], h, 0).x;
+    if (g == 0u || abs(gi_guide_depth(g) - p_depth) > p_depth * YOUNG_DEPTH_TOLERANCE) return true;
+    return gi_sh_frames(texelFetch(u_utextures[pc.prev_sh_index], h, 0)) < YOUNG_FRAMES;
+}
+
+vec4 trace_ray(ivec2 pixel, ivec2 full, float depth, vec3 pos, vec3 n, vec2 u_dir, float jitter, out uvec4 r_hit) {
     r_hit = uvec4(0u, 0u, 0u, RESTIR_NO_NORMAL);
-    const ivec2 pixel = gi_tile_pixel(tile, pc.frame, full);
-    const float raw = texelFetch(u_textures[pc.depth_index], pixel, 0).r;
-    if (raw == 0.0) return vec4(0.0);
-    const float depth = ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z);
-    const vec3 n = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], pixel, 0).rg);
     const vec3 cam = pc.camera.position.xyz;
-    const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), pixel, depth, full);
-    const vec3 dir = ss_cosine_direction(n, ss_random(pixel, pc.frame, 1u));
+    const vec3 dir = ss_cosine_direction(n, u_dir);
     const vec3 origin = pos + n * (BIAS_BASE + depth * BIAS_SCALE) + dir * GI_NEAR_DISTANCE;
     vec2 uv;
     float free_t;
     bool clear;
-    const int result = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, pc.depth_index, full, origin, dir, RANGE, STEPS, STEP_EXPONENT, THICKNESS, ss_random(pixel, pc.frame, 2u).x, uv, free_t, clear);
+    const int result = ss_trace(pc.camera.curr_view_proj, pc.camera.near_z, pc.camera.far_z, pc.depth_index, full, origin, dir, RANGE, STEPS, STEP_EXPONENT, THICKNESS, jitter, uv, free_t, clear);
     if (result == SS_TRACE_HIT) {
         const vec4 hit = gi_screen_radiance(pc.color_index, pc.motion_index, pc.sampler_index, uv, full, pc.color_scale, RADIANCE_MAX);
         if (hit.a > 0.0) {
@@ -96,10 +120,26 @@ vec4 trace_tile(ivec2 tile, ivec2 full, out uvec4 r_hit) {
 
 void main() {
     const ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
-    if (any(greaterThanEqual(tile, imageSize(u_storage_rgba16f[pc.out_slot])))) return;
+    if (any(greaterThanEqual(tile, imageSize(u_storage_rgba16f[pc.out_slot[0]])))) return;
     const ivec2 full = ivec2(pc.width, pc.height);
     uvec4 hit = uvec4(0u, 0u, 0u, RESTIR_NO_NORMAL);
-    const vec4 sample_value = all(lessThan(tile * GI_TILE, full)) ? trace_tile(tile, full, hit) : vec4(0.0);
-    imageStore(u_storage_rgba16f[pc.out_slot], tile, sample_value);
-    imageStore(u_storage_rgba32ui[pc.hit_slot], tile, hit);
+    uvec4 hit2 = hit;
+    vec4 value = vec4(0.0);
+    vec4 value2 = vec4(0.0);
+    const ivec2 pixel = gi_diffuse_pixel(tile, pc.frame, full);
+    const float raw = all(lessThan(tile * GI_DIFFUSE_TILE, full)) ? texelFetch(u_textures[pc.depth_index], pixel, 0).r : 0.0;
+    if (raw != 0.0) {
+        const float depth = ss_linear_depth(raw, pc.camera.near_z, pc.camera.far_z);
+        const vec3 n = gbuffer_decode_normal(texelFetch(u_textures[pc.normal_index], pixel, 0).rg);
+        const vec3 cam = pc.camera.position.xyz;
+        const vec3 pos = ss_world_position(pc.camera.inv_view_proj, cam, ss_camera_forward(pc.camera.inv_view_proj, cam), pixel, depth, full);
+        const vec2 u_dir = blue_noise(tile, 0u);
+        const float jitter = blue_noise(tile, 1u).x;
+        value = trace_ray(pixel, full, depth, pos, n, u_dir, jitter, hit);
+        if (young(pixel, depth, full)) value2 = trace_ray(pixel, full, depth, pos, n, fract(u_dir + 0.5), fract(jitter + 0.5), hit2);
+    }
+    imageStore(u_storage_rgba16f[pc.out_slot[0]], tile, value);
+    imageStore(u_storage_rgba32ui[pc.hit_slot[0]], tile, hit);
+    imageStore(u_storage_rgba16f[pc.out_slot[1]], tile, value2);
+    imageStore(u_storage_rgba32ui[pc.hit_slot[1]], tile, hit2);
 }

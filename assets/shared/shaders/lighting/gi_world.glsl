@@ -8,6 +8,7 @@ const float GI_WORLD_TERRAIN_SHADOW_BIAS = 0.5;
 const float GI_WORLD_TERRAIN_FAR = 100000.0;
 const float GI_WORLD_EMISSIVE_MAX = 32.0;
 const float GI_WORLD_PI = 3.14159265359;
+const uint GI_WORLD_SDF_STEPS = 40u;
 
 const float GI_SOURCE_SCREEN = 1.0;
 const float GI_SOURCE_SDF = 2.0;
@@ -64,7 +65,7 @@ GiHit gi_world_trace(GiWorld p_w, vec3 p_start, vec3 p_dir, float p_t_min) {
         float t;
         uint level;
         uint steps;
-        if (sdf_march(p_w.clipmap, p_start, p_dir, p_t_min, SDF_MAX_DISTANCE, SDF_ALL_LEVELS, SDF_MAX_STEPS, t, level, steps)) {
+        if (sdf_march(p_w.clipmap, p_start, p_dir, p_t_min, SDF_MAX_DISTANCE, SDF_ALL_LEVELS, GI_WORLD_SDF_STEPS, t, level, steps)) {
             h.pos = p_start + p_dir * t;
             const SdfSurface s = sdf_surface(p_w.clipmap, p_w.materials, level, h.pos);
             h.normal = sdf_normal(p_w.clipmap, level, h.pos);
@@ -74,7 +75,7 @@ GiHit gi_world_trace(GiWorld p_w, vec3 p_start, vec3 p_dir, float p_t_min) {
             h.hit = true;
             return h;
         }
-        if (steps >= SDF_MAX_STEPS && t < SDF_MAX_DISTANCE) {
+        if (steps >= GI_WORLD_SDF_STEPS && t < SDF_MAX_DISTANCE) {
             vec3 cached;
             if (rc_read(p_w.cache, p_w.camera, p_start + p_dir * t, -p_dir, vec2(0.5), cached)) {
                 h.pos = p_start + p_dir * t;

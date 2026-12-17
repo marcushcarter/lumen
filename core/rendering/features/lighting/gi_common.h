@@ -9,6 +9,8 @@
 namespace lumen {
 
 static constexpr uint32_t GI_TILE = 4;
+static constexpr uint32_t GI_DENSE_TILE = 2;
+static constexpr uint32_t GI_TILE_CONSTANT_ID = 40;
 static constexpr uint32_t GI_NEAR_BLOCK = 2;
 static constexpr VkPipelineStageFlags2 GI_COMPUTE = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 

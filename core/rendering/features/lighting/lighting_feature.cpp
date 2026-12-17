@@ -26,6 +26,7 @@ struct LightingPush {
     uint32_t diffuse_index;
     uint32_t specular_index;
     uint32_t guide_index;
+    uint32_t diffuse_guide_index;
 };
 static_assert(sizeof(LightingPush) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
 
@@ -57,9 +58,10 @@ void LightingFeature::_create_lighting_pass()
         b.read_buffer("Camera", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         SunShadowFeature::read(b);
-        if (b.graph->image_resource(DiffuseGIFeature::HISTORY_NAMES[0]) && b.graph->image_resource(DiffuseGIFeature::GUIDE_NAMES[0])) {
-            _read_compute(b, DiffuseGIFeature::HISTORY_NAMES[0]);
+        if (b.graph->image_resource(DiffuseGIFeature::OUTPUT_NAME) && b.graph->image_resource(DiffuseGIFeature::GUIDE_NAMES[0])) {
+            _read_compute(b, DiffuseGIFeature::OUTPUT_NAME);
             _read_compute(b, DiffuseGIFeature::GUIDE_NAMES[0]);
+            _read_compute(b, DiffuseGIFeature::HALF_GUIDE_NAMES[0]);
             if (b.graph->image_resource(SpecularGIFeature::HISTORY_NAMES[0])) _read_compute(b, SpecularGIFeature::HISTORY_NAMES[0]);
         }
         b.write_image("SceneColor", VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -75,10 +77,12 @@ void LightingFeature::_create_lighting_pass()
         if (!depth || !normal || !albedo || !camera || !direct_light || !tiles || !out) return;
         LightingPush pc{};
         auto* guide_img = cl.graph->image_resource(DiffuseGIFeature::GUIDE_NAMES[0]) ? cl.graph->image(DiffuseGIFeature::GUIDE_NAMES[0]) : nullptr;
-        auto* diffuse_img = guide_img && cl.graph->image_resource(DiffuseGIFeature::HISTORY_NAMES[0]) ? cl.graph->image(DiffuseGIFeature::HISTORY_NAMES[0]) : nullptr;
+        auto* diffuse_guide = guide_img && cl.graph->image_resource(DiffuseGIFeature::HALF_GUIDE_NAMES[0]) ? cl.graph->image(DiffuseGIFeature::HALF_GUIDE_NAMES[0]) : nullptr;
+        auto* diffuse_img = diffuse_guide && cl.graph->image_resource(DiffuseGIFeature::OUTPUT_NAME) ? cl.graph->image(DiffuseGIFeature::OUTPUT_NAME) : nullptr;
         auto* specular_img = diffuse_img && cl.graph->image_resource(SpecularGIFeature::HISTORY_NAMES[0]) ? cl.graph->image(SpecularGIFeature::HISTORY_NAMES[0]) : nullptr;
         pc.guide_index = guide_img ? guide_img->bindless_sampled : UINT32_MAX;
         pc.diffuse_index = diffuse_img ? diffuse_img->bindless_sampled : UINT32_MAX;
+        pc.diffuse_guide_index = diffuse_guide ? diffuse_guide->bindless_sampled : UINT32_MAX;
         pc.specular_index = specular_img ? specular_img->bindless_sampled : UINT32_MAX;
         auto* surface = cl.graph->image("G_Surface");
         pc.surface_index = surface ? surface->bindless_sampled : UINT32_MAX;

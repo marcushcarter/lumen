@@ -26,5 +26,7 @@ const uint OP_GI_VISIBILITY = 38u;
 const uint OP_GI_SOURCE = 39u;
 const uint OP_RADIANCE_CACHE = 40u;
 const uint OP_RADIANCE_CACHE_CELLS = 41u;
+const uint OP_GI_SH = 42u;
+const uint OP_GI_SH_HISTORY = 43u;
 
 #endif

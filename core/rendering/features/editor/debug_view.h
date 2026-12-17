@@ -30,6 +30,8 @@ enum class DebugViewOp : uint32_t {
     GI_SOURCE = 39,
     RADIANCE_CACHE = 40,
     RADIANCE_CACHE_CELLS = 41,
+    GI_SH = 42,
+    GI_SH_HISTORY = 43,
 };
 
 enum class DebugViewInputs : uint32_t {
@@ -95,12 +97,13 @@ static constexpr DebugView DEBUG_VIEWS[] = {
 
     { nullptr, "Diffuse GI Samples", &DV_CAT_GI, "GI_DiffuseSample", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Diffuse GI ReSTIR", &DV_CAT_GI, "GI_DiffuseRestir", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "Diffuse GI Temporal Filter", &DV_CAT_GI, "GI_DiffuseHistory", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "Diffuse GI Spatial Filter", &DV_CAT_GI, "GI_Diffuse", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Diffuse GI Resolve", &DV_CAT_GI, "GI_DiffuseCurrent", DebugViewOp::GI_SH, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
+    { nullptr, "Diffuse GI Temporal Filter", &DV_CAT_GI, "GI_DiffuseHistory", DebugViewOp::GI_SH, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
+    { nullptr, "Diffuse GI Spatial Filter", &DV_CAT_GI, "GI_Diffuse", DebugViewOp::GI_SH, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
     { nullptr, "Diffuse GI Near", &DV_CAT_GI, "GI_DiffuseNear", DebugViewOp::GI_RADIANCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Diffuse GI Near Visibility", &DV_CAT_GI, "GI_DiffuseNear", DebugViewOp::GI_VISIBILITY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
     { nullptr, "Diffuse GI Far Source", &DV_CAT_GI, "GI_DiffuseSample", DebugViewOp::GI_SOURCE, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
-    { nullptr, "Diffuse GI History Length", &DV_CAT_GI, "GI_DiffuseHistory", DebugViewOp::GI_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT },
+    { nullptr, "Diffuse GI History Length", &DV_CAT_GI, "GI_DiffuseHistory", DebugViewOp::GI_SH_HISTORY, DebugViewInputs::SOURCE | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
     { nullptr, "Radiance Cache", &DV_CAT_GI, nullptr, DebugViewOp::RADIANCE_CACHE, DebugViewInputs::CACHE | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
     { nullptr, "Radiance Cache Cells", &DV_CAT_GI, nullptr, DebugViewOp::RADIANCE_CACHE_CELLS, DebugViewInputs::CACHE | DebugViewInputs::LIT | DebugViewInputs::DEPTH | DebugViewInputs::GBUFFER },
 

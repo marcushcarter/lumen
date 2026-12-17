@@ -63,6 +63,7 @@ std::vector<SettingsTab> settings_tabs = {
         { "Ray Tracing", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::ray_tracing, [](const UserSettings&) { return settings_support.ray_tracing; } },
         { "Model Quality", SettingKind::CYCLE, { "Low", "Medium", "High", "Ultra", "Cinematic" }, &UserSettings::model_quality },
         // { "Texture Quality", SettingKind::CYCLE, { "Low", "Medium", "High", "Ultra", "Cinematic" }, &UserSettings::texture_quality },
+        { "GI Rays", SettingKind::TOGGLE, { "1/16", "1/4" }, &UserSettings::gi_rays },
         { "Shadow Quality", SettingKind::CYCLE, { "Low", "Medium", "High", "Ultra", "Cinematic" }, &UserSettings::shadow_quality },
         // { "Advanced Weather Effect", SettingKind::TOGGLE, { "Off", "On" }, &UserSettings::advanced_weather_effect },
         // { "Foliage Density", SettingKind::CYCLE, { "Low", "Medium", "High", "Ultra", "Cinematic" }, &UserSettings::foliage_density },

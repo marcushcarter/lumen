@@ -1,0 +1,120 @@
+#version 460
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "common/gbuffer.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_textures[];
+layout(set = 0, binding = 1, rgba32ui) uniform writeonly uimage2D u_storage_rgba32ui[];
+layout(set = 0, binding = 0) uniform utexture2D u_utextures[];
+
+#include "lighting/gi_guide.glsl"
+#include "lighting/gi_sh.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, scalar) uniform Push {
+    uint sh_index;
+    uint guide_index;
+    uint out_slot;
+    uint step;
+    uint moments_index;
+} pc;
+
+const float DEPTH_SIGMA = 0.03;
+const float SETTLED_FRAMES = 16.0;
+const float SETTLED_NOISE = 0.03;
+const float VARIANCE_FRAMES = 4.0;
+const float SIGMA_L = 4.0;
+const float LUMA_FLOOR = 1e-3;
+const float KERNEL[3] = float[3](0.25, 0.5, 0.25);
+const int GROUP = 8;
+const int MAX_SIDE = GROUP + 2 * 4;
+
+shared uvec4 s_sh[MAX_SIDE * MAX_SIDE];
+shared uint s_guide[MAX_SIDE * MAX_SIDE];
+shared uint s_busy;
+
+uvec4 load_sh(ivec2 p_t, out uint r_guide) {
+    r_guide = texelFetch(u_utextures[pc.guide_index], p_t, 0).x;
+    if (r_guide == 0u) return uvec4(0u);
+    return texelFetch(u_utextures[pc.sh_index], p_t, 0);
+}
+
+bool needs_filter(float p_frames, vec2 p_moments) {
+    if (p_frames <= 0.0) return false;
+    if (p_frames < SETTLED_FRAMES) return true;
+    const float variance = max(p_moments.y - p_moments.x * p_moments.x, 0.0);
+    return sqrt(variance / p_frames) > SETTLED_NOISE * max(p_moments.x, LUMA_FLOOR);
+}
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 full = imageSize(u_storage_rgba32ui[pc.out_slot]);
+    const bool inside = all(lessThan(p, full));
+    if (gl_LocalInvocationIndex == 0u) s_busy = 0u;
+    barrier();
+    uint center_guide = 0u;
+    uvec4 center_raw = uvec4(0u);
+    vec2 center_moments = vec2(0.0);
+    if (inside) {
+        center_raw = load_sh(p, center_guide);
+        center_moments = texelFetch(u_textures[pc.moments_index], p, 0).xy;
+        if (center_guide != 0u && needs_filter(gi_sh_frames(center_raw), center_moments)) atomicOr(s_busy, 1u);
+    }
+    barrier();
+    if (s_busy == 0u) {
+        if (inside) imageStore(u_storage_rgba32ui[pc.out_slot], p, center_raw);
+        return;
+    }
+
+    const int step = int(pc.step);
+    const int side = GROUP + 2 * step;
+    const ivec2 origin = ivec2(gl_WorkGroupID.xy) * GROUP - step;
+    for (int i = int(gl_LocalInvocationIndex); i < side * side; i += GROUP * GROUP) {
+        const ivec2 t = origin + ivec2(i % side, i / side);
+        uint g = 0u;
+        uvec4 v = uvec4(0u);
+        if (all(greaterThanEqual(t, ivec2(0))) && all(lessThan(t, full))) v = load_sh(t, g);
+        s_sh[i] = v;
+        s_guide[i] = g;
+    }
+    barrier();
+    if (!inside) return;
+
+    const GiSh center = gi_sh_unpack(center_raw);
+    if (center_guide == 0u || !needs_filter(center.c.w, center_moments)) {
+        imageStore(u_storage_rgba32ui[pc.out_slot], p, center_raw);
+        return;
+    }
+    const float depth = gi_guide_depth(center_guide);
+    const vec3 n = gi_guide_normal(center_guide);
+    const float sigma = SIGMA_L * sqrt(max(center_moments.y - center_moments.x * center_moments.x, 0.0)) + LUMA_FLOOR;
+    const float inv_luma = center.c.w >= VARIANCE_FRAMES ? -1.0 / sigma : 0.0;
+    const float inv_depth = -1.0 / (depth * DEPTH_SIGMA * float(step));
+    const ivec2 local = ivec2(gl_LocalInvocationID.xy) + step;
+    GiSh sum = gi_sh_scale(center, KERNEL[1] * KERNEL[1]);
+    float wsum = KERNEL[1] * KERNEL[1];
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            if (x == 0 && y == 0) continue;
+            const ivec2 l = local + ivec2(x, y) * step;
+            const int i = l.y * side + l.x;
+            const uint g = s_guide[i];
+            if (g == 0u) continue;
+            const GiSh s = gi_sh_unpack(s_sh[i]);
+            if (s.c.w <= 0.0 || !gi_sh_finite(s)) continue;
+            const float cos_n = max(dot(gi_guide_normal(g), n), 0.0);
+            const float wn = cos_n * cos_n;
+            const float wd = exp(abs(gi_guide_depth(g) - depth) * inv_depth);
+            const float wl = exp(abs(s.c.z - center.c.z) * inv_luma);
+            const float w = KERNEL[x + 1] * KERNEL[y + 1] * wn * wn * wd * wl;
+            sum = gi_sh_add(sum, s, w);
+            wsum += w;
+        }
+    }
+    GiSh result = gi_sh_scale(sum, 1.0 / wsum);
+    result.c.w = center.c.w;
+    imageStore(u_storage_rgba32ui[pc.out_slot], p, gi_sh_pack(result));
+}

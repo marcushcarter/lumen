@@ -49,6 +49,7 @@ struct RenderView
     ShadowTuning shadow;
     bool dev = false;
     bool ray_tracing = true;
+    bool gi_dense = false;
     bool camera_cut_pending = true;
     bool hiz_reset_pending = true;
     bool scene_skipped = false;

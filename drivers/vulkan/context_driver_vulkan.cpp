@@ -17,13 +17,13 @@ Error ContextDriverVulkan::_initialize_vulkan_version()
     if (enumerate_instance_version) {
         uint32_t api_version = 0;
         VkResult err = enumerate_instance_version(&api_version);
-        LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "vkEnumerateInstanceVersion failed unexpectedly.");
+        ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "vkEnumerateInstanceVersion failed unexpectedly.");
         instance_api_version = api_version;
     } else {
         instance_api_version = VK_API_VERSION_1_0;
     }
 
-    LUMEN_ERR_FAIL_COND_V_MSG(instance_api_version < VK_API_VERSION_1_3, FAILED,
+    ERR_FAIL_COND_V_MSG(instance_api_version < VK_API_VERSION_1_3, FAILED,
         "Your graphics driver only supports an older version of Vulkan than this engine requires (1.3 minimum). "
         "Please update your GPU drvier.");
 
@@ -55,15 +55,15 @@ Error ContextDriverVulkan::_initialize_instance_extensions()
     uint32_t instance_extension_count = 0;
     VkResult err = vkEnumerateInstanceExtensionProperties(nullptr, &instance_extension_count, nullptr);
 
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS && err != VK_INCOMPLETE, FAILED,
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS && err != VK_INCOMPLETE, FAILED,
         "vkEnumerateInstanceExtensionProperties (count query) failed.");
-    LUMEN_ERR_FAIL_COND_V_MSG(instance_extension_count == 0, FAILED,
+    ERR_FAIL_COND_V_MSG(instance_extension_count == 0, FAILED,
         "No Vulkan instance extensions were found.");
 
     std::vector<VkExtensionProperties> instance_extensions(instance_extension_count);
     err = vkEnumerateInstanceExtensionProperties(nullptr, &instance_extension_count, instance_extensions.data());
 
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS && err != VK_INCOMPLETE, FAILED,
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS && err != VK_INCOMPLETE, FAILED,
         "vkEnumerateInstanceExtensionProperties (fetch) failed.");
 
     for (const auto& extension : instance_extensions) {
@@ -75,7 +75,7 @@ Error ContextDriverVulkan::_initialize_instance_extensions()
 
     for (const auto& [name, is_required] : requested_instance_extensions) {
         if (!enabled_instance_extension_names.contains(name)) {
-            LUMEN_ERR_FAIL_COND_V_MSG(is_required, FAILED,
+            ERR_FAIL_COND_V_MSG(is_required, FAILED,
                 ("Required Vulkan instance extension " + name + " was not found.").c_str());
         }
     }
@@ -92,7 +92,7 @@ Error ContextDriverVulkan::_find_validation_layers()
 
     uint32_t instance_layer_count = 0;
     VkResult err = vkEnumerateInstanceLayerProperties(&instance_layer_count, nullptr);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED,
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED,
         "vkEnumerateInstanceLayerProperties (count query) failed.");
 
     if (instance_layer_count == 0) {
@@ -101,7 +101,7 @@ Error ContextDriverVulkan::_find_validation_layers()
 
     std::vector<VkLayerProperties> layer_properties(instance_layer_count);
     err = vkEnumerateInstanceLayerProperties(&instance_layer_count, layer_properties.data());
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED,
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED,
         "vkEnumerateInstanceLayerProperties (fetch) failed.");
 
     for (const auto& properties : layer_properties) {
@@ -133,13 +133,13 @@ Error ContextDriverVulkan::_initialize_instance()
     using enum Error;
 
     Error err = _find_validation_layers();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     VkApplicationInfo app_info{ VK_STRUCTURE_TYPE_APPLICATION_INFO };
-    app_info.pApplicationName = LUMEN_VERSION_NAME;
-    app_info.applicationVersion = VK_MAKE_VERSION(LUMEN_VERSION_MAJOR, LUMEN_VERSION_MINOR, LUMEN_VERSION_PATCH);
-    app_info.pEngineName = LUMEN_VERSION_NAME;
-    app_info.engineVersion = VK_MAKE_VERSION(LUMEN_VERSION_MAJOR, LUMEN_VERSION_MINOR, LUMEN_VERSION_PATCH);
+    app_info.pApplicationName = APP_VERSION_NAME;
+    app_info.applicationVersion = VK_MAKE_VERSION(APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_VERSION_PATCH);
+    app_info.pEngineName = APP_VERSION_NAME;
+    app_info.engineVersion = VK_MAKE_VERSION(APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_VERSION_PATCH);
     app_info.apiVersion = instance_api_version;
 
     std::vector<const char*> extension_name_ptrs;
@@ -171,7 +171,7 @@ Error ContextDriverVulkan::_initialize_instance()
     }
 
     VkResult result = vkCreateInstance(&instance_ci, nullptr, &instance);
-    LUMEN_ERR_FAIL_COND_V_MSG(result != VK_SUCCESS, FAILED, "vkCreateInstance failed. Do you have a compatible Vulkan driver installed?");
+    ERR_FAIL_COND_V_MSG(result != VK_SUCCESS, FAILED, "vkCreateInstance failed. Do you have a compatible Vulkan driver installed?");
 
     if (validation_enabled) {
         functions.DebugUtilsMessengerCallbackEXT = _debug_messenger_callback;
@@ -183,13 +183,13 @@ Error ContextDriverVulkan::_initialize_instance()
         debug_messenger_ci.pUserData = this;
 
         auto func = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT");
-        LUMEN_ERR_FAIL_COND_V_MSG(!func, FAILED, "vkCreateDebugUtilsMessengerEXT not present.");
+        ERR_FAIL_COND_V_MSG(!func, FAILED, "vkCreateDebugUtilsMessengerEXT not present.");
 
         VkResult debug_result = func(instance, &debug_messenger_ci, nullptr, &debug_messenger);
-        LUMEN_ERR_FAIL_COND_V_MSG(debug_result != VK_SUCCESS, FAILED, "Failed to create Vulkan debug messenger.");
+        ERR_FAIL_COND_V_MSG(debug_result != VK_SUCCESS, FAILED, "Failed to create Vulkan debug messenger.");
 
         functions.DestroyDebugUtilsMessengerEXT = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkDestroyDebugUtilsMessengerEXT");
-        LUMEN_ERR_FAIL_COND_V_MSG(!functions.DestroyDebugUtilsMessengerEXT, FAILED, "vkDestroyDebugUtilsMessengerEXT not present.");
+        ERR_FAIL_COND_V_MSG(!functions.DestroyDebugUtilsMessengerEXT, FAILED, "vkDestroyDebugUtilsMessengerEXT not present.");
     }
 
     return OK;
@@ -203,14 +203,14 @@ Error ContextDriverVulkan::_initialize_devices()
 
     uint32_t physical_device_count = 0;
     VkResult err = vkEnumeratePhysicalDevices(instance, &physical_device_count, nullptr);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "vkEnumeratePhysicalDevices (count query) failed.");
-    LUMEN_ERR_FAIL_COND_V_MSG(physical_device_count == 0, FAILED, "No Vulkan-capable GPUs were found on this system.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "vkEnumeratePhysicalDevices (count query) failed.");
+    ERR_FAIL_COND_V_MSG(physical_device_count == 0, FAILED, "No Vulkan-capable GPUs were found on this system.");
 
     driver_devices.resize(physical_device_count);
     physical_devices.resize(physical_device_count);
     device_queue_families.resize(physical_device_count);
     err = vkEnumeratePhysicalDevices(instance, &physical_device_count, physical_devices.data());
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "vkEnumeratePhysicalDevices (fetch) failed.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "vkEnumeratePhysicalDevices (fetch) failed.");
 
     for (uint32_t i = 0; i < physical_devices.size(); i++) {
         VkPhysicalDeviceProperties props;
@@ -239,18 +239,18 @@ Error ContextDriverVulkan::initialize()
     Error err;
 
     err = _initialize_vulkan_version();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     upscalers.load();
 
     err = _initialize_instance_extensions();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     err = _initialize_instance();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     err = _initialize_devices();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     return OK;
 }
@@ -260,15 +260,15 @@ Error ContextDriverVulkan::full_initialize_windows(HWND p_hwnd)
     using enum Error;
 
     Error err = initialize();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     // can be called for other backends
     err = surface_create(p_hwnd);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     // can be manually selected
     err = physical_device_select();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     return OK;
 }
@@ -302,7 +302,7 @@ Error ContextDriverVulkan::surface_create(HWND p_hwnd)
     surface_ci.hwnd = p_hwnd;
 
     VkResult err = vkCreateWin32SurfaceKHR(instance, &surface_ci, nullptr, &surface.surface);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED,
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED,
         "vkCreateWin32SurfaceKHR failed.");
 
     surface.hwnd = p_hwnd;
@@ -419,7 +419,7 @@ Error ContextDriverVulkan::physical_device_select(int p_override_index)
 {
     using enum Error;
 
-    LUMEN_ERR_FAIL_COND_V_MSG(surface.surface == VK_NULL_HANDLE, FAILED,
+    ERR_FAIL_COND_V_MSG(surface.surface == VK_NULL_HANDLE, FAILED,
         "select_physical_device() requires create_surface() to have already succeeded.");
 
     static const std::vector<const char*> required_device_extensions = {
@@ -427,19 +427,19 @@ Error ContextDriverVulkan::physical_device_select(int p_override_index)
     };
 
     if (p_override_index >= 0) {
-        LUMEN_ERR_FAIL_COND_V_MSG(static_cast<size_t>(p_override_index) >= physical_devices.size(), FAILED,
+        ERR_FAIL_COND_V_MSG(static_cast<size_t>(p_override_index) >= physical_devices.size(), FAILED,
             "Requested physical device index is out of range.");
 
         VkPhysicalDevice candidate = physical_devices[p_override_index];
 
-        LUMEN_ERR_FAIL_COND_V_MSG(!_device_has_required_extensions(candidate, required_device_extensions), FAILED,
+        ERR_FAIL_COND_V_MSG(!_device_has_required_extensions(candidate, required_device_extensions), FAILED,
             "Requested physical device does not support required extensions.");
 
         int graphics, present, transfer, compute;
         _resolve_queue_families(candidate, surface.surface, device_queue_families[p_override_index].properties,
             graphics, present, transfer, compute);
 
-        LUMEN_ERR_FAIL_COND_V_MSG(graphics < 0 || present < 0, FAILED,
+        ERR_FAIL_COND_V_MSG(graphics < 0 || present < 0, FAILED,
             "Requested physical device lacks required queue support.");
 
         optimal_device_index = p_override_index;
@@ -486,7 +486,7 @@ Error ContextDriverVulkan::physical_device_select(int p_override_index)
         }
     }
 
-    LUMEN_ERR_FAIL_COND_V_MSG(optimal_device_index == -1, FAILED,
+    ERR_FAIL_COND_V_MSG(optimal_device_index == -1, FAILED,
         "No suitable GPU found (missing required extensions or queue support).");
 
     return OK;

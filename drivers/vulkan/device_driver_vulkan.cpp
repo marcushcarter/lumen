@@ -76,13 +76,13 @@ Error DeviceDriverVulkan::_initialize_device_extensions()
 
     uint32_t device_extension_count = 0;
     VkResult err = vkEnumerateDeviceExtensionProperties(physical_device, nullptr, &device_extension_count, nullptr);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "vkEnumerateDeviceExtensionProperties (count query) failed.");
-    LUMEN_ERR_FAIL_COND_V_MSG(device_extension_count == 0, FAILED, "Couldn't find any Vulkan device extensions. Do you have a compatible Vulkan installable client driver (ICD) installed?");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "vkEnumerateDeviceExtensionProperties (count query) failed.");
+    ERR_FAIL_COND_V_MSG(device_extension_count == 0, FAILED, "Couldn't find any Vulkan device extensions. Do you have a compatible Vulkan installable client driver (ICD) installed?");
 
     std::vector<VkExtensionProperties> device_extensions;
     device_extensions.resize(device_extension_count);
     err = vkEnumerateDeviceExtensionProperties(physical_device, nullptr, &device_extension_count, device_extensions.data());
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get Vulkan device extension properties.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get Vulkan device extension properties.");
 
     for (uint32_t i = 0; i < device_extension_count; i++) {
         std::string extension_name(device_extensions[i].extensionName);
@@ -93,7 +93,7 @@ Error DeviceDriverVulkan::_initialize_device_extensions()
 
     for (const auto& [name, is_required] : requested_device_extensions) {
         if (!enabled_device_extension_names.contains(name)) {
-            LUMEN_ERR_FAIL_COND_V_MSG(is_required, FAILED, ("Required Vulkan device extension " + name + " was not found.").c_str());
+            ERR_FAIL_COND_V_MSG(is_required, FAILED, ("Required Vulkan device extension " + name + " was not found.").c_str());
         }
     }
 
@@ -129,7 +129,7 @@ Error DeviceDriverVulkan::_check_device_features()
         if (!physical_device_features.imageCubeArray) error_string += "- No support for image cube arrays.\n";
         if (!physical_device_features.independentBlend) error_string += "- No support for independentBlend.\n";
         error_string += "This is usually a hardware limitation; updating drivers won't help.";
-        LUMEN_ERR_FAIL_COND_V_MSG(true, FAILED, error_string.c_str());
+        ERR_FAIL_COND_V_MSG(true, FAILED, error_string.c_str());
     }
 
 #define VK_DEVICEFEATURE_ENABLE_IF(x) \
@@ -354,37 +354,37 @@ Error DeviceDriverVulkan::_initialize_device(const std::vector<VkDeviceQueueCrea
     if (mutable_ext) supported_1_3.pNext = &supported_mutable;
     vkGetPhysicalDeviceFeatures2(physical_device, &supported_features2);
 
-    LUMEN_ERR_FAIL_COND_V_MSG(!physical_device_features.shaderStorageImageExtendedFormats, FAILED, "GPU lacks shaderStorageImageExtendedFormats, required for r16f Hi-Z and rg16 G-buffer storage.");
+    ERR_FAIL_COND_V_MSG(!physical_device_features.shaderStorageImageExtendedFormats, FAILED, "GPU lacks shaderStorageImageExtendedFormats, required for r16f Hi-Z and rg16 G-buffer storage.");
 
     VkFormatProperties rgb10a2_props{};
     vkGetPhysicalDeviceFormatProperties(physical_device, VK_FORMAT_A2B10G10R10_UNORM_PACK32, &rgb10a2_props);
-    LUMEN_ERR_FAIL_COND_V_MSG(!(rgb10a2_props.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT), FAILED, "GPU lacks A2B10G10R10_UNORM storage support, required for G_Albedo.");
+    ERR_FAIL_COND_V_MSG(!(rgb10a2_props.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT), FAILED, "GPU lacks A2B10G10R10_UNORM storage support, required for G_Albedo.");
 
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_1.storageBuffer16BitAccess, FAILED, "GPU lacks storageBuffer16BitAccess, required for 16-bit vertex data.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_1.shaderDrawParameters, FAILED, "GPU lacks shaderDrawParameters, required for gl_DrawID in indirect draws.");
+    ERR_FAIL_COND_V_MSG(!supported_1_1.storageBuffer16BitAccess, FAILED, "GPU lacks storageBuffer16BitAccess, required for 16-bit vertex data.");
+    ERR_FAIL_COND_V_MSG(!supported_1_1.shaderDrawParameters, FAILED, "GPU lacks shaderDrawParameters, required for gl_DrawID in indirect draws.");
 
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.descriptorIndexing, FAILED, "GPU lacks descriptorIndexing, required for bindless rendering.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.runtimeDescriptorArray, FAILED, "GPU lacks runtimeDescriptorArray, required for bindless rendering.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.descriptorBindingPartiallyBound, FAILED, "GPU lacks descriptorBindingPartiallyBound.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.descriptorBindingSampledImageUpdateAfterBind, FAILED, "GPU lacks descriptorBindingSampledImageUpdateAfterBind.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.descriptorBindingStorageImageUpdateAfterBind, FAILED, "GPU lacks descriptorBindingStorageImageUpdateAfterBind.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.descriptorBindingVariableDescriptorCount, FAILED, "GPU lacks descriptorBindingVariableDescriptorCount.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.shaderSampledImageArrayNonUniformIndexing, FAILED, "GPU lacks shaderSampledImageArrayNonUniformIndexing.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.shaderStorageImageArrayNonUniformIndexing, FAILED, "GPU lacks shaderStorageImageArrayNonUniformIndexing.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.scalarBlockLayout, FAILED, "GPU lacks scalarBlockLayout, required for POD SSBO struct layout.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.storageBuffer8BitAccess, FAILED, "GPU lacks storageBuffer8BitAccess, required for 8-bit skin data.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.drawIndirectCount, FAILED, "GPU lacks drawIndirectCount, required for GPU-driven indirect-count draws.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.vulkanMemoryModel, FAILED, "GPU lacks vulkanMemoryModel, required for single-pass Hi-Z.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.vulkanMemoryModelDeviceScope, FAILED, "GPU lacks vulkanMemoryModelDeviceScope.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.shaderFloat16, FAILED, "GPU lacks shaderFloat16, required for 16-bit denoiser math.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.bufferDeviceAddress, FAILED, "GPU lacks bufferDeviceAddress, required for BDA push constants.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.separateDepthStencilLayouts, FAILED, "GPU lacks separateDepthStencilLayouts.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!supported_1_2.descriptorBindingUpdateUnusedWhilePending, FAILED, "GPU lacks descriptorBindingUpdateUnusedWhilePending, required to update bindless slots while frames are in flight.");
-    LUMEN_ERR_FAIL_COND_V_MSG(physical_device_properties.apiVersion < VK_API_VERSION_1_3, FAILED, "GPU driver lacks Vulkan 1.3.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!physical_device_features.shaderInt16, FAILED, "GPU lacks shaderInt16, required for 16-bit vertex math.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!physical_device_features.multiDrawIndirect, FAILED, "GPU lacks multiDrawIndirect, required for GPU-driven draws.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!physical_device_features.geometryShader, FAILED, "GPU lacks geometryShader, required for gl_PrimitiveID in the visibility buffer.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!physical_device_features.fullDrawIndexUint32, FAILED, "GPU lacks fullDrawIndexUint32, required for 32-bit pooled indices.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.descriptorIndexing, FAILED, "GPU lacks descriptorIndexing, required for bindless rendering.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.runtimeDescriptorArray, FAILED, "GPU lacks runtimeDescriptorArray, required for bindless rendering.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.descriptorBindingPartiallyBound, FAILED, "GPU lacks descriptorBindingPartiallyBound.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.descriptorBindingSampledImageUpdateAfterBind, FAILED, "GPU lacks descriptorBindingSampledImageUpdateAfterBind.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.descriptorBindingStorageImageUpdateAfterBind, FAILED, "GPU lacks descriptorBindingStorageImageUpdateAfterBind.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.descriptorBindingVariableDescriptorCount, FAILED, "GPU lacks descriptorBindingVariableDescriptorCount.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.shaderSampledImageArrayNonUniformIndexing, FAILED, "GPU lacks shaderSampledImageArrayNonUniformIndexing.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.shaderStorageImageArrayNonUniformIndexing, FAILED, "GPU lacks shaderStorageImageArrayNonUniformIndexing.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.scalarBlockLayout, FAILED, "GPU lacks scalarBlockLayout, required for POD SSBO struct layout.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.storageBuffer8BitAccess, FAILED, "GPU lacks storageBuffer8BitAccess, required for 8-bit skin data.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.drawIndirectCount, FAILED, "GPU lacks drawIndirectCount, required for GPU-driven indirect-count draws.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.vulkanMemoryModel, FAILED, "GPU lacks vulkanMemoryModel, required for single-pass Hi-Z.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.vulkanMemoryModelDeviceScope, FAILED, "GPU lacks vulkanMemoryModelDeviceScope.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.shaderFloat16, FAILED, "GPU lacks shaderFloat16, required for 16-bit denoiser math.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.bufferDeviceAddress, FAILED, "GPU lacks bufferDeviceAddress, required for BDA push constants.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.separateDepthStencilLayouts, FAILED, "GPU lacks separateDepthStencilLayouts.");
+    ERR_FAIL_COND_V_MSG(!supported_1_2.descriptorBindingUpdateUnusedWhilePending, FAILED, "GPU lacks descriptorBindingUpdateUnusedWhilePending, required to update bindless slots while frames are in flight.");
+    ERR_FAIL_COND_V_MSG(physical_device_properties.apiVersion < VK_API_VERSION_1_3, FAILED, "GPU driver lacks Vulkan 1.3.");
+    ERR_FAIL_COND_V_MSG(!physical_device_features.shaderInt16, FAILED, "GPU lacks shaderInt16, required for 16-bit vertex math.");
+    ERR_FAIL_COND_V_MSG(!physical_device_features.multiDrawIndirect, FAILED, "GPU lacks multiDrawIndirect, required for GPU-driven draws.");
+    ERR_FAIL_COND_V_MSG(!physical_device_features.geometryShader, FAILED, "GPU lacks geometryShader, required for gl_PrimitiveID in the visibility buffer.");
+    ERR_FAIL_COND_V_MSG(!physical_device_features.fullDrawIndexUint32, FAILED, "GPU lacks fullDrawIndexUint32, required for 32-bit pooled indices.");
 
     void* create_info_next = nullptr;
 
@@ -632,7 +632,7 @@ Error DeviceDriverVulkan::_initialize_device(const std::vector<VkDeviceQueueCrea
     device_ci.pEnabledFeatures = &requested_device_features;
 
     VkResult err = vkCreateDevice(physical_device, &device_ci, nullptr, &device);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED,
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED,
         "vkCreateDevice failed. Do you have a compatible Vulkan driver installed?");
 
     for (uint32_t i = 0; i < queue_families.size(); i++) {
@@ -691,22 +691,22 @@ Error DeviceDriverVulkan::initialize(ContextDriverVulkan& r_cd, uint32_t p_devic
     shader_compiler = std::make_unique<shaderc::Compiler>();
 
     Error err = _initialize_device_extensions();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     _get_device_properties();
 
     err = _check_device_features();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     err = _check_device_capabilities();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     std::vector<VkDeviceQueueCreateInfo> queue_create_info;
     err = _add_queue_create_info(queue_create_info);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     err = _initialize_device(queue_create_info);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     UpscalerSdks::DeviceInfo sdk_info;
     sdk_info.instance = cd->instance;
@@ -722,19 +722,19 @@ Error DeviceDriverVulkan::initialize(ContextDriverVulkan& r_cd, uint32_t p_devic
     capabilities.presentation.low_latency = capabilities.presentation.low_latency && capabilities.upscaling.reflex;
 
     err = allocator_create();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     err = pipeline_cache_create();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     err = swapchain_create(&cd->surface);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     err = swapchain_resize(frame_count);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     err = bindless_heap_create(16384, 4096, 256);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     SamplerCreateInfo sampler_ci{};
     sampler_ci.mipmap_mode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -769,7 +769,7 @@ Error DeviceDriverVulkan::device_wait_idle()
 {
     using enum Error;
     VkResult err = vkDeviceWaitIdle(device);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't wait idle for Vulkan device.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't wait idle for Vulkan device.");
     return OK;
 }
 
@@ -883,14 +883,14 @@ Error DeviceDriverVulkan::_allocator_pools_create()
     image_alloc.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
 
     VkResult err = vmaFindMemoryTypeIndexForImageInfo(allocator, &image_probe, &image_alloc, &image_device_type_index);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't resolve memory type for image pools.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't resolve memory type for image pools.");
 
     err = make_pool(image_device_type_index, "image_transient", &image_transient_pool);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create transient image pool.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create transient image pool.");
     err = make_pool(image_device_type_index, "image_persistent", &image_persistent_pool);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create persistent image pool.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create persistent image pool.");
     err = make_pool(image_device_type_index, "image_texture", &image_texture_pool);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create texture image pool.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create texture image pool.");
 
     // ---- device-local buffers ----
     VkBufferCreateInfo buffer_probe{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
@@ -908,12 +908,12 @@ Error DeviceDriverVulkan::_allocator_pools_create()
     device_buf_alloc.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
 
     err = vmaFindMemoryTypeIndexForBufferInfo(allocator, &buffer_probe, &device_buf_alloc, &buffer_device_type_index);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't resolve memory type for device buffer pools.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't resolve memory type for device buffer pools.");
 
     err = make_pool(buffer_device_type_index, "buffer_geometry", &buffer_geometry_pool);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create geometry buffer pool.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create geometry buffer pool.");
     err = make_pool(buffer_device_type_index, "buffer_device", &buffer_device_pool);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create device buffer pool.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create device buffer pool.");
 
     // ---- bar buffers ----
     VmaAllocationCreateInfo bar_alloc{};
@@ -923,7 +923,7 @@ Error DeviceDriverVulkan::_allocator_pools_create()
 
     if (vmaFindMemoryTypeIndexForBufferInfo(allocator, &buffer_probe, &bar_alloc, &buffer_bar_type_index) == VK_SUCCESS) {
         err = make_pool(buffer_bar_type_index, "buffer_bar", &buffer_bar_pool);
-        LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create BAR buffer pool.");
+        ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create BAR buffer pool.");
         bar_available = true;
     } else {
         buffer_bar_type_index = UINT32_MAX;
@@ -941,9 +941,9 @@ Error DeviceDriverVulkan::_allocator_pools_create()
     upload_alloc.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 
     err = vmaFindMemoryTypeIndexForBufferInfo(allocator, &upload_probe, &upload_alloc, &upload_type_index);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't resolve memory type for upload pool.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't resolve memory type for upload pool.");
     err = make_pool(upload_type_index, "upload", &upload_pool);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create upload pool.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create upload pool.");
 
     // ---- readback buffers ----
     VkBufferCreateInfo readback_probe = buffer_probe;
@@ -956,7 +956,7 @@ Error DeviceDriverVulkan::_allocator_pools_create()
 
     if (vmaFindMemoryTypeIndexForBufferInfo(allocator, &readback_probe, &readback_alloc, &readback_type_index) == VK_SUCCESS) {
         err = make_pool(readback_type_index, "readback", &readback_pool);
-        LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create readback pool.");
+        ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create readback pool.");
     } else {
         readback_type_index = UINT32_MAX;
         log_write("No HOST_VISIBLE|HOST_CACHED memory type; readback pool unavailable.");
@@ -1002,7 +1002,7 @@ Error DeviceDriverVulkan::allocator_create()
     }
 
     VkResult err = vmaCreateAllocator(&allocator_ci, &allocator);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan memory allocator.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan memory allocator.");
 
     return _allocator_pools_create();
 }
@@ -1046,7 +1046,7 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::_image_create(const ImageCreateInf
     image_ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
     VkResult err = vkCreateImage(device, &image_ci, nullptr, &image.image);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan image.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan image.");
 
     VkImageMemoryRequirementsInfo2 req_info{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2 };
     req_info.image = image.image;
@@ -1068,7 +1068,7 @@ Error DeviceDriverVulkan::_image_bind(Image& r_image, VmaAllocation p_allocation
     using enum Error;
 
     VkResult err = vmaBindImageMemory(allocator, p_allocation, r_image.image);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't bind VMA image memory.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't bind VMA image memory.");
 
     r_image.allocation = p_allocation;
     return OK;
@@ -1089,7 +1089,7 @@ Error DeviceDriverVulkan::_image_create_view(Image& r_image)
     view_ci.subresourceRange.layerCount = r_image.layers;
 
     VkResult err = vkCreateImageView(device, &view_ci, nullptr, &r_image.image_view);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan image view.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan image view.");
 
     return OK;
 }
@@ -1111,7 +1111,7 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_dedicated(const Image
     using enum Error;
 
     Image image = _image_create(p_ci, p_extent);
-    LUMEN_ERR_FAIL_COND_V(image.image == VK_NULL_HANDLE, {});
+    ERR_FAIL_COND_V(image.image == VK_NULL_HANDLE, {});
 
     VmaAllocationCreateInfo alloc_ci{};
     alloc_ci.usage = VMA_MEMORY_USAGE_UNKNOWN;
@@ -1134,27 +1134,27 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_dedicated(const Image
     }
     if (err != VK_SUCCESS) {
         vkDestroyImage(device, image.image, nullptr);
-        LUMEN_ERR_FAIL_COND_V_MSG(true, {}, "Couldn't allocate image memory.");
+        ERR_FAIL_COND_V_MSG(true, {}, "Couldn't allocate image memory.");
     }
 
     Error e = _image_bind(image, allocation);
     if (e != OK) {
         vmaFreeMemory(allocator, allocation);
         vkDestroyImage(device, image.image, nullptr);
-        LUMEN_ERR_FAIL_COND_V(true, {});
+        ERR_FAIL_COND_V(true, {});
     }
 
     e = _image_create_view(image);
     if (e != OK) {
         image_free(image);
-        LUMEN_ERR_FAIL_COND_V(true, {});
+        ERR_FAIL_COND_V(true, {});
     }
 
     if (p_ci.usage & VK_IMAGE_USAGE_SAMPLED_BIT) {
         image.bindless_sampled = bindless_heap_alloc_sampled(image.image_view);
         if (image.bindless_sampled == UINT32_MAX) {
             image_free(image);
-            LUMEN_ERR_FAIL_COND_V_MSG(true, {}, "Bindless sampled heap exhausted.");
+            ERR_FAIL_COND_V_MSG(true, {}, "Bindless sampled heap exhausted.");
         }
     }
 
@@ -1166,7 +1166,7 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_dedicated(const Image
             image.mip_storage_slots[mm] = bindless_heap_alloc_storage(image.mip_views[mm]);
             if (image.mip_storage_slots[mm] == UINT32_MAX) {
                 image_free(image);
-                LUMEN_ERR_FAIL_COND_V_MSG(true, {}, "Bindless storage heap exhausted.");
+                ERR_FAIL_COND_V_MSG(true, {}, "Bindless storage heap exhausted.");
             }
         }
         image.bindless_storage = image.mip_storage_slots[0];
@@ -1271,7 +1271,7 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_volume(const void* p_
     ci.name = p_name;
 
     Image image = image_create_dedicated(ci, { p_width, p_height });
-    LUMEN_ERR_FAIL_COND_V(image.image == VK_NULL_HANDLE, {});
+    ERR_FAIL_COND_V(image.image == VK_NULL_HANDLE, {});
 
     const VkDeviceSize bytes = (VkDeviceSize)p_width * p_height * p_depth * p_texel_bytes;
 
@@ -1283,7 +1283,7 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_volume(const void* p_
     staging_ci.pool = upload_pool;
     staging_ci.name = "texture_staging";
     Buffer staging = buffer_create(staging_ci);
-    LUMEN_ERR_FAIL_COND_V(!staging.buffer, {});
+    ERR_FAIL_COND_V(!staging.buffer, {});
     buffer_update(staging, p_data, bytes, 0);
     buffer_flush(staging, 0, bytes);
 
@@ -1327,7 +1327,7 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_volume(const void* p_
         command_pool_free(pool);
         buffer_free(staging);
         image_free(image);
-        LUMEN_ERR_FAIL_COND_V_MSG(true, {}, "Texture upload submit failed.");
+        ERR_FAIL_COND_V_MSG(true, {}, "Texture upload submit failed.");
     }
 
     image.state.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -1375,7 +1375,7 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_texture_compressed(Vk
     ci.name = p_name;
 
     Image image = image_create_dedicated(ci, { p_width, p_height });
-    LUMEN_ERR_FAIL_COND_V(image.image == VK_NULL_HANDLE, {});
+    ERR_FAIL_COND_V(image.image == VK_NULL_HANDLE, {});
 
     BufferCreateInfo staging_ci{};
     staging_ci.size = p_blocks_size;
@@ -1385,7 +1385,7 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_texture_compressed(Vk
     staging_ci.pool = upload_pool;
     staging_ci.name = "texture_bc_staging";
     Buffer staging = buffer_create(staging_ci);
-    LUMEN_ERR_FAIL_COND_V(!staging.buffer, {});
+    ERR_FAIL_COND_V(!staging.buffer, {});
     buffer_update(staging, p_blocks, p_blocks_size, 0);
     buffer_flush(staging, 0, p_blocks_size);
 
@@ -1413,7 +1413,7 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_texture_compressed(Vk
     if (offset > p_blocks_size) {
         buffer_free(staging);
         image_free(image);
-        LUMEN_ERR_FAIL_COND_V_MSG(true, {}, "Compressed texture blob is smaller than its mip chain.");
+        ERR_FAIL_COND_V_MSG(true, {}, "Compressed texture blob is smaller than its mip chain.");
     }
     if (offset != p_blocks_size)
         log_write("image_create_texture_compressed: derived %llu != blob %llu for '%s'", (unsigned long long)offset, (unsigned long long)p_blocks_size, p_name ? p_name : "<unnamed>");
@@ -1453,7 +1453,7 @@ DeviceDriverVulkan::Image DeviceDriverVulkan::image_create_texture_compressed(Vk
         command_pool_free(pool);
         buffer_free(staging);
         image_free(image);
-        LUMEN_ERR_FAIL_COND_V_MSG(true, {}, "Texture upload submit failed.");
+        ERR_FAIL_COND_V_MSG(true, {}, "Texture upload submit failed.");
     }
 
     image.state.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -1486,8 +1486,8 @@ VkDeviceSize DeviceDriverVulkan::_next_power_of_2(VkDeviceSize v)
 
 DeviceDriverVulkan::Buffer DeviceDriverVulkan::buffer_create(const BufferCreateInfo& p_ci)
 {
-    LUMEN_ERR_FAIL_COND_V_MSG(!p_ci.device_local && !p_ci.host_visible, {}, "Buffer must be device_local, host_visible, or both.");
-    LUMEN_ERR_FAIL_COND_V_MSG(p_ci.cpu_read && !p_ci.host_visible, {}, "cpu_read requires host_visible.");
+    ERR_FAIL_COND_V_MSG(!p_ci.device_local && !p_ci.host_visible, {}, "Buffer must be device_local, host_visible, or both.");
+    ERR_FAIL_COND_V_MSG(p_ci.cpu_read && !p_ci.host_visible, {}, "cpu_read requires host_visible.");
 
     using enum Error;
 
@@ -1549,7 +1549,7 @@ DeviceDriverVulkan::Buffer DeviceDriverVulkan::buffer_create(const BufferCreateI
         alloc_ci.pool = nullptr;
         err = vmaCreateBuffer(allocator, &buffer_ci, &alloc_ci, &buffer.buffer, &buffer.allocation, &alloc_info);
     }
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan buffer.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan buffer.");
 
     buffer.capacity = alloc_size;
     buffer.size = p_ci.size;
@@ -1600,7 +1600,7 @@ Error DeviceDriverVulkan::buffer_ensure_capacity(Buffer& r_buffer, VkDeviceSize 
     buffer_ci.name = r_buffer.name;
 
     Buffer fresh = buffer_create(buffer_ci);
-    LUMEN_ERR_FAIL_COND_V_MSG(!fresh.buffer, FAILED, "Buffer ensure capacity reallocation failed.");
+    ERR_FAIL_COND_V_MSG(!fresh.buffer, FAILED, "Buffer ensure capacity reallocation failed.");
     fresh.size = p_size;
 
     buffer_free(r_buffer);
@@ -1611,8 +1611,8 @@ Error DeviceDriverVulkan::buffer_ensure_capacity(Buffer& r_buffer, VkDeviceSize 
 Error DeviceDriverVulkan::buffer_update(Buffer& r_buffer, const void* p_data, VkDeviceSize p_size, VkDeviceSize p_offset)
 {
     using enum Error;
-    LUMEN_ERR_FAIL_COND_V_MSG(!r_buffer.mapped, FAILED, "Cannot update a non-host-visible buffer.");
-    LUMEN_ERR_FAIL_COND_V_MSG(p_offset + p_size > r_buffer.capacity, FAILED, "Buffer update of of range.");
+    ERR_FAIL_COND_V_MSG(!r_buffer.mapped, FAILED, "Cannot update a non-host-visible buffer.");
+    ERR_FAIL_COND_V_MSG(p_offset + p_size > r_buffer.capacity, FAILED, "Buffer update of of range.");
     memcpy(static_cast<uint8_t*>(r_buffer.mapped) + p_offset, p_data, p_size);
     return OK;
 }
@@ -1622,7 +1622,7 @@ Error DeviceDriverVulkan::buffer_flush(Buffer& r_buffer, VkDeviceSize p_offset, 
     using enum Error;
     if (r_buffer.coherent || !r_buffer.allocation) return OK;
     VkResult err = vmaFlushAllocation(allocator, r_buffer.allocation, p_offset, p_size);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't flush buffer allocation.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't flush buffer allocation.");
     return OK;
 }
 
@@ -1631,7 +1631,7 @@ Error DeviceDriverVulkan::buffer_invalidate(Buffer& r_buffer, VkDeviceSize p_off
     using enum Error;
     if (r_buffer.coherent || !r_buffer.allocation) return OK;
     VkResult err = vmaInvalidateAllocation(allocator, r_buffer.allocation, p_offset, p_size);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't invalidate buffer allocation.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't invalidate buffer allocation.");
     return OK;
 }
 
@@ -1676,7 +1676,7 @@ Error DeviceDriverVulkan::buffer_upload_batch(const BufferUpload* p_uploads, uin
     staging_ci.pool = upload_pool;
     staging_ci.name = "buffer_upload_staging";
     Buffer staging = buffer_create(staging_ci);
-    LUMEN_ERR_FAIL_COND_V_MSG(!staging.buffer, FAILED, "Couldn't create upload staging buffer.");
+    ERR_FAIL_COND_V_MSG(!staging.buffer, FAILED, "Couldn't create upload staging buffer.");
 
     std::vector<VkDeviceSize> src_offsets(p_count);
     VkDeviceSize src_off = 0;
@@ -1717,7 +1717,7 @@ Error DeviceDriverVulkan::buffer_upload_batch(const BufferUpload* p_uploads, uin
     fence_free(fence);
     command_pool_free(pool);
     buffer_free(staging);
-    LUMEN_ERR_FAIL_COND_V_MSG(!submitted, FAILED, "Buffer upload submit failed.");
+    ERR_FAIL_COND_V_MSG(!submitted, FAILED, "Buffer upload submit failed.");
 
     for (uint32_t i = 0; i < p_count; i++) {
         p_uploads[i].dst->state.stage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -1761,7 +1761,7 @@ Error DeviceDriverVulkan::buffer_copy_batch(const BufferCopy* p_copies, uint32_t
 
     fence_free(fence);
     command_pool_free(pool);
-    LUMEN_ERR_FAIL_COND_V_MSG(!submitted, FAILED, "Buffer copy submit failed.");
+    ERR_FAIL_COND_V_MSG(!submitted, FAILED, "Buffer copy submit failed.");
 
     for (uint32_t i = 0; i < p_count; i++) p_copies[i].dst->state.stage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     return OK;
@@ -1824,7 +1824,7 @@ DeviceDriverVulkan::Sampler DeviceDriverVulkan::sampler_create(const SamplerCrea
 
     Sampler sampler;
     VkResult err = vkCreateSampler(device, &sampler_ci, nullptr, &sampler.sampler);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan sampler.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan sampler.");
 
     sampler.bindless_sampler = bindless_heap_alloc_sampler(sampler.sampler);
 
@@ -1855,7 +1855,7 @@ VkFence DeviceDriverVulkan::fence_create(bool p_signaled)
 
     VkFence fence;
     VkResult err = vkCreateFence(device, &fence_ci, nullptr, &fence);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, VK_NULL_HANDLE, "Couldn't create Vulkan fence.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, VK_NULL_HANDLE, "Couldn't create Vulkan fence.");
 
     return fence;
 }
@@ -1872,7 +1872,7 @@ Error DeviceDriverVulkan::fence_wait(VkFence p_fence, uint64_t p_timeout)
 {
     using enum Error;
     VkResult err = vkWaitForFences(device, 1, &p_fence, VK_TRUE, p_timeout);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't wait for Vulkan fence.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't wait for Vulkan fence.");
     return OK;
 }
 
@@ -1880,7 +1880,7 @@ Error DeviceDriverVulkan::fence_reset(VkFence p_fence)
 {
     using enum Error;
     VkResult err = vkResetFences(device, 1, &p_fence);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't reset Vulkan fence.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't reset Vulkan fence.");
     return OK;
 }
 
@@ -1896,7 +1896,7 @@ VkSemaphore DeviceDriverVulkan::semaphore_create()
 
     VkSemaphore semaphore;
     VkResult err = vkCreateSemaphore(device, &semaphore_ci, nullptr, &semaphore);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, VK_NULL_HANDLE, "Couldn't create Vulkan semaphore.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, VK_NULL_HANDLE, "Couldn't create Vulkan semaphore.");
 
     return semaphore;
 }
@@ -1948,7 +1948,7 @@ DeviceDriverVulkan::QueryPool DeviceDriverVulkan::query_pool_create_timestamp(ui
     QueryPool query_pool;
     query_pool.capacity = p_query_count;
     VkResult err = vkCreateQueryPool(device, &query_pool_ci, nullptr, &query_pool.pool);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan timestamp query pool.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan timestamp query pool.");
 
     return query_pool;
 }
@@ -1962,7 +1962,7 @@ DeviceDriverVulkan::QueryPool DeviceDriverVulkan::query_pool_create_occlusion(ui
     QueryPool query_pool;
     query_pool.capacity = p_query_count;
     VkResult err = vkCreateQueryPool(device, &query_pool_ci, nullptr, &query_pool.pool);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan occlusion query pool.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan occlusion query pool.");
     return query_pool;
 }
 
@@ -1976,7 +1976,7 @@ DeviceDriverVulkan::QueryPool DeviceDriverVulkan::query_pool_create_pipeline_sta
     QueryPool query_pool;
     query_pool.capacity = p_query_count;
     VkResult err = vkCreateQueryPool(device, &query_pool_ci, nullptr, &query_pool.pool);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan pipeline-statistics query query_pool.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan pipeline-statistics query query_pool.");
     return query_pool;
 }
 
@@ -1995,7 +1995,7 @@ Error DeviceDriverVulkan::query_pool_get_results(const QueryPool& p_query_pool, 
     const VkDeviceSize stride = (VkDeviceSize)p_stride_u64 * sizeof(uint64_t);
     VkResult err = vkGetQueryPoolResults(device, p_query_pool.pool, p_first, p_count, (size_t)p_count * stride, r_results, stride, VK_QUERY_RESULT_64_BIT);
     if (err == VK_NOT_READY) return FAILED;
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get Vulkan query pool results.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get Vulkan query pool results.");
     return OK;
 }
 
@@ -2032,7 +2032,7 @@ DeviceDriverVulkan::CommandPool DeviceDriverVulkan::command_pool_create(uint32_t
     CommandPool cmd_pool;
     cmd_pool.buffer_level = p_buffer_level;
     VkResult err = vkCreateCommandPool(device, &cmd_pool_ci, nullptr, &cmd_pool.command_pool);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan command pool.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan command pool.");
 
     return cmd_pool;
 }
@@ -2049,7 +2049,7 @@ Error DeviceDriverVulkan::command_pool_reset(CommandPool& r_cmd_pool)
 {
     using enum Error;
     VkResult err = vkResetCommandPool(device, r_cmd_pool.command_pool, 0);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't reset Vulkan command pool.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't reset Vulkan command pool.");
     return OK;
 }
 
@@ -2062,7 +2062,7 @@ VkCommandBuffer DeviceDriverVulkan::command_buffer_create(CommandPool& p_cmd_poo
 
     VkCommandBuffer cmd_buffer;
     VkResult err = vkAllocateCommandBuffers(device, &cmd_buffer_ci, &cmd_buffer);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, VK_NULL_HANDLE, "Couldn't create Vulkan command buffer.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, VK_NULL_HANDLE, "Couldn't create Vulkan command buffer.");
 
     return cmd_buffer;
 }
@@ -2073,7 +2073,7 @@ Error DeviceDriverVulkan::command_buffer_begin(VkCommandBuffer p_cmd_buffer, VkC
     VkCommandBufferBeginInfo begin_info{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
     begin_info.flags = p_flags;
     VkResult err = vkBeginCommandBuffer(p_cmd_buffer, &begin_info);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't begin Vulkan command buffer.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't begin Vulkan command buffer.");
     return OK;
 }
 
@@ -2081,7 +2081,7 @@ Error DeviceDriverVulkan::command_buffer_end(VkCommandBuffer p_cmd_buffer)
 {
     using enum Error;
     VkResult err = vkEndCommandBuffer(p_cmd_buffer);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't end Vulkan command buffer.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't end Vulkan command buffer.");
     return OK;
 }
 
@@ -2178,11 +2178,11 @@ bool DeviceDriverVulkan::_determine_swapchain_format(ContextDriverVulkan::Surfac
     std::vector<VkSurfaceFormatKHR> surface_formats;
     uint32_t format_count = 0;
     VkResult err = vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device, r_surface->surface, &format_count, nullptr);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, false, "Couldn't get Vulkan surface present modes.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, false, "Couldn't get Vulkan surface present modes.");
 
     surface_formats.resize(format_count);
     err = vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device, r_surface->surface, &format_count, surface_formats.data());
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, false, "Couldn't get Vulkan surface present modes.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, false, "Couldn't get Vulkan surface present modes.");
 
     cd->surface_query_display();
     const VkSurfaceFormatKHR* hdr10 = nullptr;
@@ -2237,12 +2237,12 @@ void DeviceDriverVulkan::_swapchain_release()
 Error DeviceDriverVulkan::swapchain_create(ContextDriverVulkan::Surface* r_surface)
 {
     using enum Error;
-    LUMEN_ERR_FAIL_COND_V(!r_surface, FAILED);
+    ERR_FAIL_COND_V(!r_surface, FAILED);
     swapchain.surface = r_surface;
 
     VkSurfaceFormatKHR surface_format{};
     if (!_determine_swapchain_format(r_surface, surface_format)) {
-        LUMEN_ERR_FAIL_COND_V_MSG(true, FAILED, "Vulkan surface did not return any valid formats.");
+        ERR_FAIL_COND_V_MSG(true, FAILED, "Vulkan surface did not return any valid formats.");
     } else {
         swapchain.format = surface_format.format;
         swapchain.color_space = surface_format.colorSpace;
@@ -2282,7 +2282,7 @@ Error DeviceDriverVulkan::swapchain_resize(uint32_t p_desired_framebuffer_count)
     ContextDriverVulkan::Surface* surface = (ContextDriverVulkan::Surface*)(swapchain.surface);
     VkSurfaceCapabilitiesKHR surface_capabilities = {};
     VkResult err = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface->surface, &surface_capabilities);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get Vulkan surface capabilities.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get Vulkan surface capabilities.");
 
     if (!swapchain.swapchain) {
         if (surface_capabilities.currentExtent.width == 0xFFFFFFFF) {
@@ -2309,11 +2309,11 @@ Error DeviceDriverVulkan::swapchain_resize(uint32_t p_desired_framebuffer_count)
     std::vector<VkPresentModeKHR> present_modes;
     uint32_t present_modes_count = 0;
     err = vkGetPhysicalDeviceSurfacePresentModesKHR(physical_device, surface->surface, &present_modes_count, nullptr);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get Vulkan surface present modes.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get Vulkan surface present modes.");
 
     present_modes.resize(present_modes_count);
     err = vkGetPhysicalDeviceSurfacePresentModesKHR(physical_device, surface->surface, &present_modes_count, present_modes.data());
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get Vulkan surface present modes.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get Vulkan surface present modes.");
 
     auto mode_name = [](VkPresentModeKHR p_mode) -> const char* {
         switch (p_mode) {
@@ -2358,7 +2358,7 @@ Error DeviceDriverVulkan::swapchain_resize(uint32_t p_desired_framebuffer_count)
 
     VkSurfaceFormatKHR surface_format{};
     if (!_determine_swapchain_format(surface, surface_format)) {
-        LUMEN_ERR_FAIL_COND_V_MSG(true, FAILED, "Vulkan surface did not return any valid formats.");
+        ERR_FAIL_COND_V_MSG(true, FAILED, "Vulkan surface did not return any valid formats.");
     } else {
         swapchain.format = surface_format.format;
         swapchain.color_space = surface_format.colorSpace;
@@ -2381,15 +2381,15 @@ Error DeviceDriverVulkan::swapchain_resize(uint32_t p_desired_framebuffer_count)
 
     err = vkCreateSwapchainKHR(device, &swap_ci, nullptr, &swapchain.swapchain);
     if (old_swapchain) vkDestroySwapchainKHR(device, old_swapchain, nullptr);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan swapchain.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan swapchain.");
 
     uint32_t image_count = 0;
     err = vkGetSwapchainImagesKHR(device, swapchain.swapchain, &image_count, nullptr);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get Vulkan swapchain images.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get Vulkan swapchain images.");
 
     std::vector<VkImage> raw_images(image_count);
     err = vkGetSwapchainImagesKHR(device, swapchain.swapchain, &image_count, raw_images.data());
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get Vulkan swapchain images.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get Vulkan swapchain images.");
 
     VkImageViewCreateInfo view_ci{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
     view_ci.viewType = VK_IMAGE_VIEW_TYPE_2D;
@@ -2417,7 +2417,7 @@ Error DeviceDriverVulkan::swapchain_resize(uint32_t p_desired_framebuffer_count)
 
         view_ci.image = img.image;
         err = vkCreateImageView(device, &view_ci, nullptr, &img.image_view);
-        LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan image view for swapchain image.");
+        ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan image view for swapchain image.");
     }
 
     _swapchain_render_pass();
@@ -2427,7 +2427,7 @@ Error DeviceDriverVulkan::swapchain_resize(uint32_t p_desired_framebuffer_count)
         attachments.push_back(swapchain.images[i].image_view);
 
         swapchain.framebuffers[i] = framebuffer_create(swapchain.render_pass, attachments, extent);
-        LUMEN_ERR_FAIL_COND_V_MSG(!swapchain.framebuffers[i], FAILED, "Couldn't create swapchain framebuffer.");
+        ERR_FAIL_COND_V_MSG(!swapchain.framebuffers[i], FAILED, "Couldn't create swapchain framebuffer.");
     }
 
     VkSemaphore semaphore = VK_NULL_HANDLE;
@@ -2464,7 +2464,7 @@ Error DeviceDriverVulkan::swapchain_acquire_next_image(VkSemaphore p_signal_sema
         return OK;
     }
     if (err != VK_SUCCESS) swapchain.image_index = UINT32_MAX;
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get next Vulkan swapchain image.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't get next Vulkan swapchain image.");
 
     return OK;
 }
@@ -2527,7 +2527,7 @@ Error DeviceDriverVulkan::bindless_heap_create(uint32_t p_sampled_count, uint32_
     layout_ci.pBindings = bindings;
 
     VkResult err = vkCreateDescriptorSetLayout(device, &layout_ci, nullptr, &bindless_heap.layout);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan descriptor set layout.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan descriptor set layout.");
 
     VkDescriptorPoolSize pool_sizes[3] = {
         { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, sampled },
@@ -2542,7 +2542,7 @@ Error DeviceDriverVulkan::bindless_heap_create(uint32_t p_sampled_count, uint32_
     pool_ci.pPoolSizes = pool_sizes;
 
     err = vkCreateDescriptorPool(device, &pool_ci, nullptr, &bindless_heap.pool);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan descriptor pool.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan descriptor pool.");
 
     VkDescriptorSetAllocateInfo set_ai{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
     set_ai.descriptorPool = bindless_heap.pool;
@@ -2550,7 +2550,7 @@ Error DeviceDriverVulkan::bindless_heap_create(uint32_t p_sampled_count, uint32_
     set_ai.pSetLayouts = &bindless_heap.layout;
 
     err = vkAllocateDescriptorSets(device, &set_ai, &bindless_heap.set);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan descriptor set.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan descriptor set.");
 
     VkPushConstantRange push_range{};
     push_range.stageFlags = VK_SHADER_STAGE_ALL;
@@ -2564,7 +2564,7 @@ Error DeviceDriverVulkan::bindless_heap_create(uint32_t p_sampled_count, uint32_
     pl_ci.pPushConstantRanges = &push_range;
 
     err = vkCreatePipelineLayout(device, &pl_ci, nullptr, &bindless_heap.pipeline_layout);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan pipeline layout.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan pipeline layout.");
 
     return OK;
 }
@@ -2695,7 +2695,7 @@ VkFramebuffer DeviceDriverVulkan::framebuffer_create(VkRenderPass p_render_pass,
 
     VkFramebuffer framebuffer;
     VkResult err = vkCreateFramebuffer(device, &framebuffer_ci, nullptr, &framebuffer);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, VK_NULL_HANDLE, "Couldn't create Vulkan framebuffer.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, VK_NULL_HANDLE, "Couldn't create Vulkan framebuffer.");
 
     return framebuffer;
 }
@@ -2802,7 +2802,7 @@ Error DeviceDriverVulkan::pipeline_cache_create()
     cache_ci.pInitialData = initial_data.empty() ? nullptr : initial_data.data();
 
     VkResult err = vkCreatePipelineCache(device, &cache_ci, nullptr, &pipeline_cache);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan pipeline cache.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, "Couldn't create Vulkan pipeline cache.");
 
     return OK;
 }
@@ -2955,11 +2955,11 @@ VkShaderModule DeviceDriverVulkan::shader_create(const ShaderCreateInfo& p_ci)
             options.SetIncluder(std::make_unique<ShaderIncluder>());
 
             shaderc::PreprocessedSourceCompilationResult pre = shader_compiler->PreprocessGlsl(p_ci.glsl, p_ci.glsl_size, _shaderc_kind(p_ci.stage), p_ci.name ? p_ci.name : "embedded_shader", options);
-            LUMEN_ERR_FAIL_COND_V_MSG(pre.GetCompilationStatus() != shaderc_compilation_status_success, VK_NULL_HANDLE, pre.GetErrorMessage().c_str());
+            ERR_FAIL_COND_V_MSG(pre.GetCompilationStatus() != shaderc_compilation_status_success, VK_NULL_HANDLE, pre.GetErrorMessage().c_str());
             const std::string flat(pre.cbegin(), pre.cend());
 
             shaderc::SpvCompilationResult res = shader_compiler->CompileGlslToSpv(flat.c_str(), flat.size(), _shaderc_kind(p_ci.stage), p_ci.name ? p_ci.name : "embedded_shader", options);
-            LUMEN_ERR_FAIL_COND_V_MSG(res.GetCompilationStatus() != shaderc_compilation_status_success, VK_NULL_HANDLE, res.GetErrorMessage().c_str());
+            ERR_FAIL_COND_V_MSG(res.GetCompilationStatus() != shaderc_compilation_status_success, VK_NULL_HANDLE, res.GetErrorMessage().c_str());
 
             spirv_storage.assign(res.cbegin(), res.cend());
             code = spirv_storage.data();
@@ -2974,7 +2974,7 @@ VkShaderModule DeviceDriverVulkan::shader_create(const ShaderCreateInfo& p_ci)
         }
     }
 
-    LUMEN_ERR_FAIL_COND_V_MSG(!code || code_size == 0, VK_NULL_HANDLE, "No shader code provided.");
+    ERR_FAIL_COND_V_MSG(!code || code_size == 0, VK_NULL_HANDLE, "No shader code provided.");
 
     VkShaderModuleCreateInfo shader_ci{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
     shader_ci.codeSize = code_size;
@@ -2982,7 +2982,7 @@ VkShaderModule DeviceDriverVulkan::shader_create(const ShaderCreateInfo& p_ci)
 
     VkShaderModule module;
     VkResult err = vkCreateShaderModule(device, &shader_ci, nullptr, &module);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, VK_NULL_HANDLE, "Couldn't create Vulkan shader module.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, VK_NULL_HANDLE, "Couldn't create Vulkan shader module.");
 
     set_object_name(VK_OBJECT_TYPE_SHADER_MODULE, (uint64_t)module, p_ci.name);
     return module;
@@ -3036,8 +3036,8 @@ DeviceDriverVulkan::Pipeline DeviceDriverVulkan::_graphics_pipeline_create(const
 {
     using enum Error;
 
-    LUMEN_ERR_FAIL_COND_V_MSG(!p_ci.render_pass, {}, "Graphics pipeline needs a render pass.");
-    LUMEN_ERR_FAIL_COND_V_MSG(!p_ci.vertex_shader, {}, "Graphics pipeline needs a vertex shader.");
+    ERR_FAIL_COND_V_MSG(!p_ci.render_pass, {}, "Graphics pipeline needs a render pass.");
+    ERR_FAIL_COND_V_MSG(!p_ci.vertex_shader, {}, "Graphics pipeline needs a vertex shader.");
 
     // ---- shader stages ----
     VkPipelineShaderStageCreateInfo stages[2]{};
@@ -3138,7 +3138,7 @@ DeviceDriverVulkan::Pipeline DeviceDriverVulkan::_graphics_pipeline_create(const
     Pipeline pipeline;
     pipeline.bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS;
     VkResult err = vkCreateGraphicsPipelines(device, pipeline_cache, 1, &pipeline_ci, nullptr, &pipeline.pipeline);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan graphics pipeline.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan graphics pipeline.");
 
     set_object_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)pipeline.pipeline, p_ci.name);
     return pipeline;
@@ -3148,7 +3148,7 @@ DeviceDriverVulkan::Pipeline DeviceDriverVulkan::_compute_pipeline_create(const 
 {
     using enum Error;
 
-    LUMEN_ERR_FAIL_COND_V_MSG(!p_ci.compute_shader, {}, "Compute pipeline needs a compute shader.");
+    ERR_FAIL_COND_V_MSG(!p_ci.compute_shader, {}, "Compute pipeline needs a compute shader.");
 
     VkPipelineShaderStageCreateInfo stage{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
     stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -3163,7 +3163,7 @@ DeviceDriverVulkan::Pipeline DeviceDriverVulkan::_compute_pipeline_create(const 
     Pipeline pipeline;
     pipeline.bind_point = VK_PIPELINE_BIND_POINT_COMPUTE;
     VkResult err = vkCreateComputePipelines(device, pipeline_cache, 1, &pipeline_ci, nullptr, &pipeline.pipeline);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan compute pipeline.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, {}, "Couldn't create Vulkan compute pipeline.");
 
     set_object_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)pipeline.pipeline, p_ci.name);
     return pipeline;
@@ -3297,7 +3297,7 @@ VkRenderPass DeviceDriverVulkan::render_pass_create(const RenderPassCreateInfo& 
 
     VkRenderPass render_pass;
     VkResult err = vkCreateRenderPass(device, &render_pass_ci, nullptr, &render_pass);
-    LUMEN_ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, VK_NULL_HANDLE, "Couldn't create Vulkan render pass.");
+    ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, VK_NULL_HANDLE, "Couldn't create Vulkan render pass.");
 
     set_object_name(VK_OBJECT_TYPE_RENDER_PASS, (uint64_t)render_pass, p_ci.name);
     return render_pass;

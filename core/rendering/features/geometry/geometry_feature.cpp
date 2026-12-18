@@ -1359,7 +1359,7 @@ Error GeometryFeature::create_resources()
     hiz_sampler_ci.address_mode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     hiz_sampler_ci.name = "hiz_gather";
     hiz_sampler = ctx->dd->sampler_create(hiz_sampler_ci);
-    LUMEN_ERR_FAIL_COND_V_MSG(!hiz_sampler.sampler, Error::FAILED, "GeometryFeature: HiZ sampler creation failed.");
+    ERR_FAIL_COND_V_MSG(!hiz_sampler.sampler, Error::FAILED, "GeometryFeature: HiZ sampler creation failed.");
 
     drivers::DeviceDriverVulkan::SamplerCreateInfo material_sampler_ci{};
     material_sampler_ci.filter = VK_FILTER_LINEAR;
@@ -1368,26 +1368,26 @@ Error GeometryFeature::create_resources()
     material_sampler_ci.anisotropy = 8.0f;
     material_sampler_ci.name = "material";
     material_sampler = ctx->dd->sampler_create(material_sampler_ci);
-    LUMEN_ERR_FAIL_COND_V_MSG(!material_sampler.sampler, Error::FAILED, "GeometryFeature: material sampler creation failed.");
+    ERR_FAIL_COND_V_MSG(!material_sampler.sampler, Error::FAILED, "GeometryFeature: material sampler creation failed.");
 
     const VkDeviceSize tail_size = sizeof(uint32_t) * 4 + sizeof(float) * HIZ_TAIL_MAX * HIZ_TAIL_MAX;
     hiz_tail_buffer = ctx->dd->buffer_create({ .size = tail_size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, .device_local = true, .name = "hiz_tail" });
-    LUMEN_ERR_FAIL_COND_V_MSG(!hiz_tail_buffer.buffer, Error::FAILED, "GeometryFeature: HiZ tail buffer allocation failed.");
+    ERR_FAIL_COND_V_MSG(!hiz_tail_buffer.buffer, Error::FAILED, "GeometryFeature: HiZ tail buffer allocation failed.");
     const uint32_t zero_counter[4] = {};
     const drivers::DeviceDriverVulkan::BufferUpload tail_init{ &hiz_tail_buffer, zero_counter, sizeof(zero_counter), 0 };
-    LUMEN_ERR_FAIL_COND_V_MSG(ctx->dd->buffer_upload_batch(&tail_init, 1) != Error::OK, Error::FAILED, "GeometryFeature: HiZ tail buffer init failed.");
+    ERR_FAIL_COND_V_MSG(ctx->dd->buffer_upload_batch(&tail_init, 1) != Error::OK, Error::FAILED, "GeometryFeature: HiZ tail buffer init failed.");
 
     stats_readback.resize(ctx->dd->frame_count);
     stats_written.assign(ctx->dd->frame_count, 0);
     for (drivers::DeviceDriverVulkan::Buffer& b : stats_readback) {
         b = ctx->dd->buffer_create({ .size = sizeof(CullStats), .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = false, .host_visible = true, .cpu_read = true, .pool = ctx->dd->readback_pool, .name = "cluster_cull_stats" });
-        LUMEN_ERR_FAIL_COND_V_MSG(!b.buffer, Error::FAILED, "GeometryFeature: stats readback allocation failed.");
+        ERR_FAIL_COND_V_MSG(!b.buffer, Error::FAILED, "GeometryFeature: stats readback allocation failed.");
     }
 
     skin_headers.resize(ctx->dd->frame_count);
     for (drivers::DeviceDriverVulkan::Buffer& b : skin_headers) {
         b = ctx->dd->buffer_create({ .size = sizeof(SkinHeader), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, .device_local = false, .host_visible = true, .pool = ctx->dd->bar_pool(), .name = "skin_cache_header" });
-        LUMEN_ERR_FAIL_COND_V_MSG(!b.buffer, Error::FAILED, "GeometryFeature: skin cache header allocation failed.");
+        ERR_FAIL_COND_V_MSG(!b.buffer, Error::FAILED, "GeometryFeature: skin cache header allocation failed.");
     }
 
     ref_feedback.resize(ctx->dd->frame_count);
@@ -1395,14 +1395,14 @@ Error GeometryFeature::create_resources()
     ref_feedback_capacity.assign(ctx->dd->frame_count, 0);
     for (drivers::DeviceDriverVulkan::Buffer& b : ref_feedback) {
         b = ctx->dd->buffer_create({ .size = sizeof(RefFeedback), .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = false, .host_visible = true, .cpu_read = true, .pool = ctx->dd->readback_pool, .name = "cluster_ref_feedback" });
-        LUMEN_ERR_FAIL_COND_V_MSG(!b.buffer, Error::FAILED, "GeometryFeature: cluster ref feedback allocation failed.");
+        ERR_FAIL_COND_V_MSG(!b.buffer, Error::FAILED, "GeometryFeature: cluster ref feedback allocation failed.");
     }
 
     compact_feedback.resize(ctx->dd->frame_count);
     compact_feedback_written.assign(ctx->dd->frame_count, 0);
     for (drivers::DeviceDriverVulkan::Buffer& b : compact_feedback) {
         b = ctx->dd->buffer_create({ .size = sizeof(CompactFeedback), .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = false, .host_visible = true, .cpu_read = true, .pool = ctx->dd->readback_pool, .name = "compact_feedback" });
-        LUMEN_ERR_FAIL_COND_V_MSG(!b.buffer, Error::FAILED, "GeometryFeature: compact feedback readback allocation failed.");
+        ERR_FAIL_COND_V_MSG(!b.buffer, Error::FAILED, "GeometryFeature: compact feedback readback allocation failed.");
     }
     return Error::OK;
 };

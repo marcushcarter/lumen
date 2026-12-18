@@ -8,7 +8,7 @@ namespace lumen {
 Error BootSplash::show(drivers::WindowDriverWin32& p_driver, std::string_view p_title, const uint32_t* p_bgra, int p_width, int p_height)
 {
     using enum Error;
-    LUMEN_ERR_FAIL_COND_V(visible(), FAILED);
+    ERR_FAIL_COND_V(visible(), FAILED);
 
     driver = &p_driver;
     title = p_title;
@@ -23,7 +23,7 @@ Error BootSplash::show(drivers::WindowDriverWin32& p_driver, std::string_view p_
 
     ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    LUMEN_ERR_FAIL_COND_V(!ready || !done, FAILED);
+    ERR_FAIL_COND_V(!ready || !done, FAILED);
 
     std::thread([this] { _run(); }).detach();
     WaitForSingleObject(ready, INFINITE);

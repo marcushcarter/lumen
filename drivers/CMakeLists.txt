@@ -1,21 +1,21 @@
-file(GLOB_RECURSE LUMEN_DRIVERS_SOURCES CONFIGURE_DEPENDS
+file(GLOB_RECURSE APP_DRIVERS_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/*.h"
 )
 
-add_library(lumen_drivers STATIC ${LUMEN_DRIVERS_SOURCES})
+add_library(app_drivers STATIC ${APP_DRIVERS_SOURCES})
 
-target_include_directories(lumen_drivers
+target_include_directories(app_drivers
 PUBLIC
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_BINARY_DIR}/generated
 )
 
-target_link_options(lumen_drivers PUBLIC $<$<CXX_COMPILER_ID:MSVC>:/ignore:4099>)
+target_link_options(app_drivers PUBLIC $<$<CXX_COMPILER_ID:MSVC>:/ignore:4099>)
 
-target_link_libraries(lumen_drivers
+target_link_libraries(app_drivers
 PUBLIC
-    lumen_compiler_options
+    compiler_options
     Vulkan::Vulkan
     Vulkan::shaderc_combined
     imgui

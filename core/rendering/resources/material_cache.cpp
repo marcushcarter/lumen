@@ -164,7 +164,7 @@ Error MaterialCache::_grow(uint32_t p_capacity)
     for (Buffer& b : slot_buffers) {
         if (b.buffer) _retired.push_back({ frame_number, std::move(b) });
         b = dd->buffer_create({ .size = (VkDeviceSize)p_capacity * sizeof(GPUMaterial), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .pool = dd->bar_pool(), .name = "materials" });
-        LUMEN_ERR_FAIL_COND_V_MSG(!b.buffer, FAILED, "MaterialCache: material buffer allocation failed.");
+        ERR_FAIL_COND_V_MSG(!b.buffer, FAILED, "MaterialCache: material buffer allocation failed.");
     }
     capacity = p_capacity;
     _uploaded_version.assign(slot_buffers.size(), UINT64_MAX);

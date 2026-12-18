@@ -277,12 +277,12 @@ Error OutlineFeature::create_resources()
         s.list = ctx->dd->buffer_create({ .size = MASK_LIST_HEADER + (VkDeviceSize)MASK_MAX_CLUSTERS * 2 * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = true, .name = "selection_mask_list" });
         s.indices = ctx->dd->buffer_create({ .size = (VkDeviceSize)MASK_MAX_INDICES * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, .device_local = true, .name = "selection_mask_indices" });
         s.materials = ctx->dd->buffer_create({ .size = (VkDeviceSize)MASK_MAX_TRIANGLES * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = true, .name = "selection_mask_materials" });
-        LUMEN_ERR_FAIL_COND_V(!s.instances.buffer || !s.list.buffer || !s.indices.buffer || !s.materials.buffer, Error::FAILED);
+        ERR_FAIL_COND_V(!s.instances.buffer || !s.list.buffer || !s.indices.buffer || !s.materials.buffer, Error::FAILED);
     }
     drivers::DeviceDriverVulkan::SamplerCreateInfo sampler_ci{};
     sampler_ci.name = "selection_mask_material";
     mask_sampler = ctx->dd->sampler_create(sampler_ci);
-    LUMEN_ERR_FAIL_COND_V(!mask_sampler.sampler, Error::FAILED);
+    ERR_FAIL_COND_V(!mask_sampler.sampler, Error::FAILED);
     _create_outline_pass();
     _create_mask_passes();
     return Error::OK;
@@ -358,7 +358,7 @@ void OutlineFeature::build(RenderGraph& g)
         ci.host_visible = true;
         ci.name = "SelectionWords";
         buf = ctx->dd->buffer_create(ci);
-        LUMEN_ERR_FAIL_COND(!buf.buffer);
+        ERR_FAIL_COND(!buf.buffer);
         slot_version[slot] = UINT64_MAX;
     }
     if (slot_version[slot] != version) {

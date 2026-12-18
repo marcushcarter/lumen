@@ -172,7 +172,7 @@ Error UpscaleFeature::create_resources()
     sci.address_mode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sci.name = "taa";
     linear_sampler = ctx->dd->sampler_create(sci);
-    LUMEN_ERR_FAIL_COND_V(linear_sampler.bindless_sampler == UINT32_MAX, FAILED);
+    ERR_FAIL_COND_V(linear_sampler.bindless_sampler == UINT32_MAX, FAILED);
     failed = drivers::Upscaler::OFF;
     last_time = {};
     history_written = false;

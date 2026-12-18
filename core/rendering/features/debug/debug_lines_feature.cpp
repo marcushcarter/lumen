@@ -93,7 +93,7 @@ Error DebugLinesFeature::create_resources()
         ci.host_visible = true;
         ci.name = "DebugLines";
         b = ctx->dd->buffer_create(ci);
-        LUMEN_ERR_FAIL_COND_V(!b.buffer, Error::FAILED);
+        ERR_FAIL_COND_V(!b.buffer, Error::FAILED);
     }
     _create_lines_pass();
     return Error::OK;

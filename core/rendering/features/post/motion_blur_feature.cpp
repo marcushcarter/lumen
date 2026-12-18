@@ -119,7 +119,7 @@ Error MotionBlurFeature::create_resources()
     sci.address_mode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sci.name = "motion_blur";
     point_sampler = ctx->dd->sampler_create(sci);
-    LUMEN_ERR_FAIL_COND_V(point_sampler.bindless_sampler == UINT32_MAX, FAILED);
+    ERR_FAIL_COND_V(point_sampler.bindless_sampler == UINT32_MAX, FAILED);
     _create_tile_pass();
     _create_neighbor_pass();
     return OK;

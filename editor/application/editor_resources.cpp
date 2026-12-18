@@ -19,18 +19,6 @@ Error EditorResources::initialize(drivers::DeviceDriverVulkan& r_dd)
     if (logo_data.valid()) logo_image = dd->image_create_texture(logo_data.pixels, static_cast<uint32_t>(logo_data.width), static_cast<uint32_t>(logo_data.height), "editor_logo");
     ImageIO::free_image(logo_data);
 
-    {
-        EmbeddedResource::Blob blob = EmbeddedResource::load(L"LICENSE");
-        license_text.assign((const char*)blob.data, blob.size);
-        license_text.erase(std::remove(license_text.begin(), license_text.end(), '\r'), license_text.end());
-    }
-
-    {
-        EmbeddedResource::Blob blob = EmbeddedResource::load(L"EULA_MD");
-        eula_text.assign((const char*)blob.data, blob.size);
-        eula_text.erase(std::remove(eula_text.begin(), eula_text.end(), '\r'), eula_text.end());
-    }
-
     return OK;
 }
 

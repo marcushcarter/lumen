@@ -115,7 +115,7 @@ Error PhysicsWorld::initialize(const PhysicsWorldSettings& p_settings)
 {
     using enum Error;
     if (impl) return OK;
-    LUMEN_ERR_FAIL_COND_V_MSG(!jolt::jobs(), FAILED, "PhysicsWorld: physics_initialize() was not called.");
+    ERR_FAIL_COND_V_MSG(!jolt::jobs(), FAILED, "PhysicsWorld: physics_initialize() was not called.");
 
     impl = std::make_unique<Impl>();
     impl->temp = std::make_unique<JPH::TempAllocatorImpl>(p_settings.temp_allocator_bytes);

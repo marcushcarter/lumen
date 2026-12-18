@@ -1,5 +1,5 @@
 #pragma once
-#include <drivers/vulkan/lumen_vulkan.h>
+#include <drivers/vulkan/vulkan.h>
 #include <drivers/upscalers/upscaler_sdks.h>
 #include <core/base/error.h>
 #include <core/base/vsync_mode.h>

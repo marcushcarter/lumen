@@ -96,7 +96,7 @@ Error GridFeature::create_resources()
         ci.host_visible = true;
         ci.name = "EditorGridParams";
         b = ctx->dd->buffer_create(ci);
-        LUMEN_ERR_FAIL_COND_V(!b.buffer, Error::FAILED);
+        ERR_FAIL_COND_V(!b.buffer, Error::FAILED);
     }
     _create_grid_pass();
     return Error::OK;

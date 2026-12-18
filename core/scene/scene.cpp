@@ -64,7 +64,7 @@ Error Scene::load()
 
 void Scene::unload()
 {
-    LUMEN_ERR_FAIL_COND(_iterating != 0);
+    ERR_FAIL_COND(_iterating != 0);
     _deferred.clear();
     _by_guid.clear();
     environment = {};
@@ -87,8 +87,8 @@ Entity Scene::create()
 
 Entity Scene::create_persistent(Guid p_guid)
 {
-    LUMEN_ERR_FAIL_COND_V(!p_guid.valid(), ENTITY_NULL);
-    LUMEN_ERR_FAIL_COND_V(_by_guid.contains(p_guid.value), ENTITY_NULL);
+    ERR_FAIL_COND_V(!p_guid.valid(), ENTITY_NULL);
+    ERR_FAIL_COND_V(_by_guid.contains(p_guid.value), ENTITY_NULL);
     const Entity e = create();
     add<EntityIdComponent>(e, { p_guid });
     _by_guid.insert(p_guid.value, e.index);
@@ -97,8 +97,8 @@ Entity Scene::create_persistent(Guid p_guid)
 
 void Scene::destroy(Entity p_entity)
 {
-    LUMEN_ERR_FAIL_COND(_iterating != 0);
-    LUMEN_ERR_FAIL_COND(!valid(p_entity));
+    ERR_FAIL_COND(_iterating != 0);
+    ERR_FAIL_COND(!valid(p_entity));
     if (const EntityIdComponent* id = try_get<EntityIdComponent>(p_entity)) {
         _by_guid.erase(id->guid.value);
         if (track_changes) destroyed.push_back(id->guid.value);
@@ -270,7 +270,7 @@ Entity Scene::entity_at(uint32_t p_index) const
 
 void Scene::deferred_flush()
 {
-    LUMEN_ERR_FAIL_COND(_iterating != 0);
+    ERR_FAIL_COND(_iterating != 0);
     std::vector<std::function<void(Scene&)>> commands = std::move(_deferred);
     _deferred.clear();
     for (std::function<void(Scene&)>& c : commands) c(*this);

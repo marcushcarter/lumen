@@ -53,28 +53,28 @@ Error GeometryPool::initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_fra
     address_buffers.resize(frame_count);
     for (Buffer& b : address_buffers) {
         b = dd->buffer_create({ .size = sizeof(GeometryAddresses), .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, .device_local = false, .host_visible = true, .pool = dd->bar_pool(), .name = "geo_addresses" });
-        LUMEN_ERR_FAIL_COND_V_MSG(!b.buffer, FAILED, "GeometryPool: address buffer allocation failed.");
+        ERR_FAIL_COND_V_MSG(!b.buffer, FAILED, "GeometryPool: address buffer allocation failed.");
         const GeometryAddresses zero{};
         dd->buffer_update(b, &zero, sizeof(zero));
         dd->buffer_flush(b, 0, sizeof(zero));
     }
 
     stream_requests = dd->buffer_create({ .size = _request_buffer_bytes(), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, .device_local = true, .name = "geo_stream_requests" });
-    LUMEN_ERR_FAIL_COND_V_MSG(!stream_requests.buffer, FAILED, "GeometryPool: stream request buffer allocation failed.");
+    ERR_FAIL_COND_V_MSG(!stream_requests.buffer, FAILED, "GeometryPool: stream request buffer allocation failed.");
 
     request_readback.resize(frame_count);
     request_written.assign(frame_count, 0);
     for (Buffer& b : request_readback) {
         b = dd->buffer_create({ .size = _request_buffer_bytes(), .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = false, .host_visible = true, .cpu_read = true, .pool = dd->readback_pool, .name = "geo_stream_readback" });
-        LUMEN_ERR_FAIL_COND_V_MSG(!b.buffer, FAILED, "GeometryPool: stream readback allocation failed.");
+        ERR_FAIL_COND_V_MSG(!b.buffer, FAILED, "GeometryPool: stream readback allocation failed.");
     }
 
     staging.resize(frame_count);
     for (StagingSlot& s : staging) {
         s.buffer = dd->buffer_create({ .size = STREAM_STAGING_BYTES, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .pool = dd->upload_pool, .name = "geo_stream_staging" });
-        LUMEN_ERR_FAIL_COND_V_MSG(!s.buffer.buffer, FAILED, "GeometryPool: stream staging allocation failed.");
+        ERR_FAIL_COND_V_MSG(!s.buffer.buffer, FAILED, "GeometryPool: stream staging allocation failed.");
         s.commands = dd->buffer_create({ .size = (VkDeviceSize)UPLOAD_MAX_COMMANDS * sizeof(UploadCommand), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .pool = dd->upload_pool, .name = "geo_upload_commands" });
-        LUMEN_ERR_FAIL_COND_V_MSG(!s.commands.buffer, FAILED, "GeometryPool: upload command allocation failed.");
+        ERR_FAIL_COND_V_MSG(!s.commands.buffer, FAILED, "GeometryPool: upload command allocation failed.");
     }
 
     {
@@ -82,7 +82,7 @@ Error GeometryPool::initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_fra
         VkShaderModule cs = dd->shader_create({ .stage = drivers::DeviceDriverVulkan::ShaderStage::COMPUTE, .glsl = (const char*)blob.data, .glsl_size = blob.size, .name = "raster/upload_scatter.comp" });
         upload_pipe = dd->compute_pipeline_create({ cs, "raster/upload_scatter.comp" });
         dd->shader_free(cs);
-        LUMEN_ERR_FAIL_COND_V_MSG(!upload_pipe.pipeline, FAILED, "GeometryPool: upload pipeline creation failed.");
+        ERR_FAIL_COND_V_MSG(!upload_pipe.pipeline, FAILED, "GeometryPool: upload pipeline creation failed.");
     }
 
     reader.start();
@@ -298,7 +298,7 @@ Error GeometryPool::_arena_create(Arena& r_arena, uint32_t p_capacity)
 {
     using enum Error;
     r_arena.buffer = dd->buffer_create({ .size = (VkDeviceSize)p_capacity * r_arena.stride, .usage = r_arena.usage, .device_local = true, .pool = dd->buffer_geometry_pool, .name = r_arena.name });
-    LUMEN_ERR_FAIL_COND_V_MSG(!r_arena.buffer.buffer, FAILED, "GeometryPool: arena allocation failed.");
+    ERR_FAIL_COND_V_MSG(!r_arena.buffer.buffer, FAILED, "GeometryPool: arena allocation failed.");
     r_arena.capacity = p_capacity;
     return OK;
 }
@@ -1003,7 +1003,7 @@ bool GeometryPool::_stage_bytes(ArenaKind p_kind, VkDeviceSize p_dst, const void
 {
     if (p_bytes == 0) return true;
     if (current_slot >= staging.size()) return false;
-    LUMEN_ERR_FAIL_COND_V_MSG((p_dst & 3) || (p_bytes & 3), false, "GeometryPool: staged uploads must be whole words.");
+    ERR_FAIL_COND_V_MSG((p_dst & 3) || (p_bytes & 3), false, "GeometryPool: staged uploads must be whole words.");
     StagingSlot& st = staging[current_slot];
     const uint32_t commands = (uint32_t)((p_bytes / 4 + UPLOAD_CHUNK_WORDS - 1) / UPLOAD_CHUNK_WORDS);
     if (st.commands_used + commands > UPLOAD_MAX_COMMANDS) return false;

@@ -50,10 +50,10 @@ Error EditorApplication::on_init()
     win32.window_set_title(main_window, "Lumen Editor");
 
     err = resources.initialize(dd);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
-    err = win32.window_set_icon(main_window, EmbeddedResource::load_icon(L"LUMEN_ICON"));
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    err = win32.window_set_icon(main_window, EmbeddedResource::load_icon(L"APP_ICON"));
+    ERR_FAIL_COND_V(err != OK, err);
 
     ImGuiIO& io = ImGui::GetIO();
     {
@@ -75,17 +75,17 @@ Error EditorApplication::on_init()
     }
 
     err = project_manager.initialize();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     git.log_callback = [](const std::string& p_line) { log_write("[Git] %s", p_line.c_str()); };
     workspace.initialize();
     err = play.initialize();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     err = run.initialize();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     err = texture_viewer.initialize(dd);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     err = thumbnails.initialize(dd);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     _ctx.win32 = &win32;
     _ctx.main_window = &main_window;
@@ -364,7 +364,7 @@ Error EditorApplication::open_project(const std::filesystem::path& p_root)
         project_unload();
         _clear_loading_marker();
     }
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     builtin_shapes_prepare(project, renderer);
     session_project = project.root;
 

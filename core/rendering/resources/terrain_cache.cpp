@@ -46,7 +46,7 @@ Error TerrainCache::initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_fra
     const VkDeviceSize words = (VkDeviceSize)COARSE_POOL_WORDS + (VkDeviceSize)TERRAIN_FINE_SLOTS * FINE_SLOT_WORDS + (VkDeviceSize)TERRAIN_SMALL_SLOTS * SMALL_SLOT_WORDS;
     grads_words = words;
     heights = dd->buffer_create({ .size = words * 3 * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = true, .name = "terrain_heights" });
-    LUMEN_ERR_FAIL_COND_V(!heights.buffer, FAILED);
+    ERR_FAIL_COND_V(!heights.buffer, FAILED);
 
     staging.resize(frame_count);
     patch_buffers.resize(frame_count);
@@ -57,7 +57,7 @@ Error TerrainCache::initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_fra
         patch_buffers[i] = dd->buffer_create({ .size = (VkDeviceSize)TERRAIN_MAX_PATCHES * sizeof(TerrainPatch), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .pool = dd->bar_pool(), .name = "terrain_patches" });
         tile_buffers[i] = dd->buffer_create({ .size = (VkDeviceSize)MAX_TILES * sizeof(TerrainTileGpu), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .pool = dd->bar_pool(), .name = "terrain_tiles" });
         uniform_buffers[i] = dd->buffer_create({ .size = sizeof(TerrainUniform), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .pool = dd->bar_pool(), .name = "terrain_uniform" });
-        LUMEN_ERR_FAIL_COND_V(!staging[i].buffer || !patch_buffers[i].buffer || !tile_buffers[i].buffer || !uniform_buffers[i].buffer, FAILED);
+        ERR_FAIL_COND_V(!staging[i].buffer || !patch_buffers[i].buffer || !tile_buffers[i].buffer || !uniform_buffers[i].buffer, FAILED);
     }
 
     std::vector<uint16_t> indices;
@@ -73,7 +73,7 @@ Error TerrainCache::initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_fra
         }
     }
     quarter_indices = dd->buffer_create({ .size = indices.size() * sizeof(uint16_t), .usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT, .device_local = false, .host_visible = true, .pool = dd->bar_pool(), .name = "terrain_indices" });
-    LUMEN_ERR_FAIL_COND_V(!quarter_indices.buffer, FAILED);
+    ERR_FAIL_COND_V(!quarter_indices.buffer, FAILED);
     dd->buffer_update(quarter_indices, indices.data(), indices.size() * sizeof(uint16_t));
     dd->buffer_flush(quarter_indices, 0, indices.size() * sizeof(uint16_t));
     return OK;

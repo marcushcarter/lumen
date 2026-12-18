@@ -21,7 +21,7 @@ Error Application::_initialize(const ApplicationCreateInfo& p_create_info)
     static constexpr float BOOT_ASSETS = 0.7f;
 
     Error err = win32.initialize();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     on_boot_status("Starting", 0.0f, BOOT_GRAPHICS);
 
     drivers::WindowDriverWin32::WindowCreateInfo window_ci;
@@ -32,25 +32,25 @@ Error Application::_initialize(const ApplicationCreateInfo& p_create_info)
     window_ci.imgui = true;
     window_ci.quit_on_destroy = true;
     err = win32.window_create(main_window, window_ci);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     // win32.window_set_minimum_size(main_window, 900, 600);
 
     on_boot_status("Initializing graphics", BOOT_GRAPHICS, BOOT_SHADERS);
     debug = p_create_info.debug;
     cd.validation = debug;
     err = cd.full_initialize_windows(main_window.hwnd);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     err = dd.initialize(cd, cd.optimal_device_index, 3);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     on_boot_status("Compiling shaders", BOOT_SHADERS, BOOT_ASSETS);
     err = renderer.initialize(dd, profiling);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     renderer.main_view.graph.breadcrumbs = debug;
 
     err = scene.initialize();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     drivers::ImGuiDriverCreateInfo imgui_ci{};
     imgui_ci.hwnd = main_window.hwnd;
@@ -64,21 +64,21 @@ Error Application::_initialize(const ApplicationCreateInfo& p_create_info)
     imgui_ci.sampler = dd.default_sampler.sampler;
     imgui_ci.enable_docking = wants_docking();
     err = imgui.initialize(imgui_ci);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     render_path = create_render_path();
     render_path->ctx = renderer.make_context();
     render_path->ctx.imgui = &imgui;
     err = render_path->create_resources();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     on_boot_status("Loading assets", BOOT_ASSETS, 1.0f);
     err = on_init();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     frame_stats.initialize(main_window.hwnd);
     err = frame_limiter.initialize();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     on_boot_finished();
     win32.window_show(main_window);
@@ -89,13 +89,13 @@ Error Application::initialize(const ApplicationCreateInfo& p_create_info)
 {
     using enum Error;
 
-    log_write("\n\n%s v%s.stable.official - https://ballisticgames.ca", LUMEN_VERSION_NAME, LUMEN_VERSION_NUMBER);
+    log_write("\n\n%s v%s.stable.official - https://ballisticgames.ca", APP_VERSION_NAME, APP_VERSION_NUMBER);
 
     if (p_create_info.debug) log_write("Debug launch: Vulkan validation, breadcrumbs and frame stats on.");
     cpu_profiler().initialize();
 
     Error err = job_system().initialize();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     err = physics_initialize();
     if (err != OK) {
@@ -167,7 +167,7 @@ Error Application::_frame()
     cpu.zone_begin("Wait GPU + Acquire");
     err = renderer.acquire_frame();
     cpu.zone_end();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     if (!renderer.frame_acquired) return OK;
 
     auto now = std::chrono::steady_clock::now();
@@ -201,13 +201,13 @@ Error Application::_frame()
     cpu.zone_begin("Frame Build");
     err = renderer.begin_frame(render_scene(), draw_scene);
     cpu.zone_end();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     cpu.zone_begin("Graph Build");
     render_path->build(renderer.main_view.graph, draw_scene);
     err = renderer.compile();
     cpu.zone_end();
-    LUMEN_ERR_FAIL_COND_V_MSG(err != OK, err, "Render graph compile failed (transient allocation).");
+    ERR_FAIL_COND_V_MSG(err != OK, err, "Render graph compile failed (transient allocation).");
 
     cpu.zone_begin("Update");
     on_update((float)delta);
@@ -223,12 +223,12 @@ Error Application::_frame()
     cpu.zone_begin("Record");
     err = renderer.record();
     cpu.zone_end();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     cpu.zone_begin("Submit + Present");
     err = renderer.end_frame();
     cpu.zone_end();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     cpu.zone_begin("End Frame");
     imgui.end_frame(renderer.frame_number);
@@ -338,12 +338,12 @@ Error Application::project_load(const std::filesystem::path &p_root)
 
     const bool authoring = loads_authoring_assets();
     Error err = project.load(p_root, authoring);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     err = renderer.load(project.content_dir, authoring ? project.assets_dir : std::filesystem::path{});
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     poses.clear();
     err = scene.load();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     log_write("Project loaded: %s (%s)", project.name.c_str(), p_root.string().c_str());
 
@@ -380,7 +380,7 @@ Error Application::_apply_pending_render_path()
     render_path->ctx = renderer.make_context();
     render_path->ctx.imgui = &imgui;
     Error err = render_path->create_resources();
-    LUMEN_ERR_FAIL_COND_V_MSG(err != OK, err, "Application: render path create_resources failed.");
+    ERR_FAIL_COND_V_MSG(err != OK, err, "Application: render path create_resources failed.");
     dd.pipeline_cache_save();
     return OK;
 }

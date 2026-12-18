@@ -1,21 +1,21 @@
-file(GLOB_RECURSE LUMEN_GAME_SOURCES CONFIGURE_DEPENDS
+file(GLOB_RECURSE APP_GAME_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/*.h"
 )
 
-add_library(lumen_game_code STATIC ${LUMEN_GAME_SOURCES})
+add_library(app_game STATIC ${APP_GAME_SOURCES})
 
-target_include_directories(lumen_game_code
+target_include_directories(app_game
 PUBLIC
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_BINARY_DIR}/generated
 )
 
-target_link_libraries(lumen_game_code
+target_link_libraries(app_game
 PUBLIC
-    lumen_compiler_options
-    lumen_core
+    compiler_options
+    app_core
 )
 
-option(LUMEN_DEV_TOOLS "In-game Dev Tools menu (Insert)" ON)
-target_compile_definitions(lumen_game_code PUBLIC LUMEN_DEV_TOOLS=$<BOOL:${LUMEN_DEV_TOOLS}>)
+option(APP_DEV_TOOLS "In-game Dev Tools menu (Insert)" ON)
+target_compile_definitions(app_game PUBLIC APP_DEV_TOOLS=$<BOOL:${APP_DEV_TOOLS}>)

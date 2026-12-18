@@ -17,7 +17,7 @@ Error PreviewView::_ensure(EditorContext& ctx, uint32_t p_width, uint32_t p_heig
     if (path) return r._view_set_size(view, p_width, p_height);
 
     Error err = r.view_create(view, p_width, p_height);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     const UserSettings settings;
     settings_apply_view(settings, view);
 

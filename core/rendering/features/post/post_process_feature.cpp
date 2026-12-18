@@ -191,7 +191,7 @@ Error PostProcessFeature::create_resources()
     sci.address_mode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sci.name = "composite";
     linear_sampler = ctx->dd->sampler_create(sci);
-    LUMEN_ERR_FAIL_COND_V(linear_sampler.bindless_sampler == UINT32_MAX, FAILED);
+    ERR_FAIL_COND_V(linear_sampler.bindless_sampler == UINT32_MAX, FAILED);
 
     const uint32_t count = ctx->graph->frame_count;
     histogram_readback.resize(count);
@@ -207,7 +207,7 @@ Error PostProcessFeature::create_resources()
         ci.cpu_read = true;
         ci.name = "ExposureHistogram";
         histogram_readback[i] = ctx->dd->buffer_create(ci);
-        LUMEN_ERR_FAIL_COND_V(!histogram_readback[i].buffer, FAILED);
+        ERR_FAIL_COND_V(!histogram_readback[i].buffer, FAILED);
     }
     adapted_valid = false;
     _create_histogram_pass();

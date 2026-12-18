@@ -135,7 +135,7 @@ Error AtmosphereFeature::create_resources()
     sci.address_mode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sci.name = "atmosphere";
     sampler = ctx->dd->sampler_create(sci);
-    LUMEN_ERR_FAIL_COND_V(sampler.bindless_sampler == UINT32_MAX, FAILED);
+    ERR_FAIL_COND_V(sampler.bindless_sampler == UINT32_MAX, FAILED);
 
     static constexpr const char* NAMES[LUT_COUNT] = { "atmosphere_transmittance", "atmosphere_multi_scatter", "atmosphere_sky_view", "atmosphere_aerial", "atmosphere_ambient", "atmosphere_sky_specular" };
     for (uint32_t i = 0; i < LUT_COUNT; i++) {
@@ -149,7 +149,7 @@ Error AtmosphereFeature::create_resources()
         ci.mip_levels = i == LUT_SKY_SPECULAR ? SPECULAR_MIPS : 1;
         ci.name = NAMES[i];
         luts[i] = ctx->dd->image_create_dedicated(ci, LUT_EXTENTS[i]);
-        LUMEN_ERR_FAIL_COND_V(!luts[i].image, FAILED);
+        ERR_FAIL_COND_V(!luts[i].image, FAILED);
     }
     initialized = false;
     _create_pass();

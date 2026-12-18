@@ -31,14 +31,14 @@ Error RenderGraph::initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_fram
         VkQueryPoolCreateInfo qci{ VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
         qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
         qci.queryCount = 2;
-        LUMEN_ERR_FAIL_COND_V_MSG(vkCreateQueryPool(dd->device, &qci, nullptr, &pool) != VK_SUCCESS, FAILED, "RenderGraph: frame timer query pool creation failed.");
+        ERR_FAIL_COND_V_MSG(vkCreateQueryPool(dd->device, &qci, nullptr, &pool) != VK_SUCCESS, FAILED, "RenderGraph: frame timer query pool creation failed.");
     }
 
     _breadcrumb_buffers.resize(frame_count);
     _breadcrumb_names.resize(frame_count);
     for (drivers::DeviceDriverVulkan::Buffer& b : _breadcrumb_buffers) {
         b = dd->buffer_create({ .size = 2 * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = false, .host_visible = true, .cpu_read = true, .pool = dd->readback_pool, .name = "breadcrumbs" });
-        LUMEN_ERR_FAIL_COND_V_MSG(!b.buffer, FAILED, "RenderGraph: breadcrumb buffer allocation failed.");
+        ERR_FAIL_COND_V_MSG(!b.buffer, FAILED, "RenderGraph: breadcrumb buffer allocation failed.");
     }
 
     return OK;

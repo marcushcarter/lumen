@@ -51,7 +51,7 @@ Error WindowDriverWin32::initialize()
     wc.lpfnWndProc = _wnd_proc;
     wc.hInstance = instance;
     wc.lpszClassName = WINDOW_CLASS;
-    LUMEN_ERR_FAIL_COND_V_MSG(!RegisterClassW(&wc), FAILED, "Couldn't register the Win32 window class.");
+    ERR_FAIL_COND_V_MSG(!RegisterClassW(&wc), FAILED, "Couldn't register the Win32 window class.");
 
     WNDCLASSW popup{};
     popup.style = CS_DROPSHADOW;
@@ -60,7 +60,7 @@ Error WindowDriverWin32::initialize()
     popup.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     popup.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
     popup.lpszClassName = POPUP_CLASS;
-    LUMEN_ERR_FAIL_COND_V_MSG(!RegisterClassW(&popup), FAILED, "Couldn't register the Win32 popup window class.");
+    ERR_FAIL_COND_V_MSG(!RegisterClassW(&popup), FAILED, "Couldn't register the Win32 popup window class.");
 
     return OK;
 }
@@ -100,7 +100,7 @@ std::string WindowDriverWin32::wide_to_utf8(std::wstring_view p_text)
 Error WindowDriverWin32::window_create(Window& r_window, const WindowCreateInfo& p_ci)
 {
     using enum Error;
-    LUMEN_ERR_FAIL_COND_V_MSG(r_window.hwnd != nullptr, FAILED, "Window already created.");
+    ERR_FAIL_COND_V_MSG(r_window.hwnd != nullptr, FAILED, "Window already created.");
 
     r_window.close_requested = false;
     r_window.frame = p_ci.frame;
@@ -131,7 +131,7 @@ Error WindowDriverWin32::window_create(Window& r_window, const WindowCreateInfo&
     );
     if (!hwnd) {
         _window_release(r_window);
-        LUMEN_ERR_FAIL_COND_V_MSG(true, FAILED, "Couldn't create Win32 window.");
+        ERR_FAIL_COND_V_MSG(true, FAILED, "Couldn't create Win32 window.");
     }
 
     if (p_ci.frame != Frame::SYSTEM) {
@@ -228,8 +228,8 @@ void WindowDriverWin32::_window_free_owned_icons(Window& r_window)
 Error WindowDriverWin32::window_set_icon(Window& r_window, HICON p_icon)
 {
     using enum Error;
-    LUMEN_ERR_FAIL_COND_V(!p_icon, FAILED);
-    LUMEN_ERR_FAIL_COND_V(!r_window.hwnd, FAILED);
+    ERR_FAIL_COND_V(!p_icon, FAILED);
+    ERR_FAIL_COND_V(!r_window.hwnd, FAILED);
     SendMessageW(r_window.hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(p_icon));
     SendMessageW(r_window.hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(p_icon));
     _window_free_owned_icons(r_window);
@@ -239,7 +239,7 @@ Error WindowDriverWin32::window_set_icon(Window& r_window, HICON p_icon)
 Error WindowDriverWin32::window_set_icon_file(Window& r_window, const std::wstring& p_path)
 {
     using enum Error;
-    LUMEN_ERR_FAIL_COND_V(!r_window.hwnd, FAILED);
+    ERR_FAIL_COND_V(!r_window.hwnd, FAILED);
     HICON big = (HICON)LoadImageW(nullptr, p_path.c_str(), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_LOADFROMFILE);
     HICON mini = (HICON)LoadImageW(nullptr, p_path.c_str(), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE);
     if (!big || !mini) {
@@ -265,9 +265,9 @@ Error WindowDriverWin32::window_set_title(Window& r_window, std::string_view p_t
 Error WindowDriverWin32::window_set_titlebar_color(Window& r_window, COLORREF p_color)
 {
     using enum Error;
-    LUMEN_ERR_FAIL_COND_V(!r_window.hwnd, FAILED);
+    ERR_FAIL_COND_V(!r_window.hwnd, FAILED);
     HRESULT result = DwmSetWindowAttribute(r_window.hwnd, DWMWA_CAPTION_COLOR, &p_color, sizeof(p_color));
-    LUMEN_ERR_FAIL_COND_V_MSG(FAILED(result), FAILED, "Failed to set Win32 window titlebar color - DWMWA_CAPTION_COLOR requires Windows 11 (build 22000+).");
+    ERR_FAIL_COND_V_MSG(FAILED(result), FAILED, "Failed to set Win32 window titlebar color - DWMWA_CAPTION_COLOR requires Windows 11 (build 22000+).");
     return OK;
 }
 

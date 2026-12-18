@@ -1,24 +1,20 @@
-if(NOT LUMEN_BUILD_EDITOR)
-    return()
-endif()
-
-file(GLOB_RECURSE LUMEN_EDITOR_SOURCES CONFIGURE_DEPENDS
+file(GLOB_RECURSE APP_EDITOR_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/*.h"
 )
 
-add_library(lumen_editor STATIC ${LUMEN_EDITOR_SOURCES})
+add_library(app_editor STATIC ${APP_EDITOR_SOURCES})
 
-target_include_directories(lumen_editor
+target_include_directories(app_editor
 PUBLIC
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_BINARY_DIR}/generated
 )
 
-target_link_libraries(lumen_editor
+target_link_libraries(app_editor
 PUBLIC
-    lumen_compiler_options
-    lumen_core
+    compiler_options
+    app_core
     bc7enc
     assimp
     meshoptimizer

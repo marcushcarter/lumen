@@ -104,22 +104,22 @@ Error Renderer::initialize(drivers::DeviceDriverVulkan& r_dd, const ProfilingSet
     }
 
     Error err = textures.initialize(r_dd);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     err = geometry.initialize(r_dd, frame_count);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     err = mesh_slots.initialize(r_dd, frame_count);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     err = materials.initialize(r_dd, frame_count);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     err = terrain.initialize(r_dd, frame_count);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     err = main_view.graph.initialize(r_dd, frame_count);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     main_view.graph.declare_image_format("Backbuffer", dd->swapchain.format);
 
     err = _view_create_buffers(main_view);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     set_size(1, 1);
     pending_width = main_view.output_width;
@@ -304,7 +304,7 @@ Error Renderer::_view_set_size(RenderView& r_view, uint32_t p_width, uint32_t p_
     r_view.height = h;
 
     Error err = r_view.graph.set_size(w, h);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     if (r_view.hiz_pyramid.image) r_view.hiz_retired.emplace_back(frame_number, std::move(r_view.hiz_pyramid));
     r_view.hiz_pyramid = {};
@@ -1032,13 +1032,13 @@ Error Renderer::acquire_frame()
     Error err = dd->fence_wait(in_flight_fences[current_frame]);
     cpu.zone_end();
     if (err != OK) main_view.graph.breadcrumb_report();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     _gpu_time_read();
 
     cpu.zone_begin("Swapchain Acquire", CpuProfiler::FLAG_WAIT);
     err = dd->swapchain_acquire_next_image(image_available_semaphores[current_frame]);
     cpu.zone_end();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     if (sc.image_index == UINT32_MAX) return OK;
 
@@ -1061,8 +1061,8 @@ Error Renderer::begin_frame(const Scene& p_world, bool p_scene)
 
     if (!frame_acquired) {
         Error err = acquire_frame();
-        LUMEN_ERR_FAIL_COND_V(err != OK, err);
-        LUMEN_ERR_FAIL_COND_V(!frame_acquired, FAILED);
+        ERR_FAIL_COND_V(err != OK, err);
+        ERR_FAIL_COND_V(!frame_acquired, FAILED);
     }
 
     textures.begin_frame(frame_number, frame_count);
@@ -1134,11 +1134,11 @@ Error Renderer::view_create(RenderView& r_view, uint32_t p_width, uint32_t p_hei
     using enum Error;
     r_view.graph.gpu_profiler.settings = profiling;
     Error err = r_view.graph.initialize(*dd, frame_count);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     err = _view_create_buffers(r_view);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     err = _view_set_size(r_view, p_width, p_height);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     _view_reset(r_view);
     views.push_back(&r_view);
     return OK;
@@ -1173,7 +1173,7 @@ Error Renderer::view_render(RenderView& r_view, const Scene& p_world)
     cpu_profiler().zone_begin("View Compile");
     const Error err = r_view.graph.compile();
     cpu_profiler().zone_end();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     _queued_views.push_back(&r_view);
     return OK;
 }
@@ -1191,9 +1191,9 @@ Error Renderer::record()
     using enum Error;
 
     Error err = dd->command_pool_reset(command_pools[current_frame]);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     err = dd->command_buffer_begin(command_buffers[current_frame], VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     VkCommandBuffer cmd = command_buffers[current_frame];
 
@@ -1221,7 +1221,7 @@ Error Renderer::record()
     }
 
     err = dd->command_buffer_end(command_buffers[current_frame]);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
 
     return OK;
 }
@@ -1245,7 +1245,7 @@ Error Renderer::end_frame()
 
     VkQueue graphics_queue = dd->queue_families[dd->cd->graphics_queue_family][0].queue;
     Error ferr = dd->fence_reset(in_flight_fences[current_frame]);
-    LUMEN_ERR_FAIL_COND_V(ferr != OK, ferr);
+    ERR_FAIL_COND_V(ferr != OK, ferr);
     cpu.zone_begin("Queue Submit");
     const int64_t submit_ticks = CpuProfiler::now();
     VkResult result = vkQueueSubmit(graphics_queue, 1, &submit_info, in_flight_fences[current_frame]);
@@ -1256,7 +1256,7 @@ Error Renderer::end_frame()
         log_write("Renderer: vkQueueSubmit returned %d", (int)result);
         main_view.graph.breadcrumb_report();
     }
-    LUMEN_ERR_FAIL_COND_V_MSG(result != VK_SUCCESS, FAILED, "Failed to submit Vulkan queue");
+    ERR_FAIL_COND_V_MSG(result != VK_SUCCESS, FAILED, "Failed to submit Vulkan queue");
 
     VkPresentInfoKHR present_info{ VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
     present_info.waitSemaphoreCount = 1;
@@ -1273,7 +1273,7 @@ Error Renderer::end_frame()
         dd->swapchain.surface->needs_resize = true;
     } else {
         if (result == VK_ERROR_DEVICE_LOST) main_view.graph.breadcrumb_report();
-        LUMEN_ERR_FAIL_COND_V_MSG(result != VK_SUCCESS, FAILED, "Failed to present Vulkan queue");
+        ERR_FAIL_COND_V_MSG(result != VK_SUCCESS, FAILED, "Failed to present Vulkan queue");
     }
 
     current_frame = (current_frame + 1) % frame_count;

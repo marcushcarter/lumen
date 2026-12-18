@@ -467,7 +467,7 @@ Error SunShadowFeature::create_resources()
     sampler_ci.address_mode = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     sampler_ci.name = "sun_cascade_material";
     material_sampler = ctx->dd->sampler_create(sampler_ci);
-    LUMEN_ERR_FAIL_COND_V(!material_sampler.sampler, Error::FAILED);
+    ERR_FAIL_COND_V(!material_sampler.sampler, Error::FAILED);
     drivers::DeviceDriverVulkan::SamplerCreateInfo compare_ci{};
     compare_ci.filter = VK_FILTER_LINEAR;
     compare_ci.mipmap_mode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -476,7 +476,7 @@ Error SunShadowFeature::create_resources()
     compare_ci.compare_op = VK_COMPARE_OP_LESS_OR_EQUAL;
     compare_ci.name = "sun_shadow_compare";
     shadow_sampler = ctx->dd->sampler_create(compare_ci);
-    LUMEN_ERR_FAIL_COND_V(!shadow_sampler.sampler, Error::FAILED);
+    ERR_FAIL_COND_V(!shadow_sampler.sampler, Error::FAILED);
 
     cascade_work.resize(ctx->graph->frame_count);
     cascade_feedback.resize(ctx->graph->frame_count);
@@ -484,7 +484,7 @@ Error SunShadowFeature::create_resources()
         for (CascadeFeedback& fb : frame) {
             fb = {};
             fb.buffer = ctx->dd->buffer_create({ .size = CASCADE_FEEDBACK_WORDS * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = false, .host_visible = true, .cpu_read = true, .pool = ctx->dd->readback_pool, .name = "sun_cascade_feedback" });
-            LUMEN_ERR_FAIL_COND_V(!fb.buffer.buffer, Error::FAILED);
+            ERR_FAIL_COND_V(!fb.buffer.buffer, Error::FAILED);
         }
     }
     for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
@@ -498,7 +498,7 @@ Error SunShadowFeature::create_resources()
         const uint32_t size = ShadowTuning{}.cascade_size[c];
         if (!size) continue;
         const Error err = _create_cascade_image(c, size);
-        LUMEN_ERR_FAIL_COND_V(err != Error::OK, err);
+        ERR_FAIL_COND_V(err != Error::OK, err);
     }
     _create_receiver_passes();
     _create_maps_pass();
@@ -715,7 +715,7 @@ Error SunShadowFeature::_create_cascade_image(uint32_t p_cascade, uint32_t p_siz
     ci.fixed_height = p_size;
     ci.pool = ctx->dd->image_persistent_pool;
     cascade_images[p_cascade] = ctx->dd->image_create_dedicated(ci, { p_size, p_size });
-    LUMEN_ERR_FAIL_COND_V(!cascade_images[p_cascade].image, Error::FAILED);
+    ERR_FAIL_COND_V(!cascade_images[p_cascade].image, Error::FAILED);
     return Error::OK;
 }
 

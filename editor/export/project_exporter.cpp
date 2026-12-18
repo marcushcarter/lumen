@@ -97,13 +97,13 @@ bool ProjectExporter::_set_exe_icon(const std::filesystem::path& p_exe, const st
 Error ProjectExporter::run(const Project& p_project, const std::filesystem::path& p_destination, std::filesystem::path& r_out)
 {
     using enum Error;
-    LUMEN_ERR_FAIL_COND_V_MSG(!p_project.loaded(), FAILED, "Export: no project loaded.");
+    ERR_FAIL_COND_V_MSG(!p_project.loaded(), FAILED, "Export: no project loaded.");
 
     const EmbeddedResource::Blob runtime = EmbeddedResource::load(RUNTIME_RESOURCE);
-    LUMEN_ERR_FAIL_COND_V_MSG(!runtime, FAILED, "Export: this editor build has no embedded runtime.");
+    ERR_FAIL_COND_V_MSG(!runtime, FAILED, "Export: this editor build has no embedded runtime.");
 
     const std::filesystem::path out = p_destination / _folder_name(p_project);
-    LUMEN_ERR_FAIL_COND_V_MSG(Paths::is_under(out, p_project.data_dir), FAILED, "Export: the export folder can't be inside the project's Data folder.");
+    ERR_FAIL_COND_V_MSG(Paths::is_under(out, p_project.data_dir), FAILED, "Export: the export folder can't be inside the project's Data folder.");
 
     if (!p_project.settings.start_scene.valid()) log_write("Export: no start scene is set in Project Settings, the game will open an empty scene.");
     if (ContentCooker::cook(p_project).failed) {

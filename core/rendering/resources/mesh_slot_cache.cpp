@@ -16,7 +16,7 @@ Error MeshSlotCache::initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_fr
     _uploaded_version.assign(frame_count, UINT64_MAX);
     for (Buffer& b : slot_buffers) {
         b = dd->buffer_create({ .size = (VkDeviceSize)MAX_SLOTS * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .pool = dd->bar_pool(), .name = "model_slot_table" });
-        LUMEN_ERR_FAIL_COND_V_MSG(!b.buffer, FAILED, "MeshSlotCache: slot table allocation failed.");
+        ERR_FAIL_COND_V_MSG(!b.buffer, FAILED, "MeshSlotCache: slot table allocation failed.");
     }
     slot_table.assign(1, DEFAULT_MATERIAL);
     return OK;

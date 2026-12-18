@@ -143,7 +143,7 @@ struct Scene
 
     template <typename T>
     void component_register(const char* p_name, bool p_addable = true) {
-        LUMEN_ERR_FAIL_COND(_iterating != 0);
+        ERR_FAIL_COND(_iterating != 0);
         (void)registry.storage<T>();
         components.push_back({ p_name, p_addable, [](const Scene& p_world, Entity p_entity) { return p_world.has<T>(p_entity); }, [](Scene& p_world, Entity p_entity) { p_world.add<T>(p_entity); }, [](Scene& p_world, Entity p_entity) { p_world.remove<T>(p_entity); } });
     }
@@ -186,8 +186,8 @@ struct Scene
 
     template <typename T>
     T* add(Entity p_entity, const T& p_value = {}) {
-        LUMEN_ERR_FAIL_COND_V(_iterating != 0, nullptr);
-        LUMEN_ERR_FAIL_COND_V(!valid(p_entity), nullptr);
+        ERR_FAIL_COND_V(_iterating != 0, nullptr);
+        ERR_FAIL_COND_V(!valid(p_entity), nullptr);
         const EntityId id = _to_id(p_entity);
         structure_version++;
         _record(p_entity);
@@ -204,8 +204,8 @@ struct Scene
 
     template <typename T>
     void remove(Entity p_entity) {
-        LUMEN_ERR_FAIL_COND(_iterating != 0);
-        LUMEN_ERR_FAIL_COND(!valid(p_entity));
+        ERR_FAIL_COND(_iterating != 0);
+        ERR_FAIL_COND(!valid(p_entity));
         if (!has<T>(p_entity)) return;
         if (_is_static(p_entity)) static_version++;
         structure_version++;
@@ -284,7 +284,7 @@ struct Scene
     }
 
     void deferred_add_component(Entity p_entity, uint32_t p_component) {
-        LUMEN_ERR_FAIL_COND(p_component >= components.size());
+        ERR_FAIL_COND(p_component >= components.size());
         _deferred.push_back([p_entity, p_component](Scene& p_world) { if (p_world.valid(p_entity)) p_world.components[p_component].add_default(p_world, p_entity); });
     }
 

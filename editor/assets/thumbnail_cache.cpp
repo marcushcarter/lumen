@@ -131,7 +131,7 @@ Error ThumbnailCache::_ensure_view(EditorContext& ctx)
     Renderer& r = *ctx.renderer;
 
     Error err = r.view_create(render_view, RENDER_SIZE, RENDER_SIZE);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     const UserSettings settings = _max_settings();
     settings_apply_view(settings, render_view);
 

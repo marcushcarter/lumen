@@ -11,7 +11,7 @@ Error PlaySession::initialize()
     using enum Error;
 
     HANDLE j = CreateJobObjectW(nullptr, nullptr);
-    LUMEN_ERR_FAIL_COND_V_MSG(!j, FAILED, "PlaySession: CreateJobObject failed.");
+    ERR_FAIL_COND_V_MSG(!j, FAILED, "PlaySession: CreateJobObject failed.");
 
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
     jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
@@ -79,11 +79,11 @@ Error PlaySession::launch(const std::filesystem::path& p_project_root, const std
 {
     using enum Error;
     if (running) return OK;
-    LUMEN_ERR_FAIL_COND_V_MSG(p_project_root.empty(), FAILED, "PlaySession: no project loaded.");
+    ERR_FAIL_COND_V_MSG(p_project_root.empty(), FAILED, "PlaySession: no project loaded.");
 
     wchar_t exe[MAX_PATH]{};
     const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    LUMEN_ERR_FAIL_COND_V_MSG(n == 0 || n == MAX_PATH, FAILED, "PlaySession: GetModuleFileName failed.");
+    ERR_FAIL_COND_V_MSG(n == 0 || n == MAX_PATH, FAILED, "PlaySession: GetModuleFileName failed.");
 
     const std::filesystem::path v_root = _normalize_root(p_project_root);
 

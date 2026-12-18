@@ -1,5 +1,5 @@
 #pragma once
-#include <drivers/vulkan/lumen_vulkan.h>
+#include <drivers/vulkan/vulkan.h>
 #include <cstdint>
 #include <string>
 #include <vector>

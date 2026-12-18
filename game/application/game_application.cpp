@@ -32,7 +32,7 @@ Error GameApplication::_resolve_project_root()
     if (!project_root.empty()) return OK;
     wchar_t exe[MAX_PATH]{};
     const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    LUMEN_ERR_FAIL_COND_V_MSG(n == 0 || n == MAX_PATH, FAILED, "Game: GetModuleFileName failed.");
+    ERR_FAIL_COND_V_MSG(n == 0 || n == MAX_PATH, FAILED, "Game: GetModuleFileName failed.");
     project_root = std::filesystem::path(exe).parent_path();
     return OK;
 }
@@ -43,9 +43,9 @@ Error GameApplication::on_init()
 
     screenshot_reveal = false;
     Error err = _resolve_project_root();
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     err = project_load(project_root);
-    LUMEN_ERR_FAIL_COND_V(err != OK, err);
+    ERR_FAIL_COND_V(err != OK, err);
     _load_world();
     update_camera(0.0f);
     physics_system.renderer = &renderer;

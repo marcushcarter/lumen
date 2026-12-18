@@ -67,7 +67,7 @@ Error JobSystem::initialize(const JobSystemCreateInfo& p_info)
     main_fiber.handle = ConvertThreadToFiberEx(nullptr, FIBER_FLAG_FLOAT_SWITCH);
     _main_converted = main_fiber.handle != nullptr;
     if (!main_fiber.handle) main_fiber.handle = GetCurrentFiber();
-    LUMEN_ERR_FAIL_COND_V_MSG(!main_fiber.handle || main_fiber.handle == (void*)(uintptr_t)0x1E00, FAILED, "JobSystem: could not convert the main thread to a fiber.");
+    ERR_FAIL_COND_V_MSG(!main_fiber.handle || main_fiber.handle == (void*)(uintptr_t)0x1E00, FAILED, "JobSystem: could not convert the main thread to a fiber.");
     main_fiber.pinned_thread = MAIN_THREAD;
     main.current = &main_fiber;
     t_worker = &main;

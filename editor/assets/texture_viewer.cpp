@@ -88,13 +88,13 @@ Error TextureViewer::initialize(drivers::DeviceDriverVulkan& r_dd)
     ci.mipmap_mode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
     ci.name = "texture_viewer_linear";
     sampler_linear = dd->sampler_create(ci);
-    LUMEN_ERR_FAIL_COND_V(sampler_linear.sampler == VK_NULL_HANDLE, FAILED);
+    ERR_FAIL_COND_V(sampler_linear.sampler == VK_NULL_HANDLE, FAILED);
 
     ci.filter = VK_FILTER_NEAREST;
     ci.mipmap_mode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     ci.name = "texture_viewer_nearest";
     sampler_nearest = dd->sampler_create(ci);
-    LUMEN_ERR_FAIL_COND_V(sampler_nearest.sampler == VK_NULL_HANDLE, FAILED);
+    ERR_FAIL_COND_V(sampler_nearest.sampler == VK_NULL_HANDLE, FAILED);
 
     return OK;
 }

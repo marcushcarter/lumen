@@ -3,7 +3,7 @@
 #include <shellapi.h>
 #include <cwchar>
 
-namespace lumen {
+namespace hh {
 
 LaunchArgs LaunchArgs::parse_command_line()
 {

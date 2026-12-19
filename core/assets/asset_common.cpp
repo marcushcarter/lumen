@@ -1,11 +1,11 @@
 #include <core/assets/asset_common.h>
-#include <core/assets/lmesh.h>
+#include <core/assets/mesh.h>
 #include <core/io/file_io.h>
 #include <toml++/toml.hpp>
 #include <cstring>
 #include <fstream>
 
-namespace lumen {
+namespace hh {
 
 AssetInfo read_asset_info(const std::filesystem::path& p_path)
 {
@@ -23,7 +23,7 @@ AssetInfo read_asset_info(const std::filesystem::path& p_path)
     return info;
 }
 
-bool read_asset_header(const std::filesystem::path& p_path, LAssetHeader& r_header)
+bool read_asset_header(const std::filesystem::path& p_path, AssetHeader& r_header)
 {
     std::ifstream f(p_path, std::ios::binary);
     if (!f) return false;
@@ -35,12 +35,12 @@ bool read_asset_header(const std::filesystem::path& p_path, LAssetHeader& r_head
 bool asset_version_supported(AssetType p_type, uint32_t p_version)
 {
     switch (p_type) {
-        case AssetType::MESH: return p_version == LMESH_VERSION;
-        case AssetType::TEXTURE: return p_version == LASSET_VERSION;
-        case AssetType::MATERIAL: return p_version == LASSET_VERSION;
-        case AssetType::ANIMATION: return p_version == LASSET_VERSION;
-        case AssetType::TERRAIN: return p_version == LASSET_VERSION;
-        case AssetType::LOCOMOTION: return p_version == LASSET_VERSION;
+        case AssetType::MESH: return p_version == MESH_VERSION;
+        case AssetType::TEXTURE: return p_version == ASSET_VERSION;
+        case AssetType::MATERIAL: return p_version == ASSET_VERSION;
+        case AssetType::ANIMATION: return p_version == ASSET_VERSION;
+        case AssetType::TERRAIN: return p_version == ASSET_VERSION;
+        case AssetType::LOCOMOTION: return p_version == ASSET_VERSION;
         default: return false;
     }
 }
@@ -48,7 +48,7 @@ bool asset_version_supported(AssetType p_type, uint32_t p_version)
 bool write_cooked_asset(const std::filesystem::path& p_path, AssetType p_type, Guid p_guid, const void* p_payload, size_t p_size)
 {
     if (p_size > COOKED_PAYLOAD_MAX) return false;
-    const LAssetHeader header{ BCON_MAGIC, LASSET_VERSION, p_guid, p_type, (uint32_t)p_size };
+    const AssetHeader header{ BCON_MAGIC, ASSET_VERSION, p_guid, p_type, (uint32_t)p_size };
     std::vector<uint8_t> bytes(sizeof(header) + p_size);
     std::memcpy(bytes.data(), &header, sizeof(header));
     if (p_size) std::memcpy(bytes.data() + sizeof(header), p_payload, p_size);
@@ -58,7 +58,7 @@ bool write_cooked_asset(const std::filesystem::path& p_path, AssetType p_type, G
     return write_file_atomic(p_path, bytes.data(), bytes.size());
 }
 
-bool read_cooked_asset(const std::filesystem::path& p_path, AssetType p_type, LAssetHeader& r_header, std::vector<uint8_t>& r_payload)
+bool read_cooked_asset(const std::filesystem::path& p_path, AssetType p_type, AssetHeader& r_header, std::vector<uint8_t>& r_payload)
 {
     std::ifstream f(p_path, std::ios::binary);
     if (!f) return false;

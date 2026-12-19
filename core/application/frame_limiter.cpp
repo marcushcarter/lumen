@@ -1,7 +1,7 @@
 #include <core/application/frame_limiter.h>
 #include <algorithm>
 
-namespace lumen {
+namespace hh {
 
 Error FrameLimiter::initialize()
 {

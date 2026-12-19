@@ -8,7 +8,7 @@
 #include <cstring>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 static uint64_t _hash_float(uint64_t p_hash, float p_value)
 {
@@ -236,7 +236,7 @@ bool PhysicsSystem::_bounds(const Scene& p_world, Entity p_entity, const Collisi
     if (!renderer) return true;
     const MeshComponent* model = p_world.try_get<MeshComponent>(p_entity);
     if (!model) return true;
-    const LMesh* mesh = renderer->geometry.get(renderer->mesh_slots.mesh_index(model->mesh));
+    const Mesh* mesh = renderer->geometry.get(renderer->mesh_slots.mesh_index(model->mesh));
     if (!mesh) return false;
     r_center = vec3(p_matrix * vec4(vec3(mesh->bounds_sphere), 1.0f));
     r_radius = mesh->bounds_sphere.w * scale;

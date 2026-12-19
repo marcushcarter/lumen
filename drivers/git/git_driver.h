@@ -8,7 +8,7 @@
 #include <thread>
 #include <vector>
 
-namespace lumen::drivers {
+namespace hh::drivers {
 
 struct GitDriver
 {

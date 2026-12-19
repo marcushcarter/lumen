@@ -31,7 +31,7 @@
 #include <sstream>
 #include <windows.h>
 
-namespace lumen {
+namespace hh {
 
 static constexpr float SCENE_CAMERA_MIN_DISTANCE = 0.05f;
 static constexpr float SCENE_CAMERA_MAX_DISTANCE = 20000.0f;
@@ -47,7 +47,7 @@ Error EditorApplication::on_init()
     viewport_view().stats = debug;
 
     win32.window_set_custom_titlebar(main_window, true);
-    win32.window_set_title(main_window, "Lumen Editor");
+    win32.window_set_title(main_window, "Hammerhead Editor");
 
     err = resources.initialize(dd);
     ERR_FAIL_COND_V(err != OK, err);
@@ -325,11 +325,11 @@ void EditorApplication::_tick_imports()
             renderer.mesh_slots.load(c.dst);
         }
         if (c.keep_loaded) continue;
-        LAssetHeader ah{};
+        AssetHeader ah{};
         if (!read_asset_header(c.content_bin, ah)) continue;
         switch (ah.type) {
             case AssetType::TEXTURE:
-                if (const LTexture* old = renderer.textures.get(c.guid)) imgui.texture_cache.retire(old->image.image_view, renderer.frame_number, renderer.frame_count);
+                if (const Texture* old = renderer.textures.get(c.guid)) imgui.texture_cache.retire(old->image.image_view, renderer.frame_number, renderer.frame_count);
                 renderer.textures.unload(c.guid);
                 renderer.textures.load(c.guid, c.content_bin);
                 if (c.guid == project.settings.window_icon) IconCooker::cook_icon(project);
@@ -402,7 +402,7 @@ bool EditorApplication::_confirm_cancel_imports(const wchar_t* p_action)
     if (count > 0) {
         const std::wstring heading = count == 1 ? L"1 item is still importing" : std::to_wstring(count) + L" items are still importing";
         const std::wstring body = std::wstring(p_action) + L" will cancel every import in progress.";
-        if (!drivers::Win32Dialogs::ask(L"Lumen Editor", heading.c_str(), body.c_str(), L"Cancel Imports", L"Keep Importing")) return false;
+        if (!drivers::Win32Dialogs::ask(L"Hammerhead Editor", heading.c_str(), body.c_str(), L"Cancel Imports", L"Keep Importing")) return false;
         imports.cancel_all();
     }
     imports.wait_all();
@@ -777,7 +777,7 @@ void EditorApplication::_draw_titlebar()
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ui.color.topbar);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
-    const bool titlebar_open = ImGui::BeginViewportSideBar("##LumenTitlebar", ImGui::GetMainViewport(), ImGuiDir_Up, H, flags);
+    const bool titlebar_open = ImGui::BeginViewportSideBar("##Titlebar", ImGui::GetMainViewport(), ImGuiDir_Up, H, flags);
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
     if (titlebar_open) {
@@ -814,7 +814,7 @@ void EditorApplication::_draw_titlebar()
 void EditorApplication::_titlebar_title(const TitlebarLayout& p_layout, float p_menus_end, float p_right)
 {
     const UiStyle& ui = ui_style();
-    std::string title = "Lumen Editor";
+    std::string title = "Hammerhead Editor";
     if (project.loaded()) {
         const std::string doc = workspace.document_name();
         title = doc.empty() ? project.name : doc;

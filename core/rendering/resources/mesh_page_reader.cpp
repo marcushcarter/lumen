@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <thread>
 
-namespace lumen {
+namespace hh {
 
 static HANDLE _open_shared(const std::filesystem::path& p_path)
 {
@@ -82,7 +82,7 @@ void MeshPageReader::drain(std::vector<Result>& r_out)
 void MeshPageReader::_gather(std::vector<Request>& r_batch)
 {
     const Request& first = r_batch.front();
-    const LMeshData& tables = *first.source->tables;
+    const MeshData& tables = *first.source->tables;
     uint64_t start = tables.pages[first.page].offset;
     uint64_t end = start + tables.pages[first.page].size;
     bool grew = true;
@@ -91,7 +91,7 @@ void MeshPageReader::_gather(std::vector<Request>& r_batch)
         uint32_t scanned = 0;
         for (auto it = pending.begin(); it != pending.end() && scanned < COALESCE_SCAN && r_batch.size() < COALESCE_MAX_PAGES; scanned++) {
             if (it->source != first.source) { ++it; continue; }
-            const LMeshPage& info = tables.pages[it->page];
+            const MeshPage& info = tables.pages[it->page];
             const bool after = info.offset == end;
             const bool before = info.offset + info.size == start;
             if ((!after && !before) || (end - start) + info.size > COALESCE_MAX_BYTES) { ++it; continue; }
@@ -133,7 +133,7 @@ void MeshPageReader::_run()
         const Source& src = *source;
         uint64_t start = UINT64_MAX, end = 0;
         for (const Request& r : batch) {
-            const LMeshPage& info = src.tables->pages[r.page];
+            const MeshPage& info = src.tables->pages[r.page];
             start = std::min(start, info.offset);
             end = std::max(end, info.offset + info.size);
         }
@@ -161,10 +161,10 @@ void MeshPageReader::_run()
             res.bytes = r.bytes;
             res.error = read_error;
             if (res.error) continue;
-            const LMeshPage& info = src.tables->pages[r.page];
-            res.error = lmesh_decode_page(blob.data() + (info.offset - start), info.size, info, src.flags, res.data);
-            if (!res.error) res.error = lmesh_validate_page(*src.tables, r.page, res.data);
-            if (!res.error) lmesh_pack_page(*src.tables, r.page, res.data, res.packed);
+            const MeshPage& info = src.tables->pages[r.page];
+            res.error = mesh_decode_page(blob.data() + (info.offset - start), info.size, info, src.flags, res.data);
+            if (!res.error) res.error = mesh_validate_page(*src.tables, r.page, res.data);
+            if (!res.error) mesh_pack_page(*src.tables, r.page, res.data, res.packed);
         }
 
         std::lock_guard<std::mutex> lock(mutex);

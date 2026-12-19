@@ -1,9 +1,9 @@
 #pragma once
-#include <core/assets/lanim.h>
-#include <core/assets/lskeleton.h>
+#include <core/assets/anim.h>
+#include <core/assets/mesh.h>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct ClipPlayer
 {
@@ -33,15 +33,15 @@ struct ClipRetarget
 
 struct BoundClip
 {
-    const LAnimation* clip = nullptr;
+    const Animation* clip = nullptr;
     const std::vector<int32_t>* map = nullptr;
     const ClipRetarget* retarget = nullptr;
 
     bool valid() const { return clip && map; }
 };
 
-void clip_track_map(const LSkeleton& p_skeleton, const LAnimation& p_clip, std::vector<int32_t>& r_map);
-void clip_retarget(const LSkeleton& p_source, const LSkeleton& p_target, const std::vector<int32_t>& p_map, ClipRetarget& r_retarget);
+void clip_track_map(const Skeleton& p_skeleton, const Animation& p_clip, std::vector<int32_t>& r_map);
+void clip_retarget(const Skeleton& p_source, const Skeleton& p_target, const std::vector<int32_t>& p_map, ClipRetarget& r_retarget);
 void clip_sample(const BoundClip& p_clip, float p_time, JointTransform* r_local);
 
 }

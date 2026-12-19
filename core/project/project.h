@@ -6,7 +6,7 @@
 #include <string>
 #include <string_view>
 
-namespace lumen {
+namespace hh {
 
 struct Project
 {

@@ -23,7 +23,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 static mat4 _to_glm(const aiMatrix4x4& m)
 {
@@ -74,7 +74,7 @@ static quat _rotation_at(const aiQuatKey* p_keys, uint32_t p_count, double p_tim
     return normalize(slerp(quat(a.w, a.x, a.y, a.z), quat(b.w, b.x, b.y, b.z), t));
 }
 
-bool AnimationCooker::build(const aiScene* p_scene, const aiAnimation* p_anim, const MeshCooker::CookSettings& p_settings, const LSkeleton* p_skeleton, LAnimation& r_clip)
+bool AnimationCooker::build(const aiScene* p_scene, const aiAnimation* p_anim, const MeshCooker::CookSettings& p_settings, const Skeleton* p_skeleton, Animation& r_clip)
 {
     r_clip = {};
     if (!p_scene || !p_scene->mRootNode || !p_anim || p_anim->mNumChannels == 0) return false;
@@ -142,7 +142,7 @@ bool AnimationCooker::build(const aiScene* p_scene, const aiAnimation* p_anim, c
     return !r_clip.tracks.empty();
 }
 
-Guid AnimationCooker::find_skeleton(const Project& p_project, const aiAnimation* p_anim, LSkeleton& r_skeleton)
+Guid AnimationCooker::find_skeleton(const Project& p_project, const aiAnimation* p_anim, Skeleton& r_skeleton)
 {
     std::unordered_set<std::string> channels;
     for (uint32_t c = 0; c < p_anim->mNumChannels; c++) channels.insert(p_anim->mChannels[c]->mNodeName.C_Str());
@@ -154,7 +154,7 @@ Guid AnimationCooker::find_skeleton(const Project& p_project, const aiAnimation*
         if (it->path().extension() != ".lmesh") continue;
         const AssetInfo info = read_asset_info(it->path());
         if (!info.valid() || info.type != AssetType::MESH) continue;
-        LSkeleton skeleton;
+        Skeleton skeleton;
         if (skeleton.load_cooked(p_project.content_path(info.guid)) != Error::OK) continue;
         uint32_t overlap = 0;
         for (const std::string& n : skeleton.names) overlap += channels.contains(n) ? 1u : 0u;
@@ -265,7 +265,7 @@ void AnimationCooker::read_source_curves(const std::filesystem::path& p_source, 
     ufbx_free_scene(scene);
 }
 
-void AnimationCooker::read_authored(const toml::table& p_section, LAnimation& r_clip)
+void AnimationCooker::read_authored(const toml::table& p_section, Animation& r_clip)
 {
     r_clip.events.clear();
     r_clip.curves.clear();
@@ -282,7 +282,7 @@ void AnimationCooker::read_authored(const toml::table& p_section, LAnimation& r_
     _read_curves(p_section["curves"].as_array(), r_clip.curves);
 }
 
-void AnimationCooker::read_authored(const std::filesystem::path& p_lanim, LAnimation& r_clip)
+void AnimationCooker::read_authored(const std::filesystem::path& p_lanim, Animation& r_clip)
 {
     toml::table tbl;
     try { tbl = toml::parse_file(p_lanim.string()); }
@@ -290,7 +290,7 @@ void AnimationCooker::read_authored(const std::filesystem::path& p_lanim, LAnima
     if (const toml::table* section = tbl[asset_type_section(AssetType::ANIMATION)].as_table()) read_authored(*section, r_clip);
 }
 
-void AnimationCooker::write_authored(toml::table& r_section, const LAnimation& p_clip)
+void AnimationCooker::write_authored(toml::table& r_section, const Animation& p_clip)
 {
     r_section.erase("events");
     r_section.erase("curves");
@@ -308,10 +308,10 @@ std::string AnimationCooker::asset_name(const std::filesystem::path& p_lanim)
     return std::string(stem.begin(), stem.end());
 }
 
-Error AnimationCooker::cook(const Job& p_job, const LAnimation& p_clip)
+Error AnimationCooker::cook(const Job& p_job, const Animation& p_clip)
 {
     using enum Error;
-    LAnimation cooked = p_clip;
+    Animation cooked = p_clip;
     merge_curves(cooked.curves, p_job.source_curves);
     if (cooked.save_cooked(p_job.content_bin) != OK) {
         log_write("AnimationCooker: failed to write '%s'.", p_job.content_bin.string().c_str());
@@ -320,7 +320,7 @@ Error AnimationCooker::cook(const Job& p_job, const LAnimation& p_clip)
 
     toml::table tbl {
         { "asset", toml::table{
-            { "version", static_cast<int64_t>(LASSET_VERSION) },
+            { "version", static_cast<int64_t>(ASSET_VERSION) },
             { "guid", p_clip.guid.to_string() },
             { "type", static_cast<int64_t>(AssetType::ANIMATION) } }},
         { "import", toml::table{
@@ -369,7 +369,7 @@ bool AnimationCooker::load_record(const std::filesystem::path& p_lanim, Record& 
     r_record.settings.translation = _read_vec3(rec["translation"], r_record.settings.translation);
     r_record.settings.rotation = _read_vec3(rec["rotation"], r_record.settings.rotation);
     r_record.settings.scale = (float)rec["scale"].value_or((double)r_record.settings.scale);
-    LAnimation authored;
+    Animation authored;
     if (const toml::table* section = anim.as_table()) read_authored(*section, authored);
     r_record.events = std::move(authored.events);
     r_record.curves = std::move(authored.curves);
@@ -405,12 +405,12 @@ static Error _reimport_clip(const Project& p_project, const AnimationCooker::Rec
         return FAILED;
     }
 
-    LSkeleton skeleton;
+    Skeleton skeleton;
     Guid skeleton_guid;
     if (p_record.skeleton.valid() && skeleton.load_cooked(p_project.content_path(p_record.skeleton)) == OK) skeleton_guid = p_record.skeleton;
     else skeleton_guid = AnimationCooker::find_skeleton(p_project, anim, skeleton);
 
-    LAnimation clip;
+    Animation clip;
     if (!AnimationCooker::build(scene, anim, p_record.settings, skeleton_guid.valid() ? &skeleton : nullptr, clip)) {
         log_write("AnimationCooker: animation '%s' has no usable tracks.", anim->mName.C_Str());
         return FAILED;

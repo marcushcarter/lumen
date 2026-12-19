@@ -4,7 +4,7 @@
 #include <imgui.h>
 #include <memory>
 
-namespace lumen {
+namespace hh {
 
 struct ToolPanel : Panel
 {

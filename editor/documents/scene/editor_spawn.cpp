@@ -3,20 +3,20 @@
 #include <editor/application/editor_context.h>
 #include <core/scene/components.h>
 #include <core/rendering/renderer.h>
-#include <core/assets/lmesh.h>
+#include <core/assets/mesh.h>
 #include <core/project/project.h>
 #include <editor/assets/asset_registry.h>
 #include <IconsFontAwesome6.h>
 #include <imgui.h>
 #include <cstdio>
 
-namespace lumen {
+namespace hh {
 
 static bool _mesh_skinned(EditorContext& ctx, Guid p_mesh)
 {
     if (!ctx.project || !p_mesh.valid()) return false;
-    LMeshRig rig;
-    return lmesh_read_rig(ctx.project->content_path(p_mesh), rig);
+    MeshRig rig;
+    return mesh_read_rig(ctx.project->content_path(p_mesh), rig);
 }
 
 Entity editor_spawn(EditorContext& ctx, SpawnType p_type, Entity p_parent, Guid p_mesh, const vec3* p_position)

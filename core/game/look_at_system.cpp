@@ -8,7 +8,7 @@
 #include <cmath>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 static const vec3 LOOK_UP(0.0f, 1.0f, 0.0f);
 
@@ -63,7 +63,7 @@ void LookAtSystem::_gather(const Scene& p_world)
     });
 }
 
-void LookAtSystem::_rig(Looker& r_looker, const LSkeleton& p_skeleton, const CameraComponent* p_camera)
+void LookAtSystem::_rig(Looker& r_looker, const Skeleton& p_skeleton, const CameraComponent* p_camera)
 {
     int32_t neck = SKELETON_NO_JOINT;
     for (uint32_t i = 0; i < p_skeleton.joint_count(); ++i) {
@@ -78,7 +78,7 @@ void LookAtSystem::_rig(Looker& r_looker, const LSkeleton& p_skeleton, const Cam
     if (r_looker.head != SKELETON_NO_JOINT) r_looker.chain.push_back(r_looker.head);
 }
 
-void LookAtSystem::_look(const Scene& p_world, Entity p_entity, Looker& r_looker, const LookAtComponent& p_look, const LSkeleton& p_skeleton, PoseComponent& r_pose, float p_dt)
+void LookAtSystem::_look(const Scene& p_world, Entity p_entity, Looker& r_looker, const LookAtComponent& p_look, const Skeleton& p_skeleton, PoseComponent& r_pose, float p_dt)
 {
     const MovementComponent* move = p_world.try_get<MovementComponent>(p_entity);
     const CameraComponent* cam = p_world.try_get<CameraComponent>(p_entity);

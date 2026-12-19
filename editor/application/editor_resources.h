@@ -3,7 +3,7 @@
 #include <core/base/error.h>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 struct EditorResources
 {

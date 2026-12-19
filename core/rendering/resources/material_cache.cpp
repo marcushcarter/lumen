@@ -1,7 +1,7 @@
 #include <core/rendering/resources/material_cache.h>
 #include <core/rendering/resources/texture_cache.h>
 
-namespace lumen {
+namespace hh {
 
 using Buffer = drivers::DeviceDriverVulkan::Buffer;
 
@@ -48,7 +48,7 @@ void MaterialCache::begin_frame(uint64_t p_frame_number)
 Error MaterialCache::load(const std::filesystem::path& p_path)
 {
     using enum Error;
-    LMaterial m;
+    Material m;
     if (m.load(p_path) != OK) return FAILED;
     return set(m);
 }
@@ -64,10 +64,10 @@ void MaterialCache::unload(Guid p_guid)
     content_version++;
 }
 
-Error MaterialCache::set(const LMaterial& p_material)
+Error MaterialCache::set(const Material& p_material)
 {
     using enum Error;
-    const LMaterial& m = p_material;
+    const Material& m = p_material;
     if (!m.guid.valid()) return FAILED;
 
     auto it = by_guid.find(m.guid);
@@ -103,9 +103,9 @@ void MaterialCache::clear()
     content_version++;
 }
 
-GPUMaterial MaterialCache::_build(const LMaterial& p_material, const TextureCache& p_textures)
+GPUMaterial MaterialCache::_build(const Material& p_material, const TextureCache& p_textures)
 {
-    const LMaterial& m = p_material;
+    const Material& m = p_material;
     const auto tex = [&](Guid p_guid) { return p_guid.valid() ? p_textures.bindless_of(p_guid) : TEXTURE_NONE; };
     const auto color = [](const vec3& p_c) { return instance_tint(vec4(p_c, 1.0f)); };
 
@@ -145,7 +145,7 @@ GPUMaterial MaterialCache::_build(const LMaterial& p_material, const TextureCach
     return g;
 }
 
-uint8_t MaterialCache::_bin(const LMaterial& p_material)
+uint8_t MaterialCache::_bin(const Material& p_material)
 {
     const bool masked = p_material.alpha_mode == AlphaMode::MASKED && p_material.mask_texture.valid();
     return (uint8_t)((masked ? RASTER_BIN_MASKED : 0u) | (p_material.two_sided ? RASTER_BIN_TWO_SIDED : 0u));

@@ -5,13 +5,13 @@
 #include <string>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct Project;
 
 struct ProjectExporter
 {
-    static constexpr const wchar_t* RUNTIME_RESOURCE = L"LUMEN_RUNTIME";
+    static constexpr const wchar_t* RUNTIME_RESOURCE = L"APP_RUNTIME";
     static constexpr uint32_t ICON_GROUP_ID = 1;
     static constexpr uint32_t ICON_UPDATE_ATTEMPTS = 3;
     static constexpr uint32_t ICON_RETRY_MS = 100;

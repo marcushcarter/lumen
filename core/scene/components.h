@@ -1,12 +1,12 @@
 #pragma once
 #include <core/assets/guid.h>
-#include <core/assets/lskeleton.h>
+#include <core/assets/mesh.h>
 #include <core/physics/physics_types.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 using namespace glm;
 

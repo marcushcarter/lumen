@@ -30,7 +30,7 @@
 #include <cmath>
 #include <iterator>
 
-namespace lumen {
+namespace hh {
 
 static constexpr const char* VIEW_OVERLAY_NAMES[] = { "None", "Collision", "Bones", "Debug Lines" };
 static_assert(std::size(VIEW_OVERLAY_NAMES) == (size_t)ViewOverlay::COUNT);

@@ -1,6 +1,5 @@
 #include <editor/assets/builtin_shapes.h>
 #include <editor/assets/import/mesh_cooker.h>
-#include <editor/assets/import/collision_cooker.h>
 #include <core/assets/asset_common.h>
 #include <core/project/project.h>
 #include <core/rendering/renderer.h>
@@ -16,7 +15,7 @@
 #include <sstream>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 static constexpr uint64_t BUILTIN_VERSION = 2;
 static constexpr uint64_t BUILTIN_MESH_BASE = 0x4C554D454E4D0000ull + (BUILTIN_VERSION << 8);
@@ -328,7 +327,7 @@ static std::string _obj(const ShapeMesh& p_mesh)
 
 static bool _cooked(const std::filesystem::path& p_bin, Guid p_guid)
 {
-    LAssetHeader ah{};
+    AssetHeader ah{};
     return read_asset_header(p_bin, ah) && ah.type == AssetType::MESH && ah.guid == p_guid;
 }
 
@@ -350,7 +349,7 @@ static bool _cook(BuiltinMesh p_kind, const ShapeMesh& p_shape, const std::files
     job.settings.load_skeleton = false;
     if (builtin_hull(p_kind)) {
         job.settings.collision.type = CollisionType::HULL;
-        LCollision collision;
+        Collision collision;
         if (!CollisionCooker::build(scene, job.settings.collision, mat4(1.0f), collision)) {
             log_write("Builtin: couldn't build the %s collision hull.", name);
             return false;

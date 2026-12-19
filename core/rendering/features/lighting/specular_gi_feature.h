@@ -3,7 +3,7 @@
 #include <core/rendering/features/lighting/gi_common.h>
 #include <drivers/vulkan/device_driver_vulkan.h>
 
-namespace lumen {
+namespace hh {
 
 struct DiffuseGIFeature;
 

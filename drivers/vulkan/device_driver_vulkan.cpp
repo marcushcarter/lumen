@@ -12,7 +12,7 @@
 #include <cstring>
 #include <string_view>
 
-namespace lumen::drivers {
+namespace hh::drivers {
 
 /***************/
 /**** SETUP ****/
@@ -49,7 +49,7 @@ Error DeviceDriverVulkan::_initialize_device_extensions()
     _register_requested_device_extension(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME, false);
     _register_requested_device_extension(VK_NV_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME, false);
 
-#ifdef LUMEN_EDITOR
+#ifdef APP_EDITOR
     _register_requested_device_extension(VK_EXT_DEBUG_MARKER_EXTENSION_NAME, false);
     _register_requested_device_extension(VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME, false);
     _register_requested_device_extension(VK_EXT_DEVICE_MEMORY_REPORT_EXTENSION_NAME, false);

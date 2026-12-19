@@ -3,16 +3,16 @@
 #include <core/base/error.h>
 #include <filesystem>
 
-namespace lumen {
+namespace hh {
 
-struct LScene
+struct SceneAsset
 {
     Guid guid;
 
     Error load(const std::filesystem::path& p_path);
     Error save(const std::filesystem::path& p_path) const;
 
-    bool operator==(const LScene&) const = default;
+    bool operator==(const SceneAsset&) const = default;
 };
 
 }

@@ -5,8 +5,8 @@
 #include <editor/assets/import/splash_cooker.h>
 #include <editor/documents/document_manager.h>
 #include <editor/documents/scene/scene_document.h>
-#include <core/assets/lanim.h>
-#include <core/assets/lmesh.h>
+#include <core/assets/anim.h>
+#include <core/assets/mesh.h>
 #include <core/io/file_io.h>
 #include <core/io/path.h>
 #include <core/project/project.h>
@@ -19,7 +19,7 @@
 #include <sstream>
 #include <string_view>
 
-namespace lumen {
+namespace hh {
 
 static uint32_t _walk(toml::node& r_node, const std::string& p_from, const std::string* p_to)
 {
@@ -161,8 +161,8 @@ std::vector<std::string> replace_reference_warnings(EditorContext& ctx, Guid p_f
             if (_record_guid(a, AssetType::ANIMATION, "skeleton") != _record_guid(b, AssetType::ANIMATION, "skeleton")) warnings.push_back("The replacement animation uses a different skeleton.");
             break;
         case AssetType::MESH: {
-            LMeshStats sa, sb;
-            if (ctx.project && lmesh_read_stats(ctx.project->content_path(p_from), sa) && lmesh_read_stats(ctx.project->content_path(p_to), sb) && sa.slots != sb.slots) {
+            MeshStats sa, sb;
+            if (ctx.project && mesh_read_stats(ctx.project->content_path(p_from), sa) && mesh_read_stats(ctx.project->content_path(p_to), sb) && sa.slots != sb.slots) {
                 warnings.push_back("The replacement mesh has " + std::to_string(sb.slots) + " material slots instead of " + std::to_string(sa.slots) + ".");
             }
             break;
@@ -184,7 +184,7 @@ bool confirm_reference_tabs(EditorContext& ctx, const std::vector<AssetReference
             if (r.kind != AssetReference::Kind::ASSET || r.path != *path) continue;
             const std::string_view name = t->title();
             const std::wstring heading = L"'" + drivers::WindowDriverWin32::utf8_to_wide(name) + L"' has unsaved changes";
-            if (!drivers::Win32Dialogs::ask(L"Lumen Editor", heading.c_str(), L"Replacing references reloads it from disk and discards those changes.", L"Replace", L"Cancel")) return false;
+            if (!drivers::Win32Dialogs::ask(L"Hammerhead Editor", heading.c_str(), L"Replacing references reloads it from disk and discards those changes.", L"Replace", L"Cancel")) return false;
             break;
         }
     }
@@ -196,7 +196,7 @@ static void _update_binary(EditorContext& ctx, const AssetReference& p_ref, cons
     if (!ctx.project) return;
     const std::filesystem::path bin = ctx.project->content_path(p_ref.guid);
     if (p_ref.type == AssetType::ANIMATION && _record_guid(p_table, AssetType::ANIMATION, "skeleton") == p_to) {
-        LAnimation clip;
+        Animation clip;
         if (clip.load_cooked(bin) == Error::OK) {
             clip.skeleton = p_to;
             if (clip.save_cooked(bin) != Error::OK) log_write("References: couldn't update the skeleton inside '%s'.", p_ref.path.filename().string().c_str());

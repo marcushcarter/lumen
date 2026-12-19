@@ -9,7 +9,7 @@
 #include <string_view>
 #include <system_error>
 
-namespace lumen::drivers {
+namespace hh::drivers {
 
 static std::wstring _widen(const std::string& p_s)
 {
@@ -259,7 +259,7 @@ bool GitDriver::remote_set(const std::string& p_url)
         _trim(heads);
         std::string head;
         if (!heads.empty() && _run({ { "rev-parse", "HEAD" }, {} }, head)) {
-            const std::string probe = "refs/lumen-probe/";
+            const std::string probe = "refs/hammerhead-probe/";
             if (!_exec({ { { "fetch", "--no-tags", url, "+refs/heads/*:" + probe + "*" }, {} } })) return false;
             std::string probe_refs;
             _run({ { "for-each-ref", "--format=%(refname)%1f%(objectname)", probe }, {} }, probe_refs);

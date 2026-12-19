@@ -1,7 +1,7 @@
 #pragma once
 #include <core/rendering/render_graph.h>
 
-namespace lumen {
+namespace hh {
 
 inline const char* editor_overlay_target(RenderGraph& r_graph)
 {

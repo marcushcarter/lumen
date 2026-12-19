@@ -1,6 +1,6 @@
 #pragma once
 #include <core/animation/clip_player.h>
-#include <core/assets/lanim.h>
+#include <core/assets/anim.h>
 #include <editor/assets/rig_preview.h>
 #include <editor/documents/asset_document.h>
 #include <editor/ui/ui_style.h>
@@ -8,7 +8,7 @@
 #include <filesystem>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct DebugDraw;
 
@@ -27,7 +27,7 @@ struct AnimationDocument : AssetDocument
     static constexpr const char* ICON = ICON_FA_PERSON_RUNNING;
     static constexpr double CLIP_POLL_S = 1.0;
 
-    LAnimation clip;
+    Animation clip;
     ClipPlayer player;
     RigPreview rig_preview;
     static constexpr float FOLLOW_RATE = 8.0f;

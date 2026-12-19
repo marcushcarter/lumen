@@ -1,6 +1,6 @@
-#include <core/assets/ltexture.h>
+#include <core/assets/texture.h>
 
-namespace lumen {
+namespace hh {
 
 const char* texture_usage_name(TextureUsage p_usage)
 {

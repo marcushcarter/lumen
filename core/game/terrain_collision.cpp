@@ -5,9 +5,9 @@
 #include <fstream>
 #include <thread>
 
-namespace lumen {
+namespace hh {
 
-static constexpr uint32_t CORE_SAMPLES = LTERRAIN_TILE_QUADS + 1;
+static constexpr uint32_t CORE_SAMPLES = TERRAIN_TILE_QUADS + 1;
 
 struct TileBuildInfo
 {
@@ -23,7 +23,7 @@ struct TileBuildInfo
 
 static void _build_tile(const TileBuildInfo& p_info, const std::filesystem::path& p_path, uint64_t p_offset, PhysicsHeightField& r_field)
 {
-    const uint32_t row = lterrain_lod_samples(0);
+    const uint32_t row = terrain_lod_samples(0);
     std::vector<uint16_t> raw((size_t)row * row);
     std::ifstream in(p_path, std::ios::binary);
     if (!in) return;
@@ -32,12 +32,12 @@ static void _build_tile(const TileBuildInfo& p_info, const std::filesystem::path
     if (!in) return;
 
     std::vector<float> heights((size_t)CORE_SAMPLES * CORE_SAMPLES);
-    const uint32_t gx0 = p_info.tile_x * LTERRAIN_TILE_QUADS;
-    const uint32_t gy0 = p_info.tile_y * LTERRAIN_TILE_QUADS;
+    const uint32_t gx0 = p_info.tile_x * TERRAIN_TILE_QUADS;
+    const uint32_t gy0 = p_info.tile_y * TERRAIN_TILE_QUADS;
     for (uint32_t y = 0; y < CORE_SAMPLES; y++) {
         for (uint32_t x = 0; x < CORE_SAMPLES; x++) {
             const bool inside = gx0 + x < p_info.samples_x && gy0 + y < p_info.samples_y;
-            const uint16_t v = raw[(size_t)(y + LTERRAIN_APRON) * row + x + LTERRAIN_APRON];
+            const uint16_t v = raw[(size_t)(y + TERRAIN_APRON) * row + x + TERRAIN_APRON];
             heights[(size_t)y * CORE_SAMPLES + x] = inside ? p_info.height_min + (float)v * p_info.height_scale : PhysicsWorld::HEIGHT_FIELD_HOLE;
         }
     }
@@ -47,7 +47,7 @@ static void _build_tile(const TileBuildInfo& p_info, const std::filesystem::path
 
 static TileBuildInfo _build_info(const TerrainSource& p_source, uint32_t p_tile)
 {
-    const LTerrainPayloadHeader& h = p_source.header;
+    const TerrainPayloadHeader& h = p_source.header;
     return { p_tile % h.tiles_x, p_tile / h.tiles_x, h.samples_x, h.samples_y, p_source.origin(), h.spacing, h.height_min, p_source.height_scale() };
 }
 
@@ -70,9 +70,9 @@ void TerrainCollision::clear(PhysicsWorld& r_physics)
 
 void TerrainCollision::_tile_box(uint32_t p_tile, vec2& r_min, vec2& r_max) const
 {
-    const LTerrainPayloadHeader& h = source.header;
+    const TerrainPayloadHeader& h = source.header;
     const vec3 origin = source.origin();
-    const float size = (float)LTERRAIN_TILE_QUADS * h.spacing;
+    const float size = (float)TERRAIN_TILE_QUADS * h.spacing;
     r_min = vec2(origin.x, origin.z) + vec2((float)(p_tile % h.tiles_x), (float)(p_tile / h.tiles_x)) * size;
     r_max = r_min + vec2(size);
 }

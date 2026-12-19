@@ -14,7 +14,7 @@
 #include <core/scene/camera.h>
 #include <core/base/error.h>
 
-namespace lumen {
+namespace hh {
 
 struct Scene;
 

@@ -1,16 +1,16 @@
 #pragma once
 #include <core/assets/guid.h>
-#include <core/assets/lskeleton.h>
+#include <core/assets/mesh.h>
 #include <filesystem>
 #include <unordered_map>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct SkeletonCache
 {
     struct Entry {
-        LSkeleton skeleton;
+        Skeleton skeleton;
         std::vector<mat4> rest_global;
     };
 

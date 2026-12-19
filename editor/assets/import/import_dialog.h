@@ -6,7 +6,7 @@
 #include <filesystem>
 #include <deque>
 
-namespace lumen {
+namespace hh {
 
 struct EditorContext;
 

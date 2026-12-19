@@ -1,11 +1,11 @@
 #include <core/physics/collision_preview.h>
 #include <glm/gtc/constants.hpp>
 #include <cmath>
-#include <core/assets/lmesh.h>
+#include <core/assets/mesh.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 
-namespace lumen {
+namespace hh {
 
 const CollisionMeshCache::Entry* CollisionMeshCache::get(Guid p_mesh, const std::filesystem::path& p_bin)
 {
@@ -26,7 +26,7 @@ const CollisionMeshCache::Entry* CollisionMeshCache::get(Guid p_mesh, const std:
     e.time = t;
     e.edges_built = false;
     std::vector<uint8_t> payload;
-    e.loaded = lmesh_read_collision(p_bin, payload) && e.data.from_payload(payload.data(), payload.size()) == Error::OK;
+    e.loaded = mesh_read_collision(p_bin, payload) && e.data.from_payload(payload.data(), payload.size()) == Error::OK;
     return e.loaded ? &e : nullptr;
 }
 
@@ -50,9 +50,9 @@ static float _max_scale(const mat4& p_m)
     return std::max(length(vec3(p_m[0])), std::max(length(vec3(p_m[1])), length(vec3(p_m[2]))));
 }
 
-void debug_draw_lcollision(DebugDraw& r_draw, const mat4& p_transform, const LCollision& p_collision, const DebugDraw::Style& p_style)
+void debug_draw_collision(DebugDraw& r_draw, const mat4& p_transform, const Collision& p_collision, const DebugDraw::Style& p_style)
 {
-    const LCollision& c = p_collision;
+    const Collision& c = p_collision;
     const float scale = _max_scale(p_transform);
     switch (c.type) {
         case CollisionType::BOX:
@@ -67,7 +67,7 @@ void debug_draw_lcollision(DebugDraw& r_draw, const mat4& p_transform, const LCo
             return;
         }
         case CollisionType::SHAPES:
-            for (const LCollisionShape& shape : c.shapes) debug_draw_lcollision_shape(r_draw, p_transform, shape, p_style);
+            for (const CollisionShape& shape : c.shapes) debug_draw_collision_shape(r_draw, p_transform, shape, p_style);
             return;
         default:
             return;
@@ -87,7 +87,7 @@ PhysicsShape physics_shape(const CollisionShapeEntry& p_shape)
     }
 }
 
-PhysicsShape physics_shape(const LCollisionShape& p_shape)
+PhysicsShape physics_shape(const CollisionShape& p_shape)
 {
     const vec3 half(p_shape.half_extents);
     switch (p_shape.kind()) {
@@ -161,7 +161,7 @@ void debug_draw_physics_shape(DebugDraw& r_draw, const mat4& p_transform, const 
     }
 }
 
-void debug_draw_lcollision_shape(DebugDraw& r_draw, const mat4& p_transform, const LCollisionShape& p_shape, const DebugDraw::Style& p_style)
+void debug_draw_collision_shape(DebugDraw& r_draw, const mat4& p_transform, const CollisionShape& p_shape, const DebugDraw::Style& p_style)
 {
     debug_draw_physics_shape(r_draw, p_transform * translate(mat4(1.0f), vec3(p_shape.center)) * mat4_cast(p_shape.orientation()), physics_shape(p_shape), p_style);
 }

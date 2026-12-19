@@ -2,7 +2,7 @@
 #include <imgui.h>
 #include <algorithm>
 
-namespace lumen {
+namespace hh {
 
 static constexpr int SLIDER_MIN = 0;
 static constexpr int SLIDER_MAX = 100;

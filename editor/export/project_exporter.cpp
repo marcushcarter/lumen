@@ -15,7 +15,7 @@
 #include <windows.h>
 #include <shlobj.h>
 
-namespace lumen {
+namespace hh {
 
 static_assert(sizeof(ProjectExporter::IcoHeader) == 6);
 static_assert(sizeof(ProjectExporter::IcoEntry) == 16);

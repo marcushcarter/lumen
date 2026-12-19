@@ -1,8 +1,8 @@
 #pragma once
 #include <core/animation/clip_player.h>
 #include <core/animation/two_bone_ik.h>
-#include <core/assets/lanim.h>
-#include <core/assets/llocomotion.h>
+#include <core/assets/anim.h>
+#include <core/assets/locomotion.h>
 #include <core/game/game_session.h>
 #include <core/scene/components.h>
 #include <core/scene/relevance.h>
@@ -13,7 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct Renderer;
 struct Project;
@@ -99,7 +99,7 @@ struct LocomotionSystem : GameSystem
     enum class State : uint8_t { IDLE, MOVE, TURN, ROTATE, TRANSITION, ROLL, AIR, MANTLE };
 
     struct Clip {
-        LAnimation anim;
+        Animation anim;
         bool loaded = false;
         float cycle_offset = 0.0f;
         std::unordered_map<Guid, std::vector<vec3>> paths;
@@ -114,7 +114,7 @@ struct LocomotionSystem : GameSystem
     };
 
     struct Set {
-        LLocomotionSet data;
+        LocomotionSet data;
         bool loaded = false;
         std::filesystem::file_time_type time{};
         double poll = -1.0e9;
@@ -210,14 +210,14 @@ struct LocomotionSystem : GameSystem
 
     std::unordered_map<Guid, Clip> clips;
     std::unordered_map<Guid, Set> sets;
-    std::unordered_map<Guid, LSkeleton> authored;
+    std::unordered_map<Guid, Skeleton> authored;
     std::unordered_map<uint64_t, Binding> bindings;
     std::unordered_map<uint64_t, Character> characters;
     struct Work {
         Entity entity;
         Character* character = nullptr;
         Set* set = nullptr;
-        const LSkeleton* skeleton = nullptr;
+        const Skeleton* skeleton = nullptr;
         Guid skeleton_guid;
         MovementComponent* move = nullptr;
         TransformComponent* transform = nullptr;
@@ -236,29 +236,29 @@ struct LocomotionSystem : GameSystem
 
     Set* _set(Guid p_guid);
     void _resolve(Set& r_set);
-    void _bind(Set& r_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid);
-    void _prepare_bindings(Set& r_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid);
+    void _bind(Set& r_set, const Skeleton& p_skeleton, Guid p_skeleton_guid);
+    void _prepare_bindings(Set& r_set, const Skeleton& p_skeleton, Guid p_skeleton_guid);
     void _write_pose(const Work& p_work);
-    const Binding* _slot_binding(const Set& p_set, LocoSlot p_slot, const LSkeleton& p_skeleton, Guid p_skeleton_guid);
+    const Binding* _slot_binding(const Set& p_set, LocoSlot p_slot, const Skeleton& p_skeleton, Guid p_skeleton_guid);
     const Clip* _clip(Guid p_guid);
-    const Binding* _binding(Guid p_clip, const Clip& p_data, const LSkeleton& p_skeleton, Guid p_skeleton_guid);
-    bool _sample(const Set& p_set, LocoSlot p_slot, const LSkeleton& p_skeleton, Guid p_skeleton_guid, float p_time, std::vector<JointTransform>& r_pose);
+    const Binding* _binding(Guid p_clip, const Clip& p_data, const Skeleton& p_skeleton, Guid p_skeleton_guid);
+    bool _sample(const Set& p_set, LocoSlot p_slot, const Skeleton& p_skeleton, Guid p_skeleton_guid, float p_time, std::vector<JointTransform>& r_pose);
     const Clip* _slot_clip(const Set& p_set, LocoSlot p_slot);
-    void _evaluate(Character& r_char, MovementComponent* p_move, TransformComponent* r_transform, const CameraComponent* p_camera, const Set& p_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid, float p_dt, bool p_pose);
+    void _evaluate(Character& r_char, MovementComponent* p_move, TransformComponent* r_transform, const CameraComponent* p_camera, const Set& p_set, const Skeleton& p_skeleton, Guid p_skeleton_guid, float p_dt, bool p_pose);
     bool _wants_pose(const Scene& p_world, Entity p_entity, Character& r_char, uint64_t p_frame) const;
-    bool _cycle(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid, const MovementComponent* p_move, float p_dt, bool p_crouch, bool p_advance, bool p_pose, std::vector<JointTransform>& r_pose);
+    bool _cycle(Character& r_char, const Set& p_set, const Skeleton& p_skeleton, Guid p_skeleton_guid, const MovementComponent* p_move, float p_dt, bool p_crouch, bool p_advance, bool p_pose, std::vector<JointTransform>& r_pose);
     static bool _one_shot(LocoSlot p_slot);
-    const std::vector<vec3>* _mantle_path(Character& r_char, const Set& p_set, LocoSlot p_slot, const LSkeleton& p_skeleton, Guid p_skeleton_guid);
-    void _dip(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, float p_amount);
-    float _match_cycle(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid, const MovementComponent* p_move, float p_speed);
-    float _foot_speed(Character& r_char, const Set& p_set, LocoSlot p_slot, const LSkeleton& p_skeleton, Guid p_skeleton_guid, float p_from, float p_to);
-    void _effort(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid);
-    vec3 _travel(const Set& p_set, LocoSlot p_slot, const LSkeleton& p_skeleton, Guid p_skeleton_guid, float p_time);
+    const std::vector<vec3>* _mantle_path(Character& r_char, const Set& p_set, LocoSlot p_slot, const Skeleton& p_skeleton, Guid p_skeleton_guid);
+    void _dip(Character& r_char, const Set& p_set, const Skeleton& p_skeleton, float p_amount);
+    float _match_cycle(Character& r_char, const Set& p_set, const Skeleton& p_skeleton, Guid p_skeleton_guid, const MovementComponent* p_move, float p_speed);
+    float _foot_speed(Character& r_char, const Set& p_set, LocoSlot p_slot, const Skeleton& p_skeleton, Guid p_skeleton_guid, float p_from, float p_to);
+    void _effort(Character& r_char, const Set& p_set, const Skeleton& p_skeleton, Guid p_skeleton_guid);
+    vec3 _travel(const Set& p_set, LocoSlot p_slot, const Skeleton& p_skeleton, Guid p_skeleton_guid, float p_time);
     void _push_root(MovementComponent* r_move, const Clip& p_clip, const vec3& p_model_delta, float p_time);
-    void _legs(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton);
-    void _stride_warp(Character& r_char, const LSkeleton& p_skeleton, std::vector<JointTransform>& r_pose, float p_stride, const vec3& p_dir);
-    void _crouch_sample(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid, LocoSlot p_slot, float p_time, bool p_normalized, std::vector<JointTransform>& r_pose);
-    void _lean(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, const MovementComponent* p_move, float p_dt, bool p_pose);
+    void _legs(Character& r_char, const Set& p_set, const Skeleton& p_skeleton);
+    void _stride_warp(Character& r_char, const Skeleton& p_skeleton, std::vector<JointTransform>& r_pose, float p_stride, const vec3& p_dir);
+    void _crouch_sample(Character& r_char, const Set& p_set, const Skeleton& p_skeleton, Guid p_skeleton_guid, LocoSlot p_slot, float p_time, bool p_normalized, std::vector<JointTransform>& r_pose);
+    void _lean(Character& r_char, const Set& p_set, const Skeleton& p_skeleton, const MovementComponent* p_move, float p_dt, bool p_pose);
     void _blend(Character& r_char, float p_dt, bool p_pose);
     void _switch(Character& r_char, State p_state, LocoSlot p_slot, const Set& p_set);
     void _clear();

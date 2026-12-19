@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 static constexpr uint32_t GI_TILE = 4;
 static constexpr uint32_t GI_DENSE_TILE = 2;

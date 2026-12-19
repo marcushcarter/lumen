@@ -1,8 +1,8 @@
 #pragma once
-#include <core/assets/lcollision.h>
+#include <core/assets/mesh.h>
 #include <editor/viewport/transform_gizmo.h>
 
-namespace lumen {
+namespace hh {
 
 inline constexpr const char* SHAPE_NAMES[] = { "Box", "Sphere", "Capsule", "Cylinder", "Tapered Cylinder", "Tapered Capsule", "Wedge" };
 static_assert(std::size(SHAPE_NAMES) == (size_t)CollisionShapeType::COUNT);

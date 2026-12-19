@@ -1,7 +1,7 @@
 #include <core/rendering/resources/skeleton_cache.h>
 #include <core/base/error.h>
 
-namespace lumen {
+namespace hh {
 
 void SkeletonCache::load_mesh(Guid p_guid, const std::filesystem::path& p_path)
 {

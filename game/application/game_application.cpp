@@ -11,7 +11,7 @@
 #include <shellapi.h>
 #include <filesystem>
 
-namespace lumen {
+namespace hh {
 
 void GameApplication::_load_world()
 {
@@ -168,7 +168,7 @@ void GameApplication::on_simulate(float p_dt)
 {
     ImGuiIO& io = ImGui::GetIO();
     const bool focused = win32.window_is_focused(main_window);
-#if LUMEN_DEV_TOOLS
+#if APP_DEV_TOOLS
     if (focused && ImGui::IsKeyPressed(MENU_KEY, false)) {
         if (!dev_menu.open) dev_menu.show();
         else dev_menu.close();

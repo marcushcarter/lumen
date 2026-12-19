@@ -1,7 +1,7 @@
 #include <core/rendering/features/lighting/atmosphere_feature.h>
 #include <core/rendering/frame_data.h>
 
-namespace lumen {
+namespace hh {
 
 static constexpr VkPipelineStageFlags2 COMPUTE = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 static constexpr VkAccessFlags2 SHADER_READ = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT;

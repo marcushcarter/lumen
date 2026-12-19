@@ -3,7 +3,7 @@
 #include <windows.h>
 #include <cstdint>
 
-namespace lumen {
+namespace hh {
 
 struct FrameStats
 {

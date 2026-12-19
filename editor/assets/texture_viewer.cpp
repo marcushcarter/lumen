@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 using Image = drivers::DeviceDriverVulkan::Image;
 

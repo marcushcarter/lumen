@@ -5,7 +5,7 @@
 #include <core/rendering/frame_data.h>
 #include <algorithm>
 
-namespace lumen {
+namespace hh {
 
 static constexpr VkAccessFlags2 CACHE_ACCESS = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
 

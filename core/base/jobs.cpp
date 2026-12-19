@@ -5,7 +5,7 @@
 #include <cstdlib>
 #include <cwchar>
 
-namespace lumen {
+namespace hh {
 
 void SpinLock::lock()
 {

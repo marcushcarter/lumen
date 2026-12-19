@@ -8,7 +8,7 @@
 #include <filesystem>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 struct AssetDocument : EditorDocument
 {

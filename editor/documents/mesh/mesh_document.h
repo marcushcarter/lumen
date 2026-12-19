@@ -1,7 +1,6 @@
 #pragma once
-#include <core/assets/lmesh.h>
-#include <core/assets/lcollision.h>
-#include <editor/assets/import/collision_cooker.h>
+#include <core/assets/mesh.h>
+#include <editor/assets/import/mesh_cooker.h>
 #include <editor/assets/rig_preview.h>
 #include <editor/documents/asset_document.h>
 #include <editor/ui/ui_style.h>
@@ -9,7 +8,7 @@
 #include <filesystem>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct MeshDocument : AssetDocument
 {
@@ -17,14 +16,14 @@ struct MeshDocument : AssetDocument
     static constexpr const char* ICON = ICON_FA_CUBE;
     static constexpr double STATS_POLL_S = 1.0;
 
-    LMeshStats mesh_stats;
+    MeshStats mesh_stats;
     RigPreview rig_preview;
 
     struct CollisionView {
         bool has = false;
         CollisionSettings settings;
         CollisionSettings edit;
-        LCollision data;
+        Collision data;
         bool loaded = false;
         std::filesystem::file_time_type time{};
     };

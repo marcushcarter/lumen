@@ -16,7 +16,7 @@
 #include <cstring>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 static const char* _kind_name(GpuProfiler::MarkKind p_kind)
 {
@@ -42,7 +42,7 @@ void GpuProfilerPanel::_copy_report(EditorContext& ctx)
     out.reserve(16 * 1024);
 
     const VkPhysicalDeviceProperties& p = dd.physical_device_properties;
-    str_appendf(out, "=== Lumen GPU Profile ===\n");
+    str_appendf(out, "=== Hammerhead GPU Profile ===\n");
     str_appendf(out, "GPU: %s (vendor 0x%04x, %s)\n", p.deviceName, p.vendorID, string_VkPhysicalDeviceType(p.deviceType));
     str_appendf(out, "Vulkan: %u.%u.%u, driver 0x%08x\n", VK_API_VERSION_MAJOR(p.apiVersion), VK_API_VERSION_MINOR(p.apiVersion), VK_API_VERSION_PATCH(p.apiVersion), p.driverVersion);
     str_appendf(out, "Mesh shaders: %s, task shaders: %s\n", dd.capabilities.mesh.mesh_shader ? "yes" : "no", dd.capabilities.mesh.task_shader ? "yes" : "no");

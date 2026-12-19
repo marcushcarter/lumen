@@ -4,7 +4,7 @@
 #include <editor/assets/asset_field.h>
 #include <editor/ui/ui_widgets.h>
 #include <editor/assets/import/import_dialog.h>
-#include <editor/assets/import/collision_cooker.h>
+#include <editor/assets/import/mesh_cooker.h>
 #include <editor/viewport/shape_gizmo.h>
 #include <drivers/windows/dialogs_win32.h>
 #include <editor/assets/import/asset_import_tracker.h>
@@ -15,7 +15,7 @@
 #include <cstdio>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 void MeshDetailsPanel::_draw_warnings(EditorContext& ctx)
 {
@@ -37,7 +37,7 @@ void MeshDetailsPanel::draw_contents(EditorContext& ctx)
     ui_field_push_style();
 
     if (ui_category("Info")) {
-        const LMeshStats& s = tab->mesh_stats;
+        const MeshStats& s = tab->mesh_stats;
         tab->draw_info();
         ImGui::Text("Vertices: %s", fmt_count(s.vertices));
         ImGui::Text("Triangles: %s", fmt_count(s.triangles));
@@ -130,7 +130,7 @@ void MeshDetailsPanel::draw_contents(EditorContext& ctx)
                         ImGui::Checkbox("##masked", &s.exclude_masked);
                         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Leaves out alpha-masked and transparent materials, like leaves and grass cards");
                         if (parts_match) {
-                            const LCollisionPart& part = c.data.parts[generated_at];
+                            const CollisionPart& part = c.data.parts[generated_at];
                             ui_property("Triangles");
                             ImGui::TextDisabled("%s", fmt_count(part.index_count / 3));
                         }

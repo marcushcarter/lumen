@@ -9,7 +9,7 @@
 #include <vector>
 #include <glm/glm.hpp>
 
-namespace lumen {
+namespace hh {
 
 struct StaticInstances
 {

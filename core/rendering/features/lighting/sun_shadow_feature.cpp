@@ -7,7 +7,7 @@
 #include <cmath>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 static constexpr const char* MAPS_NAME = "SunShadowMaps";
 static constexpr const char* CASCADE_IMAGE_NAMES[SUN_CASCADE_COUNT] = { "SunCascade0", "SunCascade1", "SunCascade2", "SunCascade3", "SunCascade4", "SunCascade5" };
@@ -645,7 +645,7 @@ void SunShadowFeature::_cascade_casters(uint32_t p_cascade)
     work_scratch.clear();
 
     auto add = [&](uint32_t p_instance, uint32_t p_mesh) {
-        const LMesh* mesh = ctx->geometry->get(p_mesh);
+        const Mesh* mesh = ctx->geometry->get(p_mesh);
         if (!mesh) return;
         for (uint32_t o = 0; o < mesh->node_count; o += GROUP_SIZE) work_scratch.push_back(uvec2(p_instance, o));
     };
@@ -664,7 +664,7 @@ void SunShadowFeature::_cascade_casters(uint32_t p_cascade)
     const uint32_t base = (uint32_t)st.instances.size();
     for (uint32_t j = 0; j < (uint32_t)f.instances_scratch.size(); j++) {
         const Instance& inst = f.instances_scratch[j];
-        const LMesh* mesh = ctx->geometry->get(inst.mesh_id);
+        const Mesh* mesh = ctx->geometry->get(inst.mesh_id);
         if (!mesh) continue;
         const bool skinned = inst.skin_id != SKIN_NONE && inst.skin_id < f.skins_scratch.size();
         if (c == SUN_NEAR_FIELD && base + j != f.player_instance) continue;

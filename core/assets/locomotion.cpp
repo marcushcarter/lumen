@@ -1,11 +1,11 @@
-#include <core/assets/llocomotion.h>
+#include <core/assets/locomotion.h>
 #include <core/assets/asset_common.h>
 #include <core/io/file_io.h>
 #include <toml++/toml.hpp>
 #include <sstream>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 struct LocoSlotInfo
 {
@@ -87,7 +87,7 @@ LocoSlot loco_stand_slot(LocoSlot p_slot)
     return p_slot;
 }
 
-Error LLocomotionSet::load(const std::filesystem::path& p_path)
+Error LocomotionSet::load(const std::filesystem::path& p_path)
 {
     using enum Error;
     toml::table tbl;
@@ -97,7 +97,7 @@ Error LLocomotionSet::load(const std::filesystem::path& p_path)
     auto asset = tbl["asset"];
     if (asset_type_from_u32((uint32_t)asset["type"].value_or<int64_t>(0)) != AssetType::LOCOMOTION) return FAILED;
 
-    const LLocomotionSet def{};
+    const LocomotionSet def{};
     *this = def;
     guid = Guid::from_string(asset["guid"].value_or(std::string{}));
     auto section = tbl[asset_type_section(AssetType::LOCOMOTION)];
@@ -110,7 +110,7 @@ Error LLocomotionSet::load(const std::filesystem::path& p_path)
     return OK;
 }
 
-Error LLocomotionSet::save(const std::filesystem::path& p_path) const
+Error LocomotionSet::save(const std::filesystem::path& p_path) const
 {
     using enum Error;
     toml::table clip_table;
@@ -119,7 +119,7 @@ Error LLocomotionSet::save(const std::filesystem::path& p_path) const
     }
     toml::table tbl {
         { "asset", toml::table{
-            { "version", (int64_t)LASSET_VERSION },
+            { "version", (int64_t)ASSET_VERSION },
             { "guid", guid.to_string() },
             { "type", (int64_t)AssetType::LOCOMOTION } }},
         { std::string(asset_type_section(AssetType::LOCOMOTION)), toml::table{

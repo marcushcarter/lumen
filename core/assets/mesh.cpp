@@ -1,4 +1,4 @@
-#include <core/assets/lmesh.h>
+#include <core/assets/mesh.h>
 #include <core/assets/asset_common.h>
 #include <core/base/error.h>
 #include <core/io/file_io.h>
@@ -12,8 +12,10 @@
 #include <sstream>
 #include <unordered_map>
 #include <vector>
+#include <core/base/hash.h>
+#include <glm/gtc/matrix_transform.hpp>
 
-namespace lumen {
+namespace hh {
 
 const char* mesh_dag_level_name(MeshDagLevel p_level)
 {
@@ -74,7 +76,7 @@ static const char* _split_clusters(const std::vector<Cluster>& p_in, const std::
         if ((uint64_t)src.index_base + src.index_count > index_count) return "cluster index range out of bounds";
         if (src.index_base % 3 != 0 || src.index_count % 3 != 0) return "cluster index range not triangle aligned";
         if (src.index_count == 0) continue;
-        if (src.index_count / 3 <= LMESH_CLUSTER_MAX_TRIS && src.index_count <= LMESH_CLUSTER_MAX_VERTS) {
+        if (src.index_count / 3 <= MESH_CLUSTER_MAX_TRIS && src.index_count <= MESH_CLUSTER_MAX_VERTS) {
             r_out.push_back(src);
             continue;
         }
@@ -88,7 +90,7 @@ static const char* _split_clusters(const std::vector<Cluster>& p_in, const std::
             for (uint32_t k = 0; k < 3; k++) {
                 if (stamp[p_indices[src.index_base + i + k]] != chunk_id) fresh++;
             }
-            if (chunk.index_count / 3 + 1 > LMESH_CLUSTER_MAX_TRIS || chunk_verts + fresh > LMESH_CLUSTER_MAX_VERTS) {
+            if (chunk.index_count / 3 + 1 > MESH_CLUSTER_MAX_TRIS || chunk_verts + fresh > MESH_CLUSTER_MAX_VERTS) {
                 r_out.push_back(chunk);
                 chunk.index_base += chunk.index_count;
                 chunk.index_count = 0;
@@ -109,19 +111,19 @@ static const char* _split_clusters(const std::vector<Cluster>& p_in, const std::
     return nullptr;
 }
 
-static void _compute_child_pages(LMeshData& r_data);
+static void _compute_child_pages(MeshData& r_data);
 
 struct NodeLeaf
 {
-    LMeshNode node;
+    MeshNode node;
     bool root;
     uint32_t level;
 };
 
-static void _build_nodes(const std::vector<NodeLeaf>& p_leaves, std::vector<LMeshNode>& r_nodes)
+static void _build_nodes(const std::vector<NodeLeaf>& p_leaves, std::vector<MeshNode>& r_nodes)
 {
     struct TreeNode {
-        LMeshNode node{};
+        MeshNode node{};
         std::vector<uint32_t> kids;
     };
     r_nodes.clear();
@@ -136,12 +138,12 @@ static void _build_nodes(const std::vector<NodeLeaf>& p_leaves, std::vector<LMes
 
     auto merge_layer = [&](const std::vector<uint32_t>& p_layer) {
         std::vector<uint32_t> up;
-        for (size_t i = 0; i < p_layer.size(); i += LMESH_NODE_FANOUT) {
+        for (size_t i = 0; i < p_layer.size(); i += MESH_NODE_FANOUT) {
             TreeNode t;
             std::vector<vec4> cull, lod;
             float err = 0.0f;
-            for (size_t k = i; k < std::min(p_layer.size(), i + LMESH_NODE_FANOUT); k++) {
-                const LMeshNode& kid = tree[p_layer[k]].node;
+            for (size_t k = i; k < std::min(p_layer.size(), i + MESH_NODE_FANOUT); k++) {
+                const MeshNode& kid = tree[p_layer[k]].node;
                 t.kids.push_back(p_layer[k]);
                 cull.push_back(kid.cull_sphere);
                 lod.push_back(kid.lod_sphere);
@@ -150,7 +152,7 @@ static void _build_nodes(const std::vector<NodeLeaf>& p_leaves, std::vector<LMes
             t.node.cull_sphere = _sphere_union(cull);
             t.node.lod_sphere = _sphere_union(lod);
             t.node.max_parent_error = err;
-            t.node.page = LMESH_NODE_INNER;
+            t.node.page = MESH_NODE_INNER;
             up.push_back((uint32_t)tree.size());
             tree.push_back(std::move(t));
         }
@@ -171,7 +173,7 @@ static void _build_nodes(const std::vector<NodeLeaf>& p_leaves, std::vector<LMes
     std::vector<uint32_t> order{ run_roots[0] };
     for (size_t h = 0; h < order.size(); h++) {
         const TreeNode& t = tree[order[h]];
-        LMeshNode out = t.node;
+        MeshNode out = t.node;
         if (!t.kids.empty()) {
             out.first = (uint32_t)order.size();
             out.count = (uint32_t)t.kids.size();
@@ -181,12 +183,12 @@ static void _build_nodes(const std::vector<NodeLeaf>& p_leaves, std::vector<LMes
     }
 }
 
-static void _rebuild_nodes(LMeshData& r_data)
+static void _rebuild_nodes(MeshData& r_data)
 {
     std::vector<NodeLeaf> leaves;
-    for (const LMeshNode& n : r_data.nodes) {
-        if (n.page == LMESH_NODE_INNER || n.count == 0 || n.first >= r_data.clusters.size()) continue;
-        const LMeshCluster& c = r_data.clusters[n.first];
+    for (const MeshNode& n : r_data.nodes) {
+        if (n.page == MESH_NODE_INNER || n.count == 0 || n.first >= r_data.clusters.size()) continue;
+        const MeshCluster& c = r_data.clusters[n.first];
         NodeLeaf leaf{ n, c.parent_group == CLUSTER_GROUP_NONE, 0u };
         if (c.self_group != CLUSTER_GROUP_NONE && c.self_group < r_data.groups.size()) leaf.level = r_data.groups[c.self_group].level;
         leaves.push_back(leaf);
@@ -197,7 +199,7 @@ static void _rebuild_nodes(LMeshData& r_data)
     r_data.header.node_count = (uint32_t)r_data.nodes.size();
 }
 
-const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data)
+const char* mesh_build(const MeshSource& p_src, MeshData& r_data)
 {
     r_data = {};
     const uint32_t vertex_count = (uint32_t)p_src.positions.size();
@@ -222,7 +224,7 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data)
     }
 
     const bool skinned = !p_src.skin.empty();
-    const bool wide = p_src.slot_count > LMESH_LOCAL_SLOT_OVERFLOW;
+    const bool wide = p_src.slot_count > MESH_LOCAL_SLOT_OVERFLOW;
     const uint32_t cluster_count = (uint32_t)clusters.size();
 
     struct Local {
@@ -246,7 +248,7 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data)
             l.vertex_first = (uint32_t)local_vertices.size();
             l.tri_first = (uint32_t)local_tris.size();
             l.tri_count = cl.index_count / 3;
-            if (l.tri_count > LMESH_CLUSTER_MAX_TRIS) return "cluster has too many triangles";
+            if (l.tri_count > MESH_CLUSTER_MAX_TRIS) return "cluster has too many triangles";
             uint32_t uniform = p_src.tri_slots[cl.index_base / 3];
             for (uint32_t i = 0; i < cl.index_count; i += 3) {
                 uint32_t packed = 0;
@@ -254,7 +256,7 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data)
                     const uint32_t v = p_src.indices[cl.index_base + i + k];
                     if (stamp[v] != ci) {
                         const uint32_t n = (uint32_t)local_vertices.size() - l.vertex_first;
-                        if (n >= LMESH_CLUSTER_MAX_VERTS) return "cluster has too many unique vertices";
+                        if (n >= MESH_CLUSTER_MAX_VERTS) return "cluster has too many unique vertices";
                         stamp[v] = ci;
                         local_of[v] = (uint8_t)n;
                         local_vertices.push_back(v);
@@ -262,12 +264,12 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data)
                     packed |= (uint32_t)local_of[v] << (8 * k);
                 }
                 const uint32_t slot = p_src.tri_slots[(cl.index_base + i) / 3];
-                local_tris.push_back(packed | (std::min(slot, LMESH_LOCAL_SLOT_OVERFLOW) << 24));
+                local_tris.push_back(packed | (std::min(slot, MESH_LOCAL_SLOT_OVERFLOW) << 24));
                 if (wide) local_slots.push_back(slot);
-                if (slot != uniform) uniform = LMESH_CLUSTER_SLOT_MIXED;
+                if (slot != uniform) uniform = MESH_CLUSTER_SLOT_MIXED;
             }
             l.vertex_count = (uint32_t)local_vertices.size() - l.vertex_first;
-            l.slot = uniform < LMESH_LOCAL_SLOT_OVERFLOW ? uniform : LMESH_CLUSTER_SLOT_MIXED;
+            l.slot = uniform < MESH_LOCAL_SLOT_OVERFLOW ? uniform : MESH_CLUSTER_SLOT_MIXED;
 
             u16vec3 lo(UINT16_MAX), hi(0);
             for (uint32_t i = 0; i < l.vertex_count; i++) {
@@ -320,10 +322,10 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data)
         std::sort(loose.begin(), loose.end(), [&](uint32_t a, uint32_t b) {
             return _morton(vec3(clusters[a].cull_sphere), p_src.pos_min, p_src.pos_extent) < _morton(vec3(clusters[b].cull_sphere), p_src.pos_min, p_src.pos_extent);
         });
-        for (size_t i = 0; i < loose.size(); i += LMESH_PART_MAX_CLUSTERS) {
+        for (size_t i = 0; i < loose.size(); i += MESH_PART_MAX_CLUSTERS) {
             Part p;
             p.root = true;
-            p.clusters.assign(loose.begin() + i, loose.begin() + std::min(loose.size(), i + LMESH_PART_MAX_CLUSTERS));
+            p.clusters.assign(loose.begin() + i, loose.begin() + std::min(loose.size(), i + MESH_PART_MAX_CLUSTERS));
             parts.push_back(std::move(p));
         }
     }
@@ -349,7 +351,7 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data)
     });
 
     auto cluster_bytes = [&](uint32_t ci) {
-        size_t b = sizeof(LMeshCluster) + (size_t)local[ci].tri_count * sizeof(uint32_t) + (size_t)local[ci].vertex_count * sizeof(ClusterVertex);
+        size_t b = sizeof(MeshCluster) + (size_t)local[ci].tri_count * sizeof(uint32_t) + (size_t)local[ci].vertex_count * sizeof(ClusterVertex);
         if (skinned) b += (size_t)local[ci].vertex_count * sizeof(SkinVertex);
         if (wide) b += (size_t)local[ci].tri_count * sizeof(uint32_t);
         return b;
@@ -367,7 +369,7 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data)
                 j++;
             }
             const bool open = !page_parts.empty() && page_bytes > 0;
-            if (!open || page_root != parts[i].root || page_bytes + run_bytes > LMESH_PAGE_BYTES) {
+            if (!open || page_root != parts[i].root || page_bytes + run_bytes > MESH_PAGE_BYTES) {
                 page_parts.push_back({ i, j });
                 page_bytes = 0;
                 page_root = parts[i].root;
@@ -380,7 +382,7 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data)
     }
 
     for (uint32_t pi = 0; pi < (uint32_t)page_parts.size(); pi++) {
-        LMeshPage page{};
+        MeshPage page{};
         page.cluster_first = (uint32_t)r_data.clusters.size();
         page.tri_first = (uint32_t)r_data.local_tris.size();
         page.vertex_first = (uint32_t)r_data.vertices.size();
@@ -392,7 +394,7 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data)
             for (uint32_t ci : part.clusters) {
                 const Cluster& c = clusters[ci];
                 const Local& l = local[ci];
-                LMeshCluster out{};
+                MeshCluster out{};
                 out.cull_sphere = c.cull_sphere;
                 out.self_group = c.self_group;
                 out.parent_group = c.parent_group;
@@ -441,10 +443,10 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data)
 
     uint32_t lod0_tris = 0;
     uint32_t max_level = 0;
-    for (const LMeshCluster& c : r_data.clusters) if (c.self_group == CLUSTER_GROUP_NONE) lod0_tris += c.tri_count;
+    for (const MeshCluster& c : r_data.clusters) if (c.self_group == CLUSTER_GROUP_NONE) lod0_tris += c.tri_count;
     for (const ClusterGroup& g : p_src.groups) max_level = std::max(max_level, g.level);
 
-    LMeshPayloadHeader& h = r_data.header;
+    MeshPayloadHeader& h = r_data.header;
     h.flags = (uint32_t)((skinned ? MeshFlags::SKINNED : MeshFlags::NONE) | (wide ? MeshFlags::WIDE_SLOTS : MeshFlags::NONE));
     h.slot_count = p_src.slot_count;
     h.source_vertex_count = vertex_count;
@@ -464,15 +466,15 @@ const char* lmesh_build(const LMeshSource& p_src, LMeshData& r_data)
     r_data.groups = p_src.groups;
     r_data.rig = p_src.rig;
     _compute_child_pages(r_data);
-    return lmesh_validate(r_data);
+    return mesh_validate(r_data);
 }
 
-static void _compute_child_pages(LMeshData& r_data)
+static void _compute_child_pages(MeshData& r_data)
 {
     const uint32_t group_count = (uint32_t)r_data.groups.size();
     std::vector<std::vector<uint32_t>> kids(group_count);
     for (uint32_t pi = 0; pi < (uint32_t)r_data.pages.size(); pi++) {
-        const LMeshPage& page = r_data.pages[pi];
+        const MeshPage& page = r_data.pages[pi];
         for (uint32_t ci = page.cluster_first; ci < page.cluster_first + page.cluster_count; ci++) {
             const uint32_t g = r_data.clusters[ci].parent_group;
             if (g == CLUSTER_GROUP_NONE || g >= group_count) continue;
@@ -489,9 +491,9 @@ static void _compute_child_pages(LMeshData& r_data)
     r_data.header.group_child_page_count = (uint32_t)r_data.group_child_pages.size();
 }
 
-const char* lmesh_validate_tables(const LMeshData& p_data)
+const char* mesh_validate_tables(const MeshData& p_data)
 {
-    const LMeshPayloadHeader& h = p_data.header;
+    const MeshPayloadHeader& h = p_data.header;
     if (h.slot_count == 0) return "mesh has no material slots";
     if (h.cluster_count == 0 || h.page_count == 0 || h.node_count == 0) return "mesh has no clusters";
     if (p_data.clusters.size() != h.cluster_count || p_data.groups.size() != h.group_count || p_data.nodes.size() != h.node_count || p_data.pages.size() != h.page_count) return "table sizes disagree with the header";
@@ -502,16 +504,16 @@ const char* lmesh_validate_tables(const LMeshData& p_data)
     for (uint32_t p : p_data.group_child_pages) if (p >= h.page_count) return "group child page out of range";
 
     uint32_t cluster_at = 0, tri_at = 0, vertex_at = 0;
-    for (const LMeshPage& page : p_data.pages) {
+    for (const MeshPage& page : p_data.pages) {
         if (page.cluster_first != cluster_at || page.tri_first != tri_at || page.vertex_first != vertex_at) return "pages are not contiguous";
         if ((uint64_t)page.cluster_first + page.cluster_count > h.cluster_count || (uint64_t)page.tri_first + page.tri_count > h.tri_count || (uint64_t)page.vertex_first + page.vertex_count > h.vertex_count) return "page range out of bounds";
         for (uint32_t ci = page.cluster_first; ci < page.cluster_first + page.cluster_count; ci++) {
-            const LMeshCluster& c = p_data.clusters[ci];
-            if (c.tri_count == 0 || c.tri_count > LMESH_CLUSTER_MAX_TRIS || c.vertex_count > LMESH_CLUSTER_MAX_VERTS) return "cluster size out of range";
+            const MeshCluster& c = p_data.clusters[ci];
+            if (c.tri_count == 0 || c.tri_count > MESH_CLUSTER_MAX_TRIS || c.vertex_count > MESH_CLUSTER_MAX_VERTS) return "cluster size out of range";
             if ((uint64_t)c.tri_offset + c.tri_count > page.tri_count || (uint64_t)c.vertex_offset + c.vertex_count > page.vertex_count) return "cluster range outside its page";
             if (c.self_group != CLUSTER_GROUP_NONE && c.self_group >= h.group_count) return "cluster self_group out of range";
             if (c.parent_group != CLUSTER_GROUP_NONE && c.parent_group >= h.group_count) return "cluster parent_group out of range";
-            if (c.slot != LMESH_CLUSTER_SLOT_MIXED && c.slot >= h.slot_count) return "cluster slot out of range";
+            if (c.slot != MESH_CLUSTER_SLOT_MIXED && c.slot >= h.slot_count) return "cluster slot out of range";
         }
         cluster_at += page.cluster_count;
         tri_at += page.tri_count;
@@ -520,34 +522,34 @@ const char* lmesh_validate_tables(const LMeshData& p_data)
     if (cluster_at != h.cluster_count || tri_at != h.tri_count || vertex_at != h.vertex_count) return "pages do not cover the mesh";
 
     for (uint32_t i = 0; i < h.node_count; i++) {
-        const LMeshNode& n = p_data.nodes[i];
-        if (n.page == LMESH_NODE_INNER) {
+        const MeshNode& n = p_data.nodes[i];
+        if (n.page == MESH_NODE_INNER) {
             if (n.count == 0 || n.first <= i || (uint64_t)n.first + n.count > h.node_count) return "bad hierarchy node";
         } else {
             if (n.page >= h.page_count) return "hierarchy leaf page out of range";
-            const LMeshPage& page = p_data.pages[n.page];
+            const MeshPage& page = p_data.pages[n.page];
             if (n.first < page.cluster_first || (uint64_t)n.first + n.count > (uint64_t)page.cluster_first + page.cluster_count) return "hierarchy leaf outside its page";
         }
     }
     return nullptr;
 }
 
-const char* lmesh_validate_page(const LMeshData& p_tables, uint32_t p_page, const LMeshPageData& p_data)
+const char* mesh_validate_page(const MeshData& p_tables, uint32_t p_page, const MeshPageData& p_data)
 {
-    const LMeshPayloadHeader& h = p_tables.header;
+    const MeshPayloadHeader& h = p_tables.header;
     if (p_page >= p_tables.pages.size()) return "page out of range";
-    const LMeshPage& page = p_tables.pages[p_page];
+    const MeshPage& page = p_tables.pages[p_page];
     const bool skinned = p_tables.skinned();
     const bool wide = p_tables.wide_slots();
     if (p_data.tris.size() != page.tri_count || p_data.vertices.size() != page.vertex_count) return "page data size mismatch";
     if (p_data.skin.size() != (skinned ? page.vertex_count : 0u) || p_data.tri_slots.size() != (wide ? page.tri_count : 0u)) return "page stream size mismatch";
     for (uint32_t ci = page.cluster_first; ci < page.cluster_first + page.cluster_count; ci++) {
-        const LMeshCluster& c = p_tables.clusters[ci];
+        const MeshCluster& c = p_tables.clusters[ci];
         for (uint32_t t = c.tri_offset; t < c.tri_offset + c.tri_count; t++) {
             const uint32_t lt = p_data.tris[t];
             if ((lt & 0xFFu) >= c.vertex_count || ((lt >> 8) & 0xFFu) >= c.vertex_count || ((lt >> 16) & 0xFFu) >= c.vertex_count) return "local index out of range";
             const uint32_t slot = lt >> 24;
-            if (slot == LMESH_LOCAL_SLOT_OVERFLOW) {
+            if (slot == MESH_LOCAL_SLOT_OVERFLOW) {
                 if (!wide || p_data.tri_slots[t] >= h.slot_count) return "triangle slot out of range";
             } else if (slot >= h.slot_count) {
                 return "triangle slot out of range";
@@ -557,9 +559,9 @@ const char* lmesh_validate_page(const LMeshData& p_tables, uint32_t p_page, cons
     return nullptr;
 }
 
-void lmesh_page_slice(const LMeshData& p_data, uint32_t p_page, LMeshPageData& r_out)
+void mesh_page_slice(const MeshData& p_data, uint32_t p_page, MeshPageData& r_out)
 {
-    const LMeshPage& page = p_data.pages[p_page];
+    const MeshPage& page = p_data.pages[p_page];
     r_out.tris.assign(p_data.local_tris.begin() + page.tri_first, p_data.local_tris.begin() + page.tri_first + page.tri_count);
     r_out.vertices.assign(p_data.vertices.begin() + page.vertex_first, p_data.vertices.begin() + page.vertex_first + page.vertex_count);
     r_out.skin.clear();
@@ -599,28 +601,28 @@ struct BitWriter
 static uint32_t _quantize_normal(int16_t p_snorm)
 {
     const float n = glm::clamp((float)p_snorm / 32767.0f, -1.0f, 1.0f);
-    const float scale = (float)((1u << LMESH_NORMAL_BITS) - 1u);
+    const float scale = (float)((1u << MESH_NORMAL_BITS) - 1u);
     return (uint32_t)glm::round((n * 0.5f + 0.5f) * scale);
 }
 
-void lmesh_pack_page(const LMeshData& p_tables, uint32_t p_page, const LMeshPageData& p_data, LMeshPackedPage& r_out)
+void mesh_pack_page(const MeshData& p_tables, uint32_t p_page, const MeshPageData& p_data, MeshPackedPage& r_out)
 {
     r_out.positions.clear();
     r_out.attributes.clear();
     r_out.skin.clear();
     r_out.clusters.clear();
     r_out.cones.clear();
-    const LMeshPage& page = p_tables.pages[p_page];
-    const LMeshPayloadHeader& h = p_tables.header;
+    const MeshPage& page = p_tables.pages[p_page];
+    const MeshPayloadHeader& h = p_tables.header;
     const bool skinned = p_tables.skinned() && p_data.skin.size() == p_data.vertices.size();
     r_out.clusters.resize(page.cluster_count);
-    r_out.cones.assign(page.cluster_count, LMESH_CONE_NONE);
+    r_out.cones.assign(page.cluster_count, MESH_CONE_NONE);
     std::vector<float> cone_points;
     std::vector<unsigned int> cone_indices;
 
     for (uint32_t i = 0; i < page.cluster_count; i++) {
-        const LMeshCluster& c = p_tables.clusters[page.cluster_first + i];
-        LMeshClusterStreams& s = r_out.clusters[i];
+        const MeshCluster& c = p_tables.clusters[page.cluster_first + i];
+        MeshClusterStreams& s = r_out.clusters[i];
         const ClusterVertex* verts = p_data.vertices.data() + c.vertex_offset;
 
         u16vec3 lo(UINT16_MAX), hi(0);
@@ -674,8 +676,8 @@ void lmesh_pack_page(const LMeshData& p_tables, uint32_t p_page, const LMeshPage
             pw.put(q.y - lo.y, py);
             pw.put(q.z - lo.z, pz);
             const VertexAttributes& a = verts[v].attributes;
-            aw.put(_quantize_normal(a.normal.x), LMESH_NORMAL_BITS);
-            aw.put(_quantize_normal(a.normal.y), LMESH_NORMAL_BITS);
+            aw.put(_quantize_normal(a.normal.x), MESH_NORMAL_BITS);
+            aw.put(_quantize_normal(a.normal.y), MESH_NORMAL_BITS);
             aw.put(a.uv.x - uv_lo.x, pu);
             aw.put(a.uv.y - uv_lo.y, pv);
         }
@@ -714,26 +716,26 @@ void lmesh_pack_page(const LMeshData& p_tables, uint32_t p_page, const LMeshPage
                 weights[at] = skin[v].weights[k];
             }
             for (uint32_t k = 0; k < influences; k++) sw.put(joints[k] - joint_lo, joint_bits);
-            for (uint32_t k = 0; k + 1 < influences; k++) sw.put(weights[k], LMESH_WEIGHT_BITS);
+            for (uint32_t k = 0; k + 1 < influences; k++) sw.put(weights[k], MESH_WEIGHT_BITS);
         }
     }
 
-    r_out.positions.resize(r_out.positions.size() + LMESH_STREAM_PAD_WORDS, 0u);
-    r_out.attributes.resize(r_out.attributes.size() + LMESH_STREAM_PAD_WORDS, 0u);
-    if (skinned) r_out.skin.resize(r_out.skin.size() + LMESH_STREAM_PAD_WORDS, 0u);
+    r_out.positions.resize(r_out.positions.size() + MESH_STREAM_PAD_WORDS, 0u);
+    r_out.attributes.resize(r_out.attributes.size() + MESH_STREAM_PAD_WORDS, 0u);
+    if (skinned) r_out.skin.resize(r_out.skin.size() + MESH_STREAM_PAD_WORDS, 0u);
 }
 
-const char* lmesh_validate(const LMeshData& p_data)
+const char* mesh_validate(const MeshData& p_data)
 {
-    if (const char* why = lmesh_validate_tables(p_data)) return why;
-    const LMeshPayloadHeader& h = p_data.header;
+    if (const char* why = mesh_validate_tables(p_data)) return why;
+    const MeshPayloadHeader& h = p_data.header;
     if (!p_data.has_page_data()) return "mesh has no page data";
     if (p_data.skin.size() != (p_data.skinned() ? h.vertex_count : 0u)) return "skin stream size disagrees with the header";
     if (p_data.tri_slots.size() != (p_data.wide_slots() ? h.tri_count : 0u)) return "wide slot table size disagrees with the header";
-    LMeshPageData page;
+    MeshPageData page;
     for (uint32_t p = 0; p < h.page_count; p++) {
-        lmesh_page_slice(p_data, p, page);
-        if (const char* why = lmesh_validate_page(p_data, p, page)) return why;
+        mesh_page_slice(p_data, p, page);
+        if (const char* why = mesh_validate_page(p_data, p, page)) return why;
     }
     return nullptr;
 }
@@ -767,23 +769,23 @@ static bool _decode(const uint8_t* p_src, size_t p_bytes, size_t p_count, std::v
     return p_bytes > 0 && meshopt_decodeVertexBuffer(r_out.data(), p_count, sizeof(T), p_src, p_bytes) == 0;
 }
 
-const char* lmesh_validate_sdf(const std::vector<uint32_t>& p_words)
+const char* mesh_validate_sdf(const std::vector<uint32_t>& p_words)
 {
     if (p_words.empty()) return nullptr;
     const uint64_t total = p_words.size();
-    if (total < LMESH_SDF_HEADER_WORDS) return "truncated sdf header";
-    LMeshSdfHeader sh;
+    if (total < MESH_SDF_HEADER_WORDS) return "truncated sdf header";
+    MeshSdfHeader sh;
     std::memcpy(&sh, p_words.data(), sizeof(sh));
-    const uvec3 d = lmesh_sdf_unpack_dims(sh.dims);
+    const uvec3 d = mesh_sdf_unpack_dims(sh.dims);
     if (d.x < 2 || d.y < 2 || d.z < 2 || !(sh.voxel > 0.0f) || !(sh.unit > 0.0f)) return "bad sdf";
-    if (sh.data_offset < LMESH_SDF_HEADER_WORDS || (uint64_t)sh.data_offset + (uint64_t)d.x * d.y * d.z > total) return "sdf samples out of bounds";
+    if (sh.data_offset < MESH_SDF_HEADER_WORDS || (uint64_t)sh.data_offset + (uint64_t)d.x * d.y * d.z > total) return "sdf samples out of bounds";
     return nullptr;
 }
 
-std::vector<LMeshJointBox> lmesh_joint_boxes(const LMeshData& p_data)
+std::vector<MeshJointBox> mesh_build_joint_boxes(const MeshData& p_data)
 {
-    std::vector<LMeshJointBox> boxes;
-    const LMeshPayloadHeader& ph = p_data.header;
+    std::vector<MeshJointBox> boxes;
+    const MeshPayloadHeader& ph = p_data.header;
     const bool wide = p_data.wide_slots();
     auto add = [&](uint32_t p_vertex, uint32_t p_slot) {
         if (p_vertex >= p_data.skin.size() || p_vertex >= p_data.vertices.size()) return;
@@ -792,22 +794,22 @@ std::vector<LMeshJointBox> lmesh_joint_boxes(const LMeshData& p_data)
         for (int k = 0; k < 4; k++) {
             if (sv.weights[k] == 0) continue;
             const uint32_t j = sv.joints[k];
-            if (j >= boxes.size()) boxes.resize(j + 1, LMeshJointBox{ vec3(FLT_MAX), vec3(-FLT_MAX), 0u });
+            if (j >= boxes.size()) boxes.resize(j + 1, MeshJointBox{ vec3(FLT_MAX), vec3(-FLT_MAX), 0u });
             boxes[j].min = glm::min(boxes[j].min, pos);
             boxes[j].max = glm::max(boxes[j].max, pos);
             if (p_slot < 32u) boxes[j].slots |= 1u << p_slot;
         }
     };
-    for (const LMeshPage& page : p_data.pages) {
+    for (const MeshPage& page : p_data.pages) {
         for (uint32_t ci = page.cluster_first; ci < page.cluster_first + page.cluster_count && ci < p_data.clusters.size(); ci++) {
-            const LMeshCluster& cl = p_data.clusters[ci];
+            const MeshCluster& cl = p_data.clusters[ci];
             const uint32_t vertex_base = page.vertex_first + cl.vertex_offset;
             for (uint32_t t = 0; t < cl.tri_count; t++) {
                 const uint32_t ti = page.tri_first + cl.tri_offset + t;
                 if (ti >= p_data.local_tris.size()) break;
                 const uint32_t lt = p_data.local_tris[ti];
                 uint32_t slot = lt >> 24u;
-                if (slot == LMESH_LOCAL_SLOT_OVERFLOW && wide && ti < p_data.tri_slots.size()) slot = p_data.tri_slots[ti];
+                if (slot == MESH_LOCAL_SLOT_OVERFLOW && wide && ti < p_data.tri_slots.size()) slot = p_data.tri_slots[ti];
                 add(vertex_base + (lt & 0xFFu), slot);
                 add(vertex_base + ((lt >> 8u) & 0xFFu), slot);
                 add(vertex_base + ((lt >> 16u) & 0xFFu), slot);
@@ -817,7 +819,7 @@ std::vector<LMeshJointBox> lmesh_joint_boxes(const LMeshData& p_data)
     return boxes;
 }
 
-bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshData& p_data)
+bool mesh_write(const std::filesystem::path& p_bin, Guid p_guid, const MeshData& p_data)
 {
     const bool skinned = p_data.skinned();
     const bool wide = p_data.wide_slots();
@@ -828,13 +830,13 @@ bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshDat
         rig_names.append(n);
         rig_names.push_back('\0');
     }
-    rig_names.resize((rig_names.size() + LMESH_RIG_ALIGN - 1) / LMESH_RIG_ALIGN * LMESH_RIG_ALIGN, '\0');
-    const LMeshRigHeader rig{ p_data.rig.skeleton, (uint32_t)p_data.rig.joints.size(), (uint32_t)rig_names.size() };
-    const size_t rig_bytes = skinned ? lmesh_rig_bytes(rig) : 0;
+    rig_names.resize((rig_names.size() + MESH_RIG_ALIGN - 1) / MESH_RIG_ALIGN * MESH_RIG_ALIGN, '\0');
+    const MeshRigHeader rig{ p_data.rig.skeleton, (uint32_t)p_data.rig.joints.size(), (uint32_t)rig_names.size() };
+    const size_t rig_bytes = skinned ? mesh_rig_bytes(rig) : 0;
 
-    std::vector<LMeshPage> pages = p_data.pages;
+    std::vector<MeshPage> pages = p_data.pages;
     std::vector<uint8_t> blobs;
-    for (LMeshPage& page : pages) {
+    for (MeshPage& page : pages) {
         const size_t start = blobs.size();
         page.tri_bytes = _encode(blobs, p_data.local_tris.data() + page.tri_first, page.tri_count);
         page.vertex_bytes = _encode(blobs, p_data.vertices.data() + page.vertex_first, page.vertex_count);
@@ -853,15 +855,15 @@ bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshDat
     _append(resident, p_data.group_child_first.data(), p_data.group_child_first.size());
     _append(resident, p_data.group_child_pages.data(), p_data.group_child_pages.size());
 
-    const std::vector<LMeshJointBox> joint_boxes = skinned ? lmesh_joint_boxes(p_data) : std::vector<LMeshJointBox>{};
-    const size_t joint_box_bytes = joint_boxes.size() * sizeof(LMeshJointBox);
+    const std::vector<MeshJointBox> joint_boxes = skinned ? mesh_build_joint_boxes(p_data) : std::vector<MeshJointBox>{};
+    const size_t joint_box_bytes = joint_boxes.size() * sizeof(MeshJointBox);
 
-    LMeshPayloadHeader header = p_data.header;
+    MeshPayloadHeader header = p_data.header;
     header.section_count = 7;
     header.group_child_page_count = (uint32_t)p_data.group_child_pages.size();
 
-    const uint64_t sections_at = sizeof(LAssetHeader) + sizeof(LMeshPayloadHeader) + rig_bytes;
-    const uint64_t resident_at = sections_at + header.section_count * sizeof(LMeshSection);
+    const uint64_t sections_at = sizeof(AssetHeader) + sizeof(MeshPayloadHeader) + rig_bytes;
+    const uint64_t resident_at = sections_at + header.section_count * sizeof(MeshSection);
     const uint64_t blobs_at = resident_at + resident.size();
     const uint64_t joint_boxes_at = blobs_at + blobs.size();
     const uint64_t skeleton_at = joint_boxes_at + joint_box_bytes;
@@ -871,28 +873,28 @@ bool lmesh_write(const std::filesystem::path& p_bin, Guid p_guid, const LMeshDat
     const uint64_t collision_at = materials_at;
     const uint64_t total = collision_at + p_data.collision.size();
     if (total > UINT32_MAX) {
-        log_write("lmesh: '%s' would be over 4 GB.", p_bin.string().c_str());
+        log_write("Mesh: '%s' would be over 4 GB.", p_bin.string().c_str());
         return false;
     }
-    for (LMeshPage& page : pages) page.offset += blobs_at;
-    std::memcpy(resident.data() + pages_at, pages.data(), pages.size() * sizeof(LMeshPage));
+    for (MeshPage& page : pages) page.offset += blobs_at;
+    std::memcpy(resident.data() + pages_at, pages.data(), pages.size() * sizeof(MeshPage));
 
-    const LMeshSection sections[7] = {
-        { LMeshSectionType::RASTER_RESIDENT, 0, resident_at, resident.size() },
-        { LMeshSectionType::RASTER_PAGES, 0, blobs_at, blobs.size() },
-        { LMeshSectionType::JOINT_BOXES, 0, joint_boxes_at, joint_box_bytes },
-        { LMeshSectionType::SKELETON, 0, skeleton_at, p_data.skeleton.size() },
-        { LMeshSectionType::SDF, 0, sdf_at, sdf_bytes },
-        { LMeshSectionType::MATERIALS, 0, materials_at, 0 },
-        { LMeshSectionType::COLLISION, 0, collision_at, p_data.collision.size() },
+    const MeshSection sections[7] = {
+        { MeshSectionType::RASTER_RESIDENT, 0, resident_at, resident.size() },
+        { MeshSectionType::RASTER_PAGES, 0, blobs_at, blobs.size() },
+        { MeshSectionType::JOINT_BOXES, 0, joint_boxes_at, joint_box_bytes },
+        { MeshSectionType::SKELETON, 0, skeleton_at, p_data.skeleton.size() },
+        { MeshSectionType::SDF, 0, sdf_at, sdf_bytes },
+        { MeshSectionType::MATERIALS, 0, materials_at, 0 },
+        { MeshSectionType::COLLISION, 0, collision_at, p_data.collision.size() },
     };
 
-    LAssetHeader ah{};
+    AssetHeader ah{};
     ah.magic = BCON_MAGIC;
-    ah.version = LMESH_VERSION;
+    ah.version = MESH_VERSION;
     ah.guid = p_guid;
     ah.type = AssetType::MESH;
-    ah.payload_size = (uint32_t)(total - sizeof(LAssetHeader));
+    ah.payload_size = (uint32_t)(total - sizeof(AssetHeader));
 
     std::vector<uint8_t> out;
     out.reserve((size_t)total);
@@ -927,7 +929,7 @@ static bool _read(const std::vector<uint8_t>& p_bytes, size_t& r_at, T* r_data, 
     return true;
 }
 
-static bool _counts_sane(const LMeshPayloadHeader& p_h)
+static bool _counts_sane(const MeshPayloadHeader& p_h)
 {
     return p_h.cluster_count <= (1u << 26) && p_h.tri_count <= (1u << 28) && p_h.vertex_count <= (1u << 28) && p_h.page_count <= (1u << 24) && p_h.node_count <= (1u << 26) && p_h.group_count <= (1u << 26) && p_h.group_child_page_count <= (1u << 28) && p_h.section_count <= 16;
 }
@@ -941,35 +943,35 @@ static std::vector<uint8_t> _read_range(std::ifstream& r_file, uint64_t p_offset
     return bytes;
 }
 
-static const char* _open_streamed(std::ifstream& r_file, uint64_t p_file_size, LMeshData& r_data)
+static const char* _open_streamed(std::ifstream& r_file, uint64_t p_file_size, MeshData& r_data)
 {
-    const std::vector<uint8_t> head = _read_range(r_file, 0, std::min<uint64_t>(p_file_size, sizeof(LAssetHeader) + sizeof(LMeshPayloadHeader) + sizeof(LMeshRigHeader)));
-    size_t at = sizeof(LAssetHeader);
-    LMeshPayloadHeader& h = r_data.header;
+    const std::vector<uint8_t> head = _read_range(r_file, 0, std::min<uint64_t>(p_file_size, sizeof(AssetHeader) + sizeof(MeshPayloadHeader) + sizeof(MeshRigHeader)));
+    size_t at = sizeof(AssetHeader);
+    MeshPayloadHeader& h = r_data.header;
     if (!_read(head, at, &h, 1)) return "truncated header";
     if (!_counts_sane(h)) return "counts out of range";
 
     if (r_data.skinned()) {
-        LMeshRigHeader rh{};
+        MeshRigHeader rh{};
         if (!_read(head, at, &rh, 1) || rh.joint_count > MESH_MAX_JOINTS) return "bad rig";
-        const std::vector<uint8_t> rig = _read_range(r_file, at - sizeof(rh), lmesh_rig_bytes(rh));
-        if (rig.empty() || !lmesh_parse_rig(rig.data(), rig.size(), r_data.rig)) return "bad rig";
+        const std::vector<uint8_t> rig = _read_range(r_file, at - sizeof(rh), mesh_rig_bytes(rh));
+        if (rig.empty() || !mesh_parse_rig(rig.data(), rig.size(), r_data.rig)) return "bad rig";
         at = at - sizeof(rh) + rig.size();
     }
 
-    const std::vector<uint8_t> table = _read_range(r_file, at, (uint64_t)h.section_count * sizeof(LMeshSection));
+    const std::vector<uint8_t> table = _read_range(r_file, at, (uint64_t)h.section_count * sizeof(MeshSection));
     r_data.sections.resize(h.section_count);
     size_t t = 0;
     if (!_read(table, t, r_data.sections.data(), h.section_count)) return "truncated section table";
 
-    const LMeshSection* resident = nullptr;
-    const LMeshSection* joint_boxes = nullptr;
-    const LMeshSection* sdf_section = nullptr;
-    for (const LMeshSection& s : r_data.sections) {
+    const MeshSection* resident = nullptr;
+    const MeshSection* joint_boxes = nullptr;
+    const MeshSection* sdf_section = nullptr;
+    for (const MeshSection& s : r_data.sections) {
         if (s.offset + s.size > p_file_size || s.offset + s.size < s.offset) return "section out of bounds";
-        if (s.type == LMeshSectionType::RASTER_RESIDENT) resident = &s;
-        if (s.type == LMeshSectionType::JOINT_BOXES) joint_boxes = &s;
-        if (s.type == LMeshSectionType::SDF) sdf_section = &s;
+        if (s.type == MeshSectionType::RASTER_RESIDENT) resident = &s;
+        if (s.type == MeshSectionType::JOINT_BOXES) joint_boxes = &s;
+        if (s.type == MeshSectionType::SDF) sdf_section = &s;
     }
     if (!resident) return "no raster section";
     if (sdf_section && sdf_section->size) {
@@ -978,13 +980,13 @@ static const char* _open_streamed(std::ifstream& r_file, uint64_t p_file_size, L
         if (words.size() != sdf_section->size) return "truncated sdf";
         r_data.sdf.resize(words.size() / sizeof(uint32_t));
         std::memcpy(r_data.sdf.data(), words.data(), words.size());
-        if (const char* why = lmesh_validate_sdf(r_data.sdf)) return why;
+        if (const char* why = mesh_validate_sdf(r_data.sdf)) return why;
     }
     if (joint_boxes && joint_boxes->size) {
-        if (joint_boxes->size % sizeof(LMeshJointBox) || joint_boxes->size / sizeof(LMeshJointBox) > MESH_MAX_JOINTS) return "bad joint boxes";
+        if (joint_boxes->size % sizeof(MeshJointBox) || joint_boxes->size / sizeof(MeshJointBox) > MESH_MAX_JOINTS) return "bad joint boxes";
         const std::vector<uint8_t> boxes = _read_range(r_file, joint_boxes->offset, joint_boxes->size);
         if (boxes.size() != joint_boxes->size) return "truncated joint boxes";
-        r_data.joint_boxes.resize(boxes.size() / sizeof(LMeshJointBox));
+        r_data.joint_boxes.resize(boxes.size() / sizeof(MeshJointBox));
         std::memcpy(r_data.joint_boxes.data(), boxes.data(), boxes.size());
     }
 
@@ -1005,16 +1007,16 @@ static const char* _open_streamed(std::ifstream& r_file, uint64_t p_file_size, L
         && _read(block, b, r_data.group_child_pages.data(), r_data.group_child_pages.size());
     if (!ok) return "truncated raster section";
 
-    for (const LMeshPage& page : r_data.pages) {
+    for (const MeshPage& page : r_data.pages) {
         if (page.offset + page.size > p_file_size) return "page out of bounds";
         if ((uint64_t)page.tri_bytes + page.vertex_bytes + page.skin_bytes > page.size) return "page streams out of bounds";
     }
-    if (const char* why = lmesh_validate_tables(r_data)) return why;
+    if (const char* why = mesh_validate_tables(r_data)) return why;
     _rebuild_nodes(r_data);
-    return lmesh_validate_tables(r_data);
+    return mesh_validate_tables(r_data);
 }
 
-const char* lmesh_decode_page(const uint8_t* p_blob, size_t p_size, const LMeshPage& p_page, uint32_t p_flags, LMeshPageData& r_out)
+const char* mesh_decode_page(const uint8_t* p_blob, size_t p_size, const MeshPage& p_page, uint32_t p_flags, MeshPageData& r_out)
 {
     const bool skinned = has_flag((MeshFlags)p_flags, MeshFlags::SKINNED);
     const bool wide = has_flag((MeshFlags)p_flags, MeshFlags::WIDE_SLOTS);
@@ -1043,14 +1045,14 @@ const char* lmesh_decode_page(const uint8_t* p_blob, size_t p_size, const LMeshP
     return nullptr;
 }
 
-bool lmesh_open(const std::filesystem::path& p_bin, LMeshData& r_tables, uint32_t& r_version, std::string& r_error)
+bool mesh_open(const std::filesystem::path& p_bin, MeshData& r_tables, uint32_t& r_version, std::string& r_error)
 {
     r_tables = {};
     r_version = 0;
     std::ifstream f(p_bin, std::ios::binary | std::ios::ate);
     if (!f) { r_error = "cannot open"; return false; }
     const uint64_t file_size = (uint64_t)f.tellg();
-    LAssetHeader ah{};
+    AssetHeader ah{};
     f.seekg(0);
     if (file_size < sizeof(ah) || !f.read(reinterpret_cast<char*>(&ah), sizeof(ah))) { r_error = "too small"; return false; }
     if (ah.magic != BCON_MAGIC || ah.type != AssetType::MESH) { r_error = "bad asset header"; return false; }
@@ -1064,13 +1066,13 @@ bool lmesh_open(const std::filesystem::path& p_bin, LMeshData& r_tables, uint32_
     return true;
 }
 
-bool lmesh_load(const std::filesystem::path& p_bin, LMeshData& r_data, std::string& r_error)
+bool mesh_load(const std::filesystem::path& p_bin, MeshData& r_data, std::string& r_error)
 {
     r_data = {};
     std::ifstream f(p_bin, std::ios::binary | std::ios::ate);
     if (!f) { r_error = "cannot open"; return false; }
     const uint64_t file_size = (uint64_t)f.tellg();
-    LAssetHeader ah{};
+    AssetHeader ah{};
     f.seekg(0);
     if (file_size < sizeof(ah) || !f.read(reinterpret_cast<char*>(&ah), sizeof(ah))) { r_error = "too small"; return false; }
     if (ah.magic != BCON_MAGIC || ah.type != AssetType::MESH) { r_error = "bad asset header"; return false; }
@@ -1080,24 +1082,24 @@ bool lmesh_load(const std::filesystem::path& p_bin, LMeshData& r_data, std::stri
     const char* why = _open_streamed(f, file_size, r_data);
     {
         if (!why) {
-            const LMeshPayloadHeader& h = r_data.header;
+            const MeshPayloadHeader& h = r_data.header;
             r_data.local_tris.resize(h.tri_count);
             r_data.vertices.resize(h.vertex_count);
             r_data.skin.resize(r_data.skinned() ? h.vertex_count : 0u);
             r_data.tri_slots.resize(r_data.wide_slots() ? h.tri_count : 0u);
-            LMeshPageData page;
+            MeshPageData page;
             for (uint32_t i = 0; i < h.page_count && !why; i++) {
-                const LMeshPage& info = r_data.pages[i];
+                const MeshPage& info = r_data.pages[i];
                 const std::vector<uint8_t> blob = _read_range(f, info.offset, info.size);
                 if (blob.size() != info.size) { why = "truncated page"; break; }
-                why = lmesh_decode_page(blob.data(), blob.size(), info, h.flags, page);
+                why = mesh_decode_page(blob.data(), blob.size(), info, h.flags, page);
                 if (why) break;
                 std::copy(page.tris.begin(), page.tris.end(), r_data.local_tris.begin() + info.tri_first);
                 std::copy(page.vertices.begin(), page.vertices.end(), r_data.vertices.begin() + info.vertex_first);
                 if (r_data.skinned()) std::copy(page.skin.begin(), page.skin.end(), r_data.skin.begin() + info.vertex_first);
                 if (r_data.wide_slots()) std::copy(page.tri_slots.begin(), page.tri_slots.end(), r_data.tri_slots.begin() + info.tri_first);
             }
-            if (!why) why = lmesh_validate(r_data);
+            if (!why) why = mesh_validate(r_data);
         }
     }
     if (why) {
@@ -1108,7 +1110,7 @@ bool lmesh_load(const std::filesystem::path& p_bin, LMeshData& r_data, std::stri
     return true;
 }
 
-bool lmesh_read_stats(const std::filesystem::path& p_bin, LMeshStats& r_stats)
+bool mesh_read_stats(const std::filesystem::path& p_bin, MeshStats& r_stats)
 {
     r_stats = {};
     std::error_code ec;
@@ -1116,15 +1118,15 @@ bool lmesh_read_stats(const std::filesystem::path& p_bin, LMeshStats& r_stats)
     if (ec) return false;
 
     std::ifstream f(p_bin, std::ios::binary);
-    LAssetHeader ah{};
+    AssetHeader ah{};
     if (!f.read(reinterpret_cast<char*>(&ah), sizeof(ah))) return false;
     if (ah.magic != BCON_MAGIC || ah.type != AssetType::MESH) return false;
 
     {
-        LMeshPayloadHeader h{};
+        MeshPayloadHeader h{};
         if (!f.read(reinterpret_cast<char*>(&h), sizeof(h))) return false;
         if (has_flag((MeshFlags)h.flags, MeshFlags::SKINNED)) {
-            LMeshRigHeader rh{};
+            MeshRigHeader rh{};
             if (f.read(reinterpret_cast<char*>(&rh), sizeof(rh))) r_stats.joints = rh.joint_count;
         }
         r_stats.vertices = h.source_vertex_count;
@@ -1140,28 +1142,28 @@ bool lmesh_read_stats(const std::filesystem::path& p_bin, LMeshStats& r_stats)
     }
 }
 
-size_t lmesh_rig_bytes(const LMeshRigHeader& p_header)
+size_t mesh_rig_bytes(const MeshRigHeader& p_header)
 {
-    return sizeof(LMeshRigHeader) + (size_t)p_header.joint_count * sizeof(mat4) + p_header.name_bytes;
+    return sizeof(MeshRigHeader) + (size_t)p_header.joint_count * sizeof(mat4) + p_header.name_bytes;
 }
 
 static bool _seek_rig(std::fstream& r_file)
 {
-    LAssetHeader ah{};
+    AssetHeader ah{};
     if (!r_file.read(reinterpret_cast<char*>(&ah), sizeof(ah))) return false;
-    if (ah.magic != BCON_MAGIC || ah.type != AssetType::MESH || ah.version != LMESH_VERSION) return false;
-    LMeshPayloadHeader header{};
+    if (ah.magic != BCON_MAGIC || ah.type != AssetType::MESH || ah.version != MESH_VERSION) return false;
+    MeshPayloadHeader header{};
     if (!r_file.read(reinterpret_cast<char*>(&header), sizeof(header))) return false;
     return has_flag((MeshFlags)header.flags, MeshFlags::SKINNED);
 }
 
-bool lmesh_parse_rig(const uint8_t* p_data, size_t p_size, LMeshRig& r_rig)
+bool mesh_parse_rig(const uint8_t* p_data, size_t p_size, MeshRig& r_rig)
 {
     r_rig = {};
-    LMeshRigHeader rh{};
+    MeshRigHeader rh{};
     if (p_size < sizeof(rh)) return false;
     std::memcpy(&rh, p_data, sizeof(rh));
-    if (rh.joint_count > MESH_MAX_JOINTS || p_size < lmesh_rig_bytes(rh)) return false;
+    if (rh.joint_count > MESH_MAX_JOINTS || p_size < mesh_rig_bytes(rh)) return false;
 
     const uint8_t* binds = p_data + sizeof(rh);
     const char* text = reinterpret_cast<const char*>(binds + (size_t)rh.joint_count * sizeof(mat4));
@@ -1180,67 +1182,67 @@ bool lmesh_parse_rig(const uint8_t* p_data, size_t p_size, LMeshRig& r_rig)
     return true;
 }
 
-bool lmesh_read_rig(const std::filesystem::path& p_bin, LMeshRig& r_rig)
+bool mesh_read_rig(const std::filesystem::path& p_bin, MeshRig& r_rig)
 {
     r_rig = {};
     std::fstream f(p_bin, std::ios::in | std::ios::binary);
-    LMeshRigHeader rh{};
+    MeshRigHeader rh{};
     if (!_seek_rig(f) || !f.read(reinterpret_cast<char*>(&rh), sizeof(rh)) || rh.joint_count > MESH_MAX_JOINTS) return false;
 
-    std::vector<uint8_t> block(lmesh_rig_bytes(rh));
+    std::vector<uint8_t> block(mesh_rig_bytes(rh));
     std::memcpy(block.data(), &rh, sizeof(rh));
     if (!f.read(reinterpret_cast<char*>(block.data() + sizeof(rh)), (std::streamsize)(block.size() - sizeof(rh)))) return false;
     f.close();
-    if (!lmesh_parse_rig(block.data(), block.size(), r_rig)) return false;
+    if (!mesh_parse_rig(block.data(), block.size(), r_rig)) return false;
     return true;
 }
 
-static bool _section_table(std::ifstream& r_file, uint64_t p_file_size, uint64_t& r_table_at, LMeshPayloadHeader& r_header)
+static bool _section_table(std::ifstream& r_file, uint64_t p_file_size, uint64_t& r_table_at, MeshPayloadHeader& r_header)
 {
-    const std::vector<uint8_t> head = _read_range(r_file, 0, std::min<uint64_t>(p_file_size, sizeof(LAssetHeader) + sizeof(LMeshPayloadHeader) + sizeof(LMeshRigHeader)));
-    if (head.size() < sizeof(LAssetHeader) + sizeof(LMeshPayloadHeader)) return false;
-    LAssetHeader ah;
+    const std::vector<uint8_t> head = _read_range(r_file, 0, std::min<uint64_t>(p_file_size, sizeof(AssetHeader) + sizeof(MeshPayloadHeader) + sizeof(MeshRigHeader)));
+    if (head.size() < sizeof(AssetHeader) + sizeof(MeshPayloadHeader)) return false;
+    AssetHeader ah;
     std::memcpy(&ah, head.data(), sizeof(ah));
-    if (ah.magic != BCON_MAGIC || ah.type != AssetType::MESH || ah.version != LMESH_VERSION) return false;
+    if (ah.magic != BCON_MAGIC || ah.type != AssetType::MESH || ah.version != MESH_VERSION) return false;
     std::memcpy(&r_header, head.data() + sizeof(ah), sizeof(r_header));
     if (r_header.section_count > 16) return false;
-    uint64_t at = sizeof(LAssetHeader) + sizeof(LMeshPayloadHeader);
+    uint64_t at = sizeof(AssetHeader) + sizeof(MeshPayloadHeader);
     if (r_header.flags & (uint32_t)MeshFlags::SKINNED) {
-        if (head.size() < at + sizeof(LMeshRigHeader)) return false;
-        LMeshRigHeader rh;
+        if (head.size() < at + sizeof(MeshRigHeader)) return false;
+        MeshRigHeader rh;
         std::memcpy(&rh, head.data() + at, sizeof(rh));
         if (rh.joint_count > MESH_MAX_JOINTS) return false;
-        at += lmesh_rig_bytes(rh);
+        at += mesh_rig_bytes(rh);
     }
-    if (at + (uint64_t)r_header.section_count * sizeof(LMeshSection) > p_file_size) return false;
+    if (at + (uint64_t)r_header.section_count * sizeof(MeshSection) > p_file_size) return false;
     r_table_at = at;
     return true;
 }
 
-static int _section_entry(std::ifstream& r_file, uint64_t p_file_size, LMeshSectionType p_type, uint64_t& r_table_at, LMeshSection& r_section, std::vector<LMeshSection>* r_all = nullptr)
+static int _section_entry(std::ifstream& r_file, uint64_t p_file_size, MeshSectionType p_type, uint64_t& r_table_at, MeshSection& r_section, std::vector<MeshSection>* r_all = nullptr)
 {
-    LMeshPayloadHeader h{};
+    MeshPayloadHeader h{};
     if (!_section_table(r_file, p_file_size, r_table_at, h)) return -1;
-    const std::vector<uint8_t> table = _read_range(r_file, r_table_at, (uint64_t)h.section_count * sizeof(LMeshSection));
-    if (table.size() != (size_t)h.section_count * sizeof(LMeshSection)) return -1;
+    const std::vector<uint8_t> table = _read_range(r_file, r_table_at, (uint64_t)h.section_count * sizeof(MeshSection));
+    if (table.size() != (size_t)h.section_count * sizeof(MeshSection)) return -1;
     if (r_all) {
         r_all->resize(h.section_count);
         if (h.section_count) std::memcpy(r_all->data(), table.data(), table.size());
     }
     int found = -1;
     for (uint32_t i = 0; i < h.section_count && found < 0; i++) {
-        std::memcpy(&r_section, table.data() + (size_t)i * sizeof(LMeshSection), sizeof(LMeshSection));
+        std::memcpy(&r_section, table.data() + (size_t)i * sizeof(MeshSection), sizeof(MeshSection));
         if (r_section.type == p_type) found = (int)i;
     }
     return found;
 }
 
-static int _collision_entry(std::ifstream& r_file, uint64_t p_file_size, uint64_t& r_table_at, LMeshSection& r_section)
+static int _collision_entry(std::ifstream& r_file, uint64_t p_file_size, uint64_t& r_table_at, MeshSection& r_section)
 {
-    return _section_entry(r_file, p_file_size, LMeshSectionType::COLLISION, r_table_at, r_section);
+    return _section_entry(r_file, p_file_size, MeshSectionType::COLLISION, r_table_at, r_section);
 }
 
-bool lmesh_read_collision(const std::filesystem::path& p_bin, std::vector<uint8_t>& r_collision)
+bool mesh_read_collision(const std::filesystem::path& p_bin, std::vector<uint8_t>& r_collision)
 {
     r_collision.clear();
     std::error_code ec;
@@ -1249,13 +1251,13 @@ bool lmesh_read_collision(const std::filesystem::path& p_bin, std::vector<uint8_
     std::ifstream f(p_bin, std::ios::binary);
     if (!f) return false;
     uint64_t table_at = 0;
-    LMeshSection section{};
+    MeshSection section{};
     if (_collision_entry(f, size, table_at, section) < 0 || section.size == 0 || section.offset + section.size > size) return false;
     r_collision = _read_range(f, section.offset, section.size);
     return r_collision.size() == section.size;
 }
 
-bool lmesh_has_collision_slot(const std::filesystem::path& p_bin)
+bool mesh_has_collision_slot(const std::filesystem::path& p_bin)
 {
     std::error_code ec;
     const uint64_t size = std::filesystem::file_size(p_bin, ec);
@@ -1263,20 +1265,20 @@ bool lmesh_has_collision_slot(const std::filesystem::path& p_bin)
     std::ifstream f(p_bin, std::ios::binary);
     if (!f) return false;
     uint64_t table_at = 0;
-    LMeshSection section{};
+    MeshSection section{};
     return _collision_entry(f, size, table_at, section) >= 0;
 }
 
-LMeshCollisionWrite lmesh_write_collision(const std::filesystem::path& p_src, const std::filesystem::path& p_dst, const std::vector<uint8_t>& p_collision)
+MeshCollisionWrite mesh_write_collision(const std::filesystem::path& p_src, const std::filesystem::path& p_dst, const std::vector<uint8_t>& p_collision)
 {
-    using enum LMeshCollisionWrite;
+    using enum MeshCollisionWrite;
     std::error_code ec;
     const uint64_t size = std::filesystem::file_size(p_src, ec);
     if (ec) return FAILED;
     std::ifstream f(p_src, std::ios::binary);
     if (!f) return FAILED;
     uint64_t table_at = 0;
-    LMeshSection section{};
+    MeshSection section{};
     const int index = _collision_entry(f, size, table_at, section);
     if (index < 0) return NO_SLOT;
     if (section.offset + section.size != size) return FAILED;
@@ -1288,17 +1290,17 @@ LMeshCollisionWrite lmesh_write_collision(const std::filesystem::path& p_src, co
     bytes.insert(bytes.end(), p_collision.begin(), p_collision.end());
 
     section.size = p_collision.size();
-    std::memcpy(bytes.data() + table_at + (size_t)index * sizeof(LMeshSection), &section, sizeof(section));
-    LAssetHeader ah;
+    std::memcpy(bytes.data() + table_at + (size_t)index * sizeof(MeshSection), &section, sizeof(section));
+    AssetHeader ah;
     std::memcpy(&ah, bytes.data(), sizeof(ah));
-    ah.payload_size = (uint32_t)(bytes.size() - sizeof(LAssetHeader));
+    ah.payload_size = (uint32_t)(bytes.size() - sizeof(AssetHeader));
     std::memcpy(bytes.data(), &ah, sizeof(ah));
 
     std::filesystem::create_directories(p_dst.parent_path(), ec);
     return write_file_atomic(p_dst, bytes.data(), bytes.size()) ? OK : FAILED;
 }
 
-bool lmesh_read_section(const std::filesystem::path& p_bin, LMeshSectionType p_type, std::vector<uint8_t>& r_bytes, Guid* r_guid)
+bool mesh_read_section(const std::filesystem::path& p_bin, MeshSectionType p_type, std::vector<uint8_t>& r_bytes, Guid* r_guid)
 {
     r_bytes.clear();
     std::error_code ec;
@@ -1307,12 +1309,12 @@ bool lmesh_read_section(const std::filesystem::path& p_bin, LMeshSectionType p_t
     std::ifstream f(p_bin, std::ios::binary);
     if (!f) return false;
     uint64_t table_at = 0;
-    LMeshSection section{};
+    MeshSection section{};
     if (_section_entry(f, size, p_type, table_at, section) < 0 || section.size == 0 || section.offset + section.size > size) return false;
     if (r_guid) {
-        const std::vector<uint8_t> head = _read_range(f, 0, sizeof(LAssetHeader));
-        if (head.size() != sizeof(LAssetHeader)) return false;
-        LAssetHeader ah;
+        const std::vector<uint8_t> head = _read_range(f, 0, sizeof(AssetHeader));
+        if (head.size() != sizeof(AssetHeader)) return false;
+        AssetHeader ah;
         std::memcpy(&ah, head.data(), sizeof(ah));
         *r_guid = ah.guid;
     }
@@ -1320,7 +1322,7 @@ bool lmesh_read_section(const std::filesystem::path& p_bin, LMeshSectionType p_t
     return r_bytes.size() == section.size;
 }
 
-bool lmesh_replace_section(const std::filesystem::path& p_bin, LMeshSectionType p_type, const std::vector<uint8_t>& p_bytes)
+bool mesh_replace_section(const std::filesystem::path& p_bin, MeshSectionType p_type, const std::vector<uint8_t>& p_bytes)
 {
     std::error_code ec;
     const uint64_t size = std::filesystem::file_size(p_bin, ec);
@@ -1328,16 +1330,16 @@ bool lmesh_replace_section(const std::filesystem::path& p_bin, LMeshSectionType 
     std::ifstream f(p_bin, std::ios::binary);
     if (!f) return false;
     uint64_t table_at = 0;
-    LMeshSection target{};
-    std::vector<LMeshSection> all;
+    MeshSection target{};
+    std::vector<MeshSection> all;
     const int index = _section_entry(f, size, p_type, table_at, target, &all);
     if (index < 0 || target.offset + target.size > size) return false;
 
     uint64_t span_end = size;
     for (size_t i = (size_t)index + 1; i < all.size(); i++) {
-        const LMeshSection& s = all[i];
+        const MeshSection& s = all[i];
         if (s.offset < target.offset) return false;
-        if (s.type == LMeshSectionType::RASTER_RESIDENT || s.type == LMeshSectionType::RASTER_PAGES) return false;
+        if (s.type == MeshSectionType::RASTER_RESIDENT || s.type == MeshSectionType::RASTER_PAGES) return false;
         span_end = std::min(span_end, s.offset);
     }
     if (span_end < target.offset + target.size) return false;
@@ -1355,39 +1357,39 @@ bool lmesh_replace_section(const std::filesystem::path& p_bin, LMeshSectionType 
     out.insert(out.end(), bytes.begin() + (ptrdiff_t)span_end, bytes.end());
 
     for (size_t i = 0; i < all.size(); i++) {
-        LMeshSection s = all[i];
+        MeshSection s = all[i];
         if ((int)i == index) s.size = p_bytes.size();
         else if ((int)i > index) s.offset = (uint64_t)((int64_t)s.offset + delta);
-        std::memcpy(out.data() + table_at + i * sizeof(LMeshSection), &s, sizeof(s));
+        std::memcpy(out.data() + table_at + i * sizeof(MeshSection), &s, sizeof(s));
     }
-    LAssetHeader ah;
+    AssetHeader ah;
     std::memcpy(&ah, out.data(), sizeof(ah));
-    ah.payload_size = (uint32_t)(out.size() - sizeof(LAssetHeader));
+    ah.payload_size = (uint32_t)(out.size() - sizeof(AssetHeader));
     std::memcpy(out.data(), &ah, sizeof(ah));
     return write_file_atomic(p_bin, out.data(), out.size());
 }
 
-bool lmesh_read_materials(const std::filesystem::path& p_bin, std::vector<Guid>& r_materials, Guid* r_guid)
+bool mesh_read_materials(const std::filesystem::path& p_bin, std::vector<Guid>& r_materials, Guid* r_guid)
 {
     r_materials.clear();
     std::vector<uint8_t> bytes;
-    if (!lmesh_read_section(p_bin, LMeshSectionType::MATERIALS, bytes, r_guid) || bytes.size() % sizeof(Guid)) return false;
+    if (!mesh_read_section(p_bin, MeshSectionType::MATERIALS, bytes, r_guid) || bytes.size() % sizeof(Guid)) return false;
     r_materials.resize(bytes.size() / sizeof(Guid));
     std::memcpy(r_materials.data(), bytes.data(), bytes.size());
     return true;
 }
 
-bool lmesh_write_materials(const std::filesystem::path& p_bin, const std::vector<Guid>& p_materials)
+bool mesh_write_materials(const std::filesystem::path& p_bin, const std::vector<Guid>& p_materials)
 {
     std::vector<Guid> current;
-    lmesh_read_materials(p_bin, current);
+    mesh_read_materials(p_bin, current);
     if (current == p_materials) return true;
     std::vector<uint8_t> bytes(p_materials.size() * sizeof(Guid));
     if (!bytes.empty()) std::memcpy(bytes.data(), p_materials.data(), bytes.size());
-    return lmesh_replace_section(p_bin, LMeshSectionType::MATERIALS, bytes);
+    return mesh_replace_section(p_bin, MeshSectionType::MATERIALS, bytes);
 }
 
-bool lmesh_asset_materials(const std::filesystem::path& p_lmesh, Guid& r_guid, std::vector<Guid>& r_materials)
+bool mesh_asset_materials(const std::filesystem::path& p_lmesh, Guid& r_guid, std::vector<Guid>& r_materials)
 {
     r_materials.clear();
     toml::table tbl;
@@ -1401,7 +1403,7 @@ bool lmesh_asset_materials(const std::filesystem::path& p_lmesh, Guid& r_guid, s
     return r_guid.valid();
 }
 
-bool lmesh_save_asset_materials(const std::filesystem::path& p_lmesh, const std::vector<Guid>& p_materials)
+bool mesh_save_asset_materials(const std::filesystem::path& p_lmesh, const std::vector<Guid>& p_materials)
 {
     toml::table tbl;
     try { tbl = toml::parse_file(p_lmesh.string()); }
@@ -1417,6 +1419,288 @@ bool lmesh_save_asset_materials(const std::filesystem::path& p_lmesh, const std:
     std::ostringstream ss;
     ss << tbl;
     return write_file_atomic(p_lmesh, ss.str());
+}
+
+const char* collision_type_name(CollisionType p_type)
+{
+    switch (p_type) {
+        case CollisionType::MESH: return "mesh";
+        case CollisionType::HULL: return "hull";
+        case CollisionType::BOX: return "box";
+        case CollisionType::SPHERE: return "sphere";
+        case CollisionType::CAPSULE: return "capsule";
+        case CollisionType::SHAPES: return "shapes";
+        case CollisionType::CYLINDER: return "cylinder";
+        case CollisionType::TAPERED_CYLINDER: return "tapered_cylinder";
+        case CollisionType::TAPERED_CAPSULE: return "tapered_capsule";
+        case CollisionType::WEDGE: return "wedge";
+        case CollisionType::NONE: return "none";
+        default: return "mesh";
+    }
+}
+
+const char* collision_type_label(CollisionType p_type)
+{
+    switch (p_type) {
+        case CollisionType::MESH: return "Triangle Mesh";
+        case CollisionType::HULL: return "Convex Hull";
+        case CollisionType::BOX: return "Box";
+        case CollisionType::SPHERE: return "Sphere";
+        case CollisionType::CAPSULE: return "Capsule";
+        case CollisionType::SHAPES: return "Shapes";
+        case CollisionType::CYLINDER: return "Cylinder";
+        case CollisionType::TAPERED_CYLINDER: return "Tapered Cylinder";
+        case CollisionType::TAPERED_CAPSULE: return "Tapered Capsule";
+        case CollisionType::WEDGE: return "Wedge";
+        case CollisionType::NONE: return "None";
+        default: return "Triangle Mesh";
+    }
+}
+
+bool collision_type_shape(CollisionType p_type)
+{
+    switch (p_type) {
+        case CollisionType::BOX:
+        case CollisionType::SPHERE:
+        case CollisionType::CAPSULE:
+        case CollisionType::CYLINDER:
+        case CollisionType::TAPERED_CYLINDER:
+        case CollisionType::TAPERED_CAPSULE:
+        case CollisionType::WEDGE:
+            return true;
+        default:
+            return false;
+    }
+}
+
+CollisionType collision_type_from_name(const std::string& p_name, CollisionType p_fallback)
+{
+    for (uint32_t i = 0; i < (uint32_t)CollisionType::COUNT; i++) {
+        if (p_name == collision_type_name((CollisionType)i)) return (CollisionType)i;
+    }
+    return p_fallback;
+}
+
+bool Collision::has_triangle_mesh() const
+{
+    if (type == CollisionType::MESH) return true;
+    for (const CollisionPart& part : parts) {
+        if (part.kind() == CollisionType::MESH) return true;
+    }
+    return false;
+}
+
+Error Collision::from_payload(const uint8_t* p_data, size_t p_size)
+{
+    using enum Error;
+    if (!p_data || p_size < sizeof(CollisionPayloadHeader)) return FAILED;
+
+    CollisionPayloadHeader ph;
+    std::memcpy(&ph, p_data, sizeof(ph));
+    const size_t vertex_bytes = (size_t)ph.vertex_count * sizeof(vec3);
+    const size_t index_bytes = (size_t)ph.triangle_count * 3 * sizeof(uint32_t);
+    if (ph.type >= (uint32_t)CollisionType::COUNT) return FAILED;
+    size_t shape_bytes = 0;
+    uint32_t shape_count = 0;
+    size_t part_bytes = 0;
+    uint32_t part_count = 0;
+    const size_t base = sizeof(ph) + vertex_bytes + index_bytes;
+    if (ph.type == (uint32_t)CollisionType::SHAPES) {
+        if (p_size < base + sizeof(uint32_t)) return FAILED;
+        std::memcpy(&shape_count, p_data + base, sizeof(uint32_t));
+        if (shape_count > (1u << 16)) return FAILED;
+        shape_bytes = sizeof(uint32_t) + (size_t)shape_count * sizeof(CollisionShape);
+        if (p_size >= base + shape_bytes + sizeof(uint32_t)) {
+            std::memcpy(&part_count, p_data + base + shape_bytes, sizeof(uint32_t));
+            if (part_count > (1u << 16)) return FAILED;
+            part_bytes = sizeof(uint32_t) + (size_t)part_count * sizeof(CollisionPart);
+        }
+    }
+    if (p_size != base + shape_bytes + part_bytes) return FAILED;
+
+    const Guid keep = guid;
+    *this = Collision{};
+    guid = keep;
+    type = (CollisionType)ph.type;
+    source_triangles = ph.source_triangle_count;
+    bounds_min = vec3(ph.bounds_min);
+    bounds_max = vec3(ph.bounds_max);
+    center = vec3(ph.center);
+    radius = ph.center.w;
+    rotation = quat(ph.rotation.w, ph.rotation.x, ph.rotation.y, ph.rotation.z);
+    half_extents = vec3(ph.half_extents);
+    half_height = ph.half_extents.w;
+    vertices.resize(ph.vertex_count);
+    indices.resize((size_t)ph.triangle_count * 3);
+    const uint8_t* p = p_data + sizeof(ph);
+    if (vertex_bytes) std::memcpy(vertices.data(), p, vertex_bytes);
+    if (index_bytes) std::memcpy(indices.data(), p + vertex_bytes, index_bytes);
+    for (uint32_t i : indices) {
+        if (i >= ph.vertex_count) return FAILED;
+    }
+    shapes.resize(shape_count);
+    if (shape_count) std::memcpy(shapes.data(), p_data + base + sizeof(uint32_t), (size_t)shape_count * sizeof(CollisionShape));
+    for (const CollisionShape& shape : shapes) {
+        if (!collision_type_shape(shape.kind())) return FAILED;
+    }
+    parts.resize(part_count);
+    if (part_count) std::memcpy(parts.data(), p_data + base + shape_bytes + sizeof(uint32_t), (size_t)part_count * sizeof(CollisionPart));
+    for (const CollisionPart& part : parts) {
+        if (part.kind() != CollisionType::MESH && part.kind() != CollisionType::HULL) return FAILED;
+        if ((uint64_t)part.vertex_first + part.vertex_count > vertices.size() || (uint64_t)part.index_first + part.index_count > indices.size()) return FAILED;
+        for (uint32_t i = part.index_first; i < part.index_first + part.index_count; i++) {
+            if (indices[i] < part.vertex_first || indices[i] >= part.vertex_first + part.vertex_count) return FAILED;
+        }
+    }
+    return OK;
+}
+
+std::vector<uint8_t> Collision::to_payload() const
+{
+    CollisionPayloadHeader ph{};
+    ph.type = (uint32_t)type;
+    ph.vertex_count = (uint32_t)vertices.size();
+    ph.triangle_count = triangle_count();
+    ph.source_triangle_count = source_triangles;
+    ph.bounds_min = vec4(bounds_min, 0.0f);
+    ph.bounds_max = vec4(bounds_max, 0.0f);
+    ph.center = vec4(center, radius);
+    ph.rotation = vec4(rotation.x, rotation.y, rotation.z, rotation.w);
+    ph.half_extents = vec4(half_extents, half_height);
+
+    const size_t vertex_bytes = vertices.size() * sizeof(vec3);
+    const size_t index_bytes = (size_t)ph.triangle_count * 3 * sizeof(uint32_t);
+    const size_t base = sizeof(ph) + vertex_bytes + index_bytes;
+    const bool has_shapes = type == CollisionType::SHAPES;
+    const uint32_t shape_count = has_shapes ? (uint32_t)shapes.size() : 0u;
+    const uint32_t part_count = has_shapes ? (uint32_t)parts.size() : 0u;
+    const size_t shape_bytes = has_shapes ? sizeof(uint32_t) + (size_t)shape_count * sizeof(CollisionShape) : 0;
+    const size_t part_bytes = part_count ? sizeof(uint32_t) + (size_t)part_count * sizeof(CollisionPart) : 0;
+    std::vector<uint8_t> payload(base + shape_bytes + part_bytes);
+    std::memcpy(payload.data(), &ph, sizeof(ph));
+    if (vertex_bytes) std::memcpy(payload.data() + sizeof(ph), vertices.data(), vertex_bytes);
+    if (index_bytes) std::memcpy(payload.data() + sizeof(ph) + vertex_bytes, indices.data(), index_bytes);
+    if (has_shapes) {
+        std::memcpy(payload.data() + base, &shape_count, sizeof(uint32_t));
+        if (shape_count) std::memcpy(payload.data() + base + sizeof(uint32_t), shapes.data(), (size_t)shape_count * sizeof(CollisionShape));
+    }
+    if (part_count) {
+        uint8_t* p = payload.data() + base + shape_bytes;
+        std::memcpy(p, &part_count, sizeof(uint32_t));
+        std::memcpy(p + sizeof(uint32_t), parts.data(), (size_t)part_count * sizeof(CollisionPart));
+    }
+    return payload;
+}
+
+mat4 JointTransform::matrix() const
+{
+    return translate(mat4(1.0f), translation) * mat4_cast(rotation) * glm::scale(mat4(1.0f), scale);
+}
+
+int32_t Skeleton::find(std::string_view p_name) const
+{
+    for (size_t i = 0; i < names.size(); ++i) {
+        if (names[i] == p_name) return (int32_t)i;
+    }
+    return SKELETON_NO_JOINT;
+}
+
+uint64_t Skeleton::fingerprint() const
+{
+    uint64_t h = HASH_FNV_OFFSET;
+    for (size_t i = 0; i < names.size(); ++i) {
+        h = hash_fnv(names[i], h);
+        h = hash_fnv_step(h, (uint64_t)(int64_t)parents[i]);
+    }
+    return h;
+}
+
+void Skeleton::globals(const JointTransform* p_local, mat4* r_global) const
+{
+    for (size_t i = 0; i < names.size(); ++i) {
+        const mat4 local = p_local[i].matrix();
+        r_global[i] = parents[i] == SKELETON_NO_JOINT ? local : r_global[parents[i]] * local;
+    }
+}
+
+Error Skeleton::load_cooked(const std::filesystem::path& p_path)
+{
+    std::vector<uint8_t> payload;
+    Guid owner;
+    if (!mesh_read_section(p_path, MeshSectionType::SKELETON, payload, &owner) || decode(payload) != Error::OK) return Error::FAILED;
+    guid = owner;
+    return Error::OK;
+}
+
+Error Skeleton::save_cooked(const std::filesystem::path& p_path) const
+{
+    std::vector<uint8_t> payload;
+    if (encode(payload) != Error::OK) return Error::FAILED;
+    return mesh_replace_section(p_path, MeshSectionType::SKELETON, payload) ? Error::OK : Error::FAILED;
+}
+
+Error Skeleton::decode(const std::vector<uint8_t>& payload)
+{
+    using enum Error;
+    if (payload.size() < sizeof(SkeletonPayloadHeader)) return FAILED;
+
+    SkeletonPayloadHeader ph;
+    std::memcpy(&ph, payload.data(), sizeof(ph));
+    const size_t parent_bytes = (size_t)ph.joint_count * sizeof(int32_t);
+    const size_t rest_bytes = (size_t)ph.joint_count * sizeof(JointTransform);
+    const size_t base_bytes = sizeof(ph) + parent_bytes + rest_bytes + ph.name_bytes;
+    if (ph.joint_count > SKELETON_MAX_JOINTS || payload.size() < base_bytes) return FAILED;
+
+    const uint8_t* p = payload.data() + sizeof(ph);
+    *this = Skeleton{};
+    parents.resize(ph.joint_count);
+    rest.resize(ph.joint_count);
+    if (ph.joint_count) {
+        std::memcpy(parents.data(), p, parent_bytes);
+        std::memcpy(rest.data(), p + parent_bytes, rest_bytes);
+    }
+
+    const char* text = reinterpret_cast<const char*>(p + parent_bytes + rest_bytes);
+    size_t at = 0;
+    names.resize(ph.joint_count);
+    for (uint32_t i = 0; i < ph.joint_count; ++i) {
+        const size_t len = strnlen(text + at, ph.name_bytes - at);
+        if (at + len >= ph.name_bytes) return FAILED;
+        names[i].assign(text + at, len);
+        at += len + 1;
+        if (parents[i] >= (int32_t)i) return FAILED;
+    }
+
+    if (payload.size() != base_bytes) return FAILED;
+    return OK;
+}
+
+Error Skeleton::encode(std::vector<uint8_t>& r_payload) const
+{
+    using enum Error;
+    const uint32_t count = joint_count();
+    if (count > SKELETON_MAX_JOINTS || parents.size() != count || rest.size() != count) return FAILED;
+
+    std::string text;
+    for (const std::string& n : names) {
+        text.append(n);
+        text.push_back('\0');
+    }
+
+    const SkeletonPayloadHeader ph{ fingerprint(), count, (uint32_t)text.size() };
+    const size_t parent_bytes = (size_t)count * sizeof(int32_t);
+    const size_t rest_bytes = (size_t)count * sizeof(JointTransform);
+    const size_t base_bytes = sizeof(ph) + parent_bytes + rest_bytes + text.size();
+    std::vector<uint8_t>& payload = r_payload;
+    payload.assign(base_bytes, 0);
+    uint8_t* p = payload.data();
+    std::memcpy(p, &ph, sizeof(ph));
+    if (count) {
+        std::memcpy(p + sizeof(ph), parents.data(), parent_bytes);
+        std::memcpy(p + sizeof(ph) + parent_bytes, rest.data(), rest_bytes);
+    }
+    if (!text.empty()) std::memcpy(p + sizeof(ph) + parent_bytes + rest_bytes, text.data(), text.size());
+    return OK;
 }
 
 }

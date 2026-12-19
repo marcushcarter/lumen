@@ -4,7 +4,7 @@
 #include <drivers/vulkan/device_driver_vulkan.h>
 #include <algorithm>
 
-namespace lumen {
+namespace hh {
 
 static constexpr float DEV_LOD_BIAS = 0.25f;
 

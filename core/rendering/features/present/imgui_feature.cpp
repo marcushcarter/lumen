@@ -7,7 +7,7 @@
 #include <imgui.h>
 #include <cstddef>
 
-namespace lumen {
+namespace hh {
 
 static bool _hdr_swapchain(const drivers::DeviceDriverVulkan* p_dd)
 {

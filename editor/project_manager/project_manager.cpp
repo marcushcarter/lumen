@@ -24,7 +24,7 @@
 #include <fstream>
 #include <numbers>
 
-namespace lumen {
+namespace hh {
 
 Error ProjectManager::initialize()
 {
@@ -580,7 +580,7 @@ void ProjectManager::_new_project_validate()
     if (new_project_create_folder && !_folder_name_valid(name)) { new_project_message = "Project name can't be used as a folder name."; return; }
     if (base.empty() || !base.is_absolute()) { new_project_message = "Choose a full project path."; return; }
     if (!std::filesystem::is_directory(base, ec)) { new_project_message = "The project path doesn't exist."; return; }
-    if (std::filesystem::exists(new_project_root / Project::FILE_NAME, ec)) { new_project_message = "That folder already contains a Lumen project."; return; }
+    if (std::filesystem::exists(new_project_root / Project::FILE_NAME, ec)) { new_project_message = "That folder already contains a Hammerhead project."; return; }
 
     if (std::filesystem::exists(new_project_root, ec)) {
         if (!std::filesystem::is_directory(new_project_root, ec)) { new_project_message = "A file with that name already exists at the project path."; return; }

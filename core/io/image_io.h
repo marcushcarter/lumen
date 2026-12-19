@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 template<typename T, int Channels>
 struct ImageData

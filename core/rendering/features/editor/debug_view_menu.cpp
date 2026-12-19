@@ -2,7 +2,7 @@
 #include <core/rendering/features/editor/debug_view.h>
 #include <imgui.h>
 
-namespace lumen {
+namespace hh {
 
 void debug_view_menu_items(int& r_view)
 {

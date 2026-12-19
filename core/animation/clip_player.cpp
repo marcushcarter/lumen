@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 void ClipPlayer::advance(float p_dt, float p_duration)
 {
@@ -17,13 +17,13 @@ void ClipPlayer::advance(float p_dt, float p_duration)
     }
 }
 
-void clip_track_map(const LSkeleton& p_skeleton, const LAnimation& p_clip, std::vector<int32_t>& r_map)
+void clip_track_map(const Skeleton& p_skeleton, const Animation& p_clip, std::vector<int32_t>& r_map)
 {
     r_map.resize(p_clip.track_count());
     for (uint32_t t = 0; t < p_clip.track_count(); ++t) r_map[t] = p_skeleton.find(p_clip.tracks[t]);
 }
 
-static int32_t _hips(const LSkeleton& p_skeleton)
+static int32_t _hips(const Skeleton& p_skeleton)
 {
     const uint32_t count = p_skeleton.joint_count();
     std::vector<uint32_t> size(count, 1u);
@@ -39,7 +39,7 @@ static int32_t _hips(const LSkeleton& p_skeleton)
     return best;
 }
 
-static float _hips_height(const LSkeleton& p_skeleton)
+static float _hips_height(const Skeleton& p_skeleton)
 {
     const int32_t hips = _hips(p_skeleton);
     if (hips == SKELETON_NO_JOINT) return 0.0f;
@@ -48,7 +48,7 @@ static float _hips_height(const LSkeleton& p_skeleton)
     return length(vec3(global[hips][3]) - vec3(global[p_skeleton.parents[hips]][3]));
 }
 
-void clip_retarget(const LSkeleton& p_source, const LSkeleton& p_target, const std::vector<int32_t>& p_map, ClipRetarget& r_retarget)
+void clip_retarget(const Skeleton& p_source, const Skeleton& p_target, const std::vector<int32_t>& p_map, ClipRetarget& r_retarget)
 {
     r_retarget = {};
     if (p_source.guid == p_target.guid || p_source.joint_count() == 0 || p_target.joint_count() == 0) return;

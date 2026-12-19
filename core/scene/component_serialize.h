@@ -3,7 +3,7 @@
 #include <core/scene/components.h>
 #include <core/scene/scene_settings.h>
 
-namespace lumen {
+namespace hh {
 
 void serialize(Archive& a, NameComponent& r_c);
 void serialize(Archive& a, TransformComponent& r_c);

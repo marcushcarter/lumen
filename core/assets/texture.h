@@ -4,7 +4,7 @@
 #include <string>
 #include <type_traits>
 
-namespace lumen {
+namespace hh {
 
 enum class TextureUsage : uint8_t { COLOR, NORMAL, MASK, LINEAR };
 enum class TextureQuality : uint8_t { FAST, NORMAL, BEST };
@@ -15,9 +15,9 @@ const char* texture_quality_name(TextureQuality p_quality);
 TextureQuality texture_quality_from_name(const std::string& p_name, TextureQuality p_fallback);
 
 enum class TextureFlags : uint32_t { NONE = 0, SRGB = 1u << 0, NORMAL_MAP = 1u << 1 };
-LUMEN_ENUM_FLAGS(TextureFlags)
+HH_ENUM_FLAGS(TextureFlags)
 
-struct LTexturePayloadHeader
+struct TexturePayloadHeader
 {
     uint32_t vk_format;
     uint32_t width;
@@ -27,7 +27,7 @@ struct LTexturePayloadHeader
     uint32_t _pad;
 };
 
-static_assert(sizeof(LTexturePayloadHeader) == 24, "LTexturePayloadHeader layout changed");
-static_assert(std::is_trivially_copyable_v<LTexturePayloadHeader>, "must be blittable");
+static_assert(sizeof(TexturePayloadHeader) == 24, "TexturePayloadHeader layout changed");
+static_assert(std::is_trivially_copyable_v<TexturePayloadHeader>, "must be blittable");
 
 }

@@ -7,7 +7,7 @@
 #include <imgui.h>
 #include <algorithm>
 
-namespace lumen {
+namespace hh {
 
 void DevMenu::load(const std::filesystem::path& p_path)
 {

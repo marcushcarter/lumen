@@ -9,7 +9,7 @@
 #include <vector>
 #include <string>
 
-namespace lumen::drivers {
+namespace hh::drivers {
 
 struct DriverDevice
 {

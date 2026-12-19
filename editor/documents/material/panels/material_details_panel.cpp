@@ -5,11 +5,11 @@
 #include <core/rendering/renderer.h>
 #include <imgui.h>
 
-namespace lumen {
+namespace hh {
 
 void MaterialDetailsPanel::_draw_warnings(EditorContext& )
 {
-    LMaterial& m = tab->material;
+    Material& m = tab->material;
 
     if (m.alpha_mode == AlphaMode::MASKED && !m.mask_texture.valid()) {
         ui_warning("Masked with no mask texture: renders as opaque");
@@ -19,7 +19,7 @@ void MaterialDetailsPanel::_draw_warnings(EditorContext& )
 void MaterialDetailsPanel::draw_contents(EditorContext& ctx)
 {
     if (!tab) return;
-    LMaterial& m = tab->material;
+    Material& m = tab->material;
     bool changed = false;
     ui_field_push_style();
 

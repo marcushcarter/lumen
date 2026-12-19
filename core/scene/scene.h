@@ -16,7 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 enum class EntityId : uint64_t {};
 using Registry = entt::basic_registry<EntityId>;

@@ -3,7 +3,7 @@
 #include <vector>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 struct IdMap
 {

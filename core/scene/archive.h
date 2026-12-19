@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 using namespace glm;
 

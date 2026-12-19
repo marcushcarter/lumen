@@ -15,7 +15,7 @@
 #include <cmath>
 #include <sstream>
 
-namespace lumen {
+namespace hh {
 
 Error AnimationDocument::create(EditorContext& ctx)
 {
@@ -31,7 +31,7 @@ Error AnimationDocument::create(EditorContext& ctx)
     }
     auto section = tbl[asset_type_section(AssetType::ANIMATION)];
     if (const toml::table* t = section.as_table()) {
-        LAnimation authored;
+        Animation authored;
         AnimationCooker::read_authored(*t, authored);
         AnimationCooker::read_source(*t, source_curves);
         events = std::move(authored.events);
@@ -68,7 +68,7 @@ Error AnimationDocument::save(EditorContext& ctx)
     catch (const toml::parse_error&) { return FAILED; }
     toml::table* section = tbl[asset_type_section(AssetType::ANIMATION)].as_table();
     if (!section) return FAILED;
-    LAnimation authored;
+    Animation authored;
     authored.events = events;
     authored.curves = curves;
     AnimationCooker::write_authored(*section, authored);
@@ -148,7 +148,7 @@ void AnimationDocument::_sync_preview(EditorContext& ctx)
     _mapped_version = rig_preview.version;
     clip_track_map(rig_preview.skeleton_data(), clip, _track_map);
     _retarget = {};
-    LSkeleton authored;
+    Skeleton authored;
     if (ctx.project && clip.skeleton.valid() && authored.load_cooked(ctx.project->content_path(clip.skeleton)) == Error::OK) clip_retarget(authored, rig_preview.skeleton_data(), _track_map, _retarget);
     missing_tracks = 0;
     for (int32_t j : _track_map) {
@@ -196,7 +196,7 @@ void AnimationDocument::_draw_meta(DebugDraw& r_draw) const
 
 void AnimationDocument::_pose()
 {
-    const LSkeleton& skeleton = rig_preview.skeleton_data();
+    const Skeleton& skeleton = rig_preview.skeleton_data();
     if (skeleton.joint_count() == 0) return;
     _local = skeleton.rest;
     clip_sample(BoundClip{ &clip, &_track_map, &_retarget }, player.time, _local.data());

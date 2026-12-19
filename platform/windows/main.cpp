@@ -26,12 +26,12 @@ static void _attach_console_or_null()
 }
 #endif
 
-static std::unique_ptr<lumen::Application> _create_application(const lumen::LaunchArgs& p_args, lumen::ApplicationCreateInfo& info)
+static std::unique_ptr<hh::Application> _create_application(const hh::LaunchArgs& p_args, hh::ApplicationCreateInfo& info)
 {
 #if defined(APP_EDITOR)
     if (!p_args.game) {
         info.window_title = "Editor";
-        return std::make_unique<lumen::EditorApplication>();
+        return std::make_unique<hh::EditorApplication>();
     }
 #endif
 
@@ -41,7 +41,7 @@ static std::unique_ptr<lumen::Application> _create_application(const lumen::Laun
     info.window_title = "Game";
 #endif
 
-    auto game = std::make_unique<lumen::GameApplication>();
+    auto game = std::make_unique<hh::GameApplication>();
     game->project_root = p_args.project;
     game->world_path = p_args.world;
     game->show_splash = !p_args.pie;
@@ -51,19 +51,19 @@ static std::unique_ptr<lumen::Application> _create_application(const lumen::Laun
 
 static int _run_app()
 {
-    lumen::ApplicationCreateInfo info;
+    hh::ApplicationCreateInfo info;
     info.width = 1280;
     info.height = 720;
 
-    const lumen::LaunchArgs args = lumen::LaunchArgs::parse_command_line();
+    const hh::LaunchArgs args = hh::LaunchArgs::parse_command_line();
     info.debug = args.debug;
 
     auto app = _create_application(args, info);
 
-    lumen::Error err = app->initialize(info);
-    if (err == lumen::Error::OK) err = app->run();
-    if (err != lumen::Error::OK) app->report_fatal_error(err);
-    return err == lumen::Error::OK ? 0 : 1;
+    hh::Error err = app->initialize(info);
+    if (err == hh::Error::OK) err = app->run();
+    if (err != hh::Error::OK) app->report_fatal_error(err);
+    return err == hh::Error::OK ? 0 : 1;
 }
 
 #if defined(APP_CONSOLE)

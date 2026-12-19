@@ -4,7 +4,7 @@
 #include <imgui.h>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 static constexpr ImVec2 WINDOW_SIZE = ImVec2(520.0f, 420.0f);
 

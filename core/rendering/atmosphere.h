@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 using namespace glm;
 

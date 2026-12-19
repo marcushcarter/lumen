@@ -1,5 +1,5 @@
 #pragma once
-#include <core/assets/lmesh.h>
+#include <core/assets/mesh.h>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -10,14 +10,14 @@
 #include <thread>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct MeshPageReader
 {
     struct Source {
         std::filesystem::path path;
         uint32_t flags = 0;
-        std::shared_ptr<const LMeshData> tables;
+        std::shared_ptr<const MeshData> tables;
     };
 
     struct Request {
@@ -34,8 +34,8 @@ struct MeshPageReader
         uint32_t page = 0;
         uint32_t bytes = 0;
         const char* error = nullptr;
-        LMeshPageData data;
-        LMeshPackedPage packed;
+        MeshPageData data;
+        MeshPackedPage packed;
     };
 
     static constexpr uint32_t MAX_WORKERS = 4;

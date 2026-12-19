@@ -4,7 +4,7 @@
 #include <string>
 #include <string_view>
 
-namespace lumen {
+namespace hh {
 
 void str_lower(std::string& r_text);
 std::string str_lowered(std::string_view p_text);

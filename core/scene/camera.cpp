@@ -1,6 +1,6 @@
 #include <core/scene/camera.h>
 
-namespace lumen {
+namespace hh {
 
 vec3 Camera::forward() const { return rotation * vec3(0.0f, 0.0f, -1.0f); }
 vec3 Camera::right() const { return rotation * vec3(1.0f, 0.0f, 0.0f); }

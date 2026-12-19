@@ -1,6 +1,6 @@
 #include <editor/assets/resource_viewer_panel.h>
 #include <core/assets/asset_common.h>
-#include <core/assets/ltexture.h>
+#include <core/assets/texture.h>
 #include <core/project/project.h>
 #include <core/rendering/renderer.h>
 #include <drivers/imgui/imgui_driver.h>
@@ -22,7 +22,7 @@
 #include <cmath>
 #include <cstdio>
 
-namespace lumen {
+namespace hh {
 
 using Image = drivers::DeviceDriverVulkan::Image;
 
@@ -219,7 +219,7 @@ void ResourceViewerPanel::_draw_texture_info(EditorContext& ctx)
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextDisabled("Source: %s", _source.empty() ? "None" : _source.c_str());
         ImGui::PopTextWrapPos();
-        if (const LTexture* tex = texture(ctx)) {
+        if (const Texture* tex = texture(ctx)) {
             const Image& image = tex->image;
             char format[64];
             TextureViewer::format_name(image.format, format, sizeof(format));
@@ -235,14 +235,14 @@ void ResourceViewerPanel::_draw_texture_info(EditorContext& ctx)
     ui_field_pop_style();
 }
 
-const LTexture* ResourceViewerPanel::texture(EditorContext& ctx) const
+const Texture* ResourceViewerPanel::texture(EditorContext& ctx) const
 {
     return kind == ViewerKind::TEXTURE && ctx.renderer ? ctx.renderer->textures.get(guid) : nullptr;
 }
 
 uint8_t ResourceViewerPanel::visible_channels(EditorContext& ctx) const
 {
-    const LTexture* tex = texture(ctx);
+    const Texture* tex = texture(ctx);
     if (!tex) return 0;
     const uint8_t mask = channels & TextureViewer::channel_mask(TextureViewer::channel_count(tex->image.format));
     return normal_view ? mask | TextureViewer::VIEW_NORMAL : mask;
@@ -251,7 +251,7 @@ uint8_t ResourceViewerPanel::visible_channels(EditorContext& ctx) const
 void ResourceViewerPanel::draw_contents(EditorContext& ctx)
 {
     const UiStyle& ui = ui_style();
-    const LTexture* tex = texture(ctx);
+    const Texture* tex = texture(ctx);
     const VkImage image = tex ? tex->image.image : VK_NULL_HANDLE;
     if (image != _image) {
         _release_views(ctx);
@@ -302,7 +302,7 @@ void ResourceViewerPanel::_draw_texture_toolbar(EditorContext& ctx)
 {
     static constexpr const char* LABELS[4] = { "R##channel_r", "G##channel_g", "B##channel_b", "A##channel_a" };
     static constexpr const char* TIPS[4] = { "Red", "Green", "Blue", "Alpha" };
-    const LTexture* tex = texture(ctx);
+    const Texture* tex = texture(ctx);
     const uint8_t available = tex ? TextureViewer::channel_mask(TextureViewer::channel_count(tex->image.format)) : 0;
 
     ToolbarRow bar;
@@ -329,7 +329,7 @@ void ResourceViewerPanel::_draw_texture_canvas(EditorContext& ctx, ImVec2 p_min,
     const ImVec2 size(p_max.x - p_min.x, p_max.y - p_min.y);
     if (size.x < 1.0f || size.y < 1.0f) return;
 
-    const LTexture* tex = texture(ctx);
+    const Texture* tex = texture(ctx);
     if (!tex) {
         _draw_empty(p_min, p_max, "Texture is not loaded.");
         return;

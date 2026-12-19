@@ -5,7 +5,7 @@
 #include <string>
 #include <filesystem>
 
-namespace lumen {
+namespace hh {
 
 struct ProjectSettings
 {

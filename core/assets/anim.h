@@ -1,17 +1,17 @@
 #pragma once
-#include <core/assets/lskeleton.h>
+#include <core/assets/mesh.h>
 #include <cstdint>
 #include <filesystem>
 #include <string>
 #include <type_traits>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 inline constexpr uint32_t ANIM_MAX_TRACKS = SKELETON_MAX_JOINTS;
 inline constexpr uint32_t ANIM_MAX_FRAMES = 1u << 20;
 
-struct LAnimPayloadHeader
+struct AnimPayloadHeader
 {
     Guid skeleton;
     float duration;
@@ -22,8 +22,8 @@ struct LAnimPayloadHeader
     uint32_t _pad;
 };
 
-static_assert(sizeof(LAnimPayloadHeader) == 32, "LAnimPayloadHeader layout changed");
-static_assert(std::is_trivially_copyable_v<LAnimPayloadHeader>, "must be blittable");
+static_assert(sizeof(AnimPayloadHeader) == 32, "AnimPayloadHeader layout changed");
+static_assert(std::is_trivially_copyable_v<AnimPayloadHeader>, "must be blittable");
 
 enum class ClipRole : uint8_t
 {
@@ -116,7 +116,7 @@ struct ClipMeta
     bool has_root_motion() const { return distance > 0.05f; }
 };
 
-struct LAnimation
+struct Animation
 {
     Guid guid;
     Guid skeleton;

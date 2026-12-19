@@ -1,12 +1,12 @@
-#include <core/assets/lscene.h>
+#include <core/assets/scene.h>
 #include <core/assets/asset_common.h>
 #include <core/io/file_io.h>
 #include <toml++/toml.hpp>
 #include <sstream>
 
-namespace lumen {
+namespace hh {
 
-Error LScene::load(const std::filesystem::path& p_path)
+Error SceneAsset::load(const std::filesystem::path& p_path)
 {
     using enum Error;
     toml::table tbl;
@@ -16,17 +16,17 @@ Error LScene::load(const std::filesystem::path& p_path)
     auto asset = tbl["asset"];
     if (asset_type_from_u32((uint32_t)asset["type"].value_or<int64_t>(0)) != AssetType::SCENE) return FAILED;
 
-    *this = LScene{};
+    *this = SceneAsset{};
     guid = Guid::from_string(asset["guid"].value_or(std::string{}));
     return OK;
 }
 
-Error LScene::save(const std::filesystem::path& p_path) const
+Error SceneAsset::save(const std::filesystem::path& p_path) const
 {
     using enum Error;
     toml::table tbl{
         { "asset", toml::table{
-            { "version", static_cast<int64_t>(LASSET_VERSION) },
+            { "version", static_cast<int64_t>(ASSET_VERSION) },
             { "guid", guid.valid() ? guid.to_string() : std::string{} },
             { "type", static_cast<int64_t>(AssetType::SCENE) } }},
         { std::string(asset_type_section(AssetType::SCENE)), toml::table{} },

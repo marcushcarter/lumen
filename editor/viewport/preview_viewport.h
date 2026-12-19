@@ -7,7 +7,7 @@
 #include <imgui.h>
 #include <functional>
 
-namespace lumen {
+namespace hh {
 
 struct PreviewViewport
 {

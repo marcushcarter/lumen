@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct Scene;
 struct RenderPath;

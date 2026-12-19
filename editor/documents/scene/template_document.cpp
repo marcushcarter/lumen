@@ -11,7 +11,7 @@
 #include <cfloat>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 Error TemplateDocument::load()
 {
@@ -121,7 +121,7 @@ bool TemplateDocument::frame(EditorContext& ctx)
     scene.view<MeshComponent>([&](Entity p_entity, const MeshComponent& p_model) {
         const MeshSlotCache::Entry* entry = ctx.renderer->mesh_slots.get(p_model.mesh);
         if (!entry || !entry->mesh.valid()) return;
-        const LMesh* mesh = ctx.renderer->geometry.get(ctx.renderer->geometry.find(entry->mesh));
+        const Mesh* mesh = ctx.renderer->geometry.get(ctx.renderer->geometry.find(entry->mesh));
         if (!mesh) {
             pending = true;
             return;

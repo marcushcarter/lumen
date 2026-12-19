@@ -1,13 +1,13 @@
 #include <editor/assets/content_cooker.h>
-#include <core/assets/lmaterial.h>
-#include <core/assets/llocomotion.h>
-#include <core/assets/lmesh.h>
+#include <core/assets/material.h>
+#include <core/assets/locomotion.h>
+#include <core/assets/mesh.h>
 #include <core/project/project.h>
 #include <core/scene/scene_file.h>
 #include <core/scene/template.h>
 #include <system_error>
 
-namespace lumen {
+namespace hh {
 
 bool ContentCooker::_stale(const std::filesystem::path& p_source, const std::filesystem::path& p_cooked, AssetType p_type)
 {
@@ -16,7 +16,7 @@ bool ContentCooker::_stale(const std::filesystem::path& p_source, const std::fil
     if (ec) return true;
     const auto source_time = std::filesystem::last_write_time(p_source, ec);
     if (ec || source_time > cooked_time) return true;
-    LAssetHeader header{};
+    AssetHeader header{};
     return !read_asset_header(p_cooked, header) || header.type != p_type;
 }
 
@@ -24,19 +24,19 @@ void ContentCooker::_cook_mesh_materials(const Project& p_project, const std::fi
 {
     Guid guid;
     std::vector<Guid> materials;
-    if (!lmesh_asset_materials(p_source, guid, materials)) {
+    if (!mesh_asset_materials(p_source, guid, materials)) {
         log_write("Cook: couldn't read '%s'.", p_source.string().c_str());
         r_result.failed++;
         return;
     }
     const std::filesystem::path bin = p_project.content_path(guid);
     std::vector<Guid> current;
-    lmesh_read_materials(bin, current);
+    mesh_read_materials(bin, current);
     if (current == materials) {
         r_result.current++;
         return;
     }
-    if (!lmesh_write_materials(bin, materials)) {
+    if (!mesh_write_materials(bin, materials)) {
         log_write("Cook: couldn't write the materials into '%s'.", bin.string().c_str());
         r_result.failed++;
         return;
@@ -46,7 +46,7 @@ void ContentCooker::_cook_mesh_materials(const Project& p_project, const std::fi
 
 void ContentCooker::_cook_file(const Project& p_project, const std::filesystem::path& p_source, AssetType p_type, Result& r_result)
 {
-    LMaterial material;
+    Material material;
     Guid guid;
     if (material.load(p_source) == Error::OK) guid = material.guid;
     if (!guid.valid()) {
@@ -56,7 +56,7 @@ void ContentCooker::_cook_file(const Project& p_project, const std::filesystem::
     }
 
     const std::filesystem::path cooked = p_project.content_path(guid);
-    LMaterial current;
+    Material current;
     if (!_stale(p_source, cooked, p_type) && current.load_cooked(cooked) == Error::OK) {
         r_result.current++;
         return;
@@ -108,7 +108,7 @@ ContentCooker::Result ContentCooker::cook(const Project& p_project)
         else if (ext == ".lmaterial") _cook_file(p_project, it->path(), AssetType::MATERIAL, result);
         else if (ext == SceneFile::EXTENSION) _cook_copy(p_project, it->path(), SceneFile::EXTENSION, result);
         else if (ext == TemplateLibrary::EXTENSION) _cook_copy(p_project, it->path(), TemplateLibrary::EXTENSION, result);
-        else if (ext == LLocomotionSet::EXTENSION) _cook_copy(p_project, it->path(), LLocomotionSet::EXTENSION, result);
+        else if (ext == LocomotionSet::EXTENSION) _cook_copy(p_project, it->path(), LocomotionSet::EXTENSION, result);
     }
     if (ec) {
         log_write("Cook: couldn't scan '%s' (%s).", p_project.assets_dir.string().c_str(), ec.message().c_str());

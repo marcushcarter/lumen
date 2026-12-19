@@ -6,13 +6,13 @@
 #include <cstdint>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct EditorSelection;
 
 struct ScenePanel : Panel
 {
-    static constexpr const char* PAYLOAD = "LUMEN_OUTLINER";
+    static constexpr const char* PAYLOAD = "HH_OUTLINER";
     static constexpr uint32_t NONE = 0xFFFFFFFF;
     static constexpr double WORLD_REFRESH_INTERVAL = 0.25;
 

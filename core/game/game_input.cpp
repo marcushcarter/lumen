@@ -3,7 +3,7 @@
 #include <imgui_internal.h>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 static float _analog(ImGuiKey p_key)
 {

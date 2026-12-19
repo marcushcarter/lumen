@@ -15,7 +15,7 @@
 #include <core/base/strings.h>
 #include <cstdio>
 
-namespace lumen {
+namespace hh {
 
 bool AssetDocument::_resolve_path(EditorContext& ctx)
 {

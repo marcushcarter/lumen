@@ -11,7 +11,7 @@
 #include <cfloat>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 const Camera& PreviewViewport::_camera(EditorContext& ctx) const
 {

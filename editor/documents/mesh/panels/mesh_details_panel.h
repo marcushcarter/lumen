@@ -2,7 +2,7 @@
 #include <editor/layout/panel.h>
 #include <IconsFontAwesome6.h>
 
-namespace lumen {
+namespace hh {
 
 struct MeshDocument;
 

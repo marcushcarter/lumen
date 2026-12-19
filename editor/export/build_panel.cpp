@@ -8,7 +8,7 @@
 #include <cfloat>
 #include <cstdio>
 
-namespace lumen {
+namespace hh {
 
 bool BuildPanel::_text_setting(const char* p_label, const char* p_hint, const char* p_tooltip, char* r_buf, std::string& r_value)
 {

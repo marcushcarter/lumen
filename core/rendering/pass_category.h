@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 inline constexpr const char* PASS_CATEGORY_UPLOAD = "Upload";
 inline constexpr const char* PASS_CATEGORY_CULLING = "Culling";

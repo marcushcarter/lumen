@@ -15,7 +15,7 @@
 #include <fstream>
 #include <sstream>
 
-namespace lumen {
+namespace hh {
 
 /****************/
 /**** SHARED ****/
@@ -165,7 +165,7 @@ std::string SceneFile::write_text(Scene& r_world, const SceneFile& p_file)
 
     toml::table tbl{
         { "asset", toml::table{
-            { "version", static_cast<int64_t>(LASSET_VERSION) },
+            { "version", static_cast<int64_t>(ASSET_VERSION) },
             { "guid", p_file.guid.valid() ? p_file.guid.to_string() : std::string{} },
             { "type", static_cast<int64_t>(tmpl ? AssetType::TEMPLATE : AssetType::SCENE) } }},
         { std::string(tmpl ? TEMPLATE_SECTION : SECTION), std::move(section) },

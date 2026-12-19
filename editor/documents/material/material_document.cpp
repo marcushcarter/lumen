@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 Error MaterialDocument::create(EditorContext& ctx)
 {
@@ -61,7 +61,7 @@ void MaterialDocument::tick(EditorContext& ctx, float p_dt)
 void MaterialDocument::fit(EditorContext& ctx, float p_aspect)
 {
     if (!ctx.renderer || p_aspect <= 0.0f) return;
-    const LMesh* mesh = ctx.renderer->geometry.get(ctx.renderer->geometry.find(BuiltinMeshes::SPHERE));
+    const Mesh* mesh = ctx.renderer->geometry.get(ctx.renderer->geometry.find(BuiltinMeshes::SPHERE));
     if (!mesh) return;
     const float half_y = orbit.camera.fov_y * 0.5f;
     const float half_x = std::atan(std::tan(half_y) * p_aspect);
@@ -77,7 +77,7 @@ void MaterialDocument::fit(EditorContext& ctx, float p_aspect)
 void MaterialDocument::_frame_preview(EditorContext& ctx)
 {
     if (_framed || !ctx.renderer) return;
-    if (const LMesh* mesh = ctx.renderer->geometry.get(ctx.renderer->geometry.find(BuiltinMeshes::SPHERE))) {
+    if (const Mesh* mesh = ctx.renderer->geometry.get(ctx.renderer->geometry.find(BuiltinMeshes::SPHERE))) {
         orbit.frame(glm::vec3(mesh->bounds_sphere), mesh->bounds_sphere.w);
         _framed = true;
     }

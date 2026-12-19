@@ -4,7 +4,7 @@
 #include <editor/application/editor_context.h>
 #include <imgui.h>
 
-namespace lumen {
+namespace hh {
 
 ImU32 asset_type_color(AssetType p_type);
 const char* asset_type_label(AssetType p_type);

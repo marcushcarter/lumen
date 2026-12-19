@@ -1,12 +1,12 @@
 #pragma once
-#include <core/assets/lterrain.h>
+#include <core/assets/terrain.h>
 #include <core/assets/guid.h>
 #include <core/base/error.h>
 #include <glm/glm.hpp>
 #include <filesystem>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 using namespace glm;
 
@@ -16,12 +16,12 @@ struct TerrainSource
 
     Guid guid;
     std::filesystem::path path;
-    LTerrainPayloadHeader header{};
+    TerrainPayloadHeader header{};
     std::vector<uint16_t> bounds;
     std::vector<uint16_t> coarse;
-    std::vector<LTerrainTileEntry> tiles;
-    uint64_t lod_offsets[LTERRAIN_LOD_COUNT] = {};
-    uint32_t bounds_level_base[LTERRAIN_LOD_COUNT] = {};
+    std::vector<TerrainTileEntry> tiles;
+    uint64_t lod_offsets[TERRAIN_LOD_COUNT] = {};
+    uint32_t bounds_level_base[TERRAIN_LOD_COUNT] = {};
 
     Error open(Guid p_guid, const std::filesystem::path& p_path);
     void close();

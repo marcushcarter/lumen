@@ -4,7 +4,7 @@
 #include <future>
 #include <filesystem>
 
-namespace lumen {
+namespace hh {
 
 struct ScreenshotFeature : Feature
 {

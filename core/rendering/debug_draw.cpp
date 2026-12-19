@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 DebugDraw& debug_draw()
 {

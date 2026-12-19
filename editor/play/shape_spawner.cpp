@@ -7,7 +7,7 @@
 #include <cmath>
 #include <iterator>
 
-namespace lumen {
+namespace hh {
 
 static constexpr const char* SPAWN_SHAPE_NAMES[] = { "Random", "Box", "Plank", "Crate", "Ball", "Barrel", "Capsule", "Log", "Boulder" };
 static_assert(std::size(SPAWN_SHAPE_NAMES) == (size_t)SpawnShape::COUNT);

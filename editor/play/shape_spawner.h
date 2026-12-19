@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <random>
 
-namespace lumen {
+namespace hh {
 
 using namespace glm;
 

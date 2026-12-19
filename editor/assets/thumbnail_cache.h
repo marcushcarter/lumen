@@ -2,8 +2,8 @@
 #include <core/rendering/render_view.h>
 #include <core/rendering/render_path/thumbnail_render_path.h>
 #include <core/assets/asset_common.h>
-#include <core/assets/lanim.h>
-#include <core/assets/lmaterial.h>
+#include <core/assets/anim.h>
+#include <core/assets/material.h>
 #include <core/assets/guid.h>
 #include <core/scene/scene.h>
 #include <core/scene/camera.h>
@@ -17,7 +17,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct EditorContext;
 
@@ -75,9 +75,9 @@ struct ThumbnailCache
         Camera camera;
     };
 
-    struct ParsedMaterial { uint64_t stamp = 0; LMaterial material; };
+    struct ParsedMaterial { uint64_t stamp = 0; Material material; };
     struct ParsedMesh { uint64_t stamp = 0; Guid guid; std::vector<Guid> materials; };
-    struct ParsedAnimation { uint64_t stamp = 0; LAnimation clip; Guid mesh; };
+    struct ParsedAnimation { uint64_t stamp = 0; Animation clip; Guid mesh; };
     struct Retired { drivers::DeviceDriverVulkan::Image image; uint64_t frame = 0; };
     struct PendingWrite { JobCounter counter; bool ok = false; };
     struct TextureView { VkImage image = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; };
@@ -138,7 +138,7 @@ struct ThumbnailCache
     bool _template_bounds(EditorContext& ctx, const Job& p_job, vec3& r_center, float& r_radius) const;
     void _place_template(const Job& p_job);
     Readiness _ready(EditorContext& ctx, const Job& p_job);
-    const LMaterial* _parsed_material(EditorContext& ctx, Guid p_guid, uint64_t& r_stamp);
+    const Material* _parsed_material(EditorContext& ctx, Guid p_guid, uint64_t& r_stamp);
     const ParsedMesh* _parsed_mesh(EditorContext& ctx, Guid p_guid, uint64_t& r_stamp);
     const ParsedAnimation* _parsed_animation(EditorContext& ctx, Guid p_guid, uint64_t& r_stamp);
     void _pose_animation(Guid p_guid);

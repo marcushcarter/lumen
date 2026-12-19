@@ -16,7 +16,7 @@
 #include <algorithm>
 #include <sstream>
 
-namespace lumen {
+namespace hh {
 
 Error MeshDocument::create(EditorContext& ctx)
 {
@@ -34,7 +34,7 @@ Error MeshDocument::create(EditorContext& ctx)
     preview.remove<StaticTag>(_preview_entity);
     preview.add<PoseComponent>(_preview_entity);
     Guid asset_guid;
-    lmesh_asset_materials(path, asset_guid, saved_materials);
+    mesh_asset_materials(path, asset_guid, saved_materials);
     materials = saved_materials;
     _preview_materials = materials;
     ctx.renderer->mesh_slots.set(_preview_model, guid, _preview_materials);
@@ -54,7 +54,7 @@ Error MeshDocument::save(EditorContext& ctx)
         _collision_poll = -1.0e9;
     }
     if (materials_dirty()) {
-        if (!lmesh_save_asset_materials(path, materials)) {
+        if (!mesh_save_asset_materials(path, materials)) {
             log_write("Mesh: failed to save the materials of '%s'.", path.string().c_str());
             return FAILED;
         }
@@ -111,7 +111,7 @@ void MeshDocument::_refresh_stats(EditorContext& ctx)
     if (ec || t == _stats_time) return;
     _stats_time = t;
     _framed = false;
-    if (!lmesh_read_stats(bin, mesh_stats)) mesh_stats = {};
+    if (!mesh_read_stats(bin, mesh_stats)) mesh_stats = {};
 }
 
 void MeshDocument::_refresh_collision(EditorContext& ctx)
@@ -132,7 +132,7 @@ void MeshDocument::_refresh_collision(EditorContext& ctx)
         if (!ec && t != collision.time) {
             collision.time = t;
             std::vector<uint8_t> payload;
-            collision.loaded = lmesh_read_collision(bin, payload) && collision.data.from_payload(payload.data(), payload.size()) == Error::OK;
+            collision.loaded = mesh_read_collision(bin, payload) && collision.data.from_payload(payload.data(), payload.size()) == Error::OK;
         }
     }
 
@@ -156,7 +156,7 @@ void MeshDocument::_refresh_materials(EditorContext& ctx)
     if (path.empty()) return;
     Guid asset_guid;
     std::vector<Guid> disk;
-    if (!lmesh_asset_materials(path, asset_guid, disk) || disk == saved_materials) return;
+    if (!mesh_asset_materials(path, asset_guid, disk) || disk == saved_materials) return;
     if (!materials_dirty()) materials = disk;
     saved_materials = disk;
 }
@@ -250,7 +250,7 @@ void MeshDocument::_draw_collision(DebugDraw& r_draw) const
     const std::vector<CollisionShapeSettings>& shapes = collision.edit.shapes;
     for (size_t i = 0; i < shapes.size(); i++) {
         if (shapes[i].generated()) continue;
-        debug_draw_lcollision_shape(r_draw, mat4(1.0f), collision_shape_cook(shapes[i]), (int32_t)i == selected_shape ? selected : style);
+        debug_draw_collision_shape(r_draw, mat4(1.0f), collision_shape_cook(shapes[i]), (int32_t)i == selected_shape ? selected : style);
     }
 }
 

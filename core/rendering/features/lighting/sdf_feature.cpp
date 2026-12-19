@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 static constexpr VkPipelineStageFlags2 COMPUTE = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 static constexpr VkPipelineStageFlags2 COMPUTE_TRANSFER = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
@@ -128,7 +128,7 @@ uint32_t SdfFeature::_instance_levels(const SdfInstance& p_s, bool p_dynamic) co
 bool SdfFeature::_make_instance(const Instance& p_inst, const mat4& p_model, SdfInstance& r_s) const
 {
     if (p_inst.skin_id != SKIN_NONE) return false;
-    const LMesh* mesh = ctx->geometry->get(p_inst.mesh_id);
+    const Mesh* mesh = ctx->geometry->get(p_inst.mesh_id);
     if (!mesh || mesh->sdf == GeometryPool::SDF_NONE) return false;
     const float scale = std::min({ glm::length(vec3(p_model[0])), glm::length(vec3(p_model[1])), glm::length(vec3(p_model[2])) });
     if (!(scale > 0.0f)) return false;

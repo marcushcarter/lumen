@@ -5,7 +5,7 @@
 #include <string>
 #include <unordered_map>
 
-namespace lumen {
+namespace hh {
 
 struct AssetRegistry
 {

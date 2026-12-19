@@ -3,7 +3,7 @@
 #include <core/scene/scene.h>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 void GameSession::begin(Scene& r_world, const Camera& p_camera)
 {

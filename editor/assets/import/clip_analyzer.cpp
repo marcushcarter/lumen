@@ -5,7 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 
-namespace lumen {
+namespace hh {
 
 static constexpr float REFERENCE_HIP_HEIGHT = 0.95f;
 static constexpr float CONTACT_HEIGHT = 0.045f;
@@ -131,14 +131,14 @@ static std::string _lower(const std::string& p_name)
     return out;
 }
 
-static uint32_t _depth(const LSkeleton& p_skeleton, int32_t p_joint)
+static uint32_t _depth(const Skeleton& p_skeleton, int32_t p_joint)
 {
     uint32_t depth = 0;
     for (int32_t j = p_skeleton.parents[p_joint]; j >= 0; j = p_skeleton.parents[j]) depth++;
     return depth;
 }
 
-static void _find_feet(const LSkeleton& p_skeleton, int32_t r_foot[2], int32_t r_toe[2])
+static void _find_feet(const Skeleton& p_skeleton, int32_t r_foot[2], int32_t r_toe[2])
 {
     static constexpr std::string_view EXCLUDE[] = { "toe", "ball", "end", "twist", "ik", "pole", "target", "roll", "heel" };
     const uint32_t count = p_skeleton.joint_count();
@@ -175,7 +175,7 @@ static void _find_feet(const LSkeleton& p_skeleton, int32_t r_foot[2], int32_t r
     }
 }
 
-static int32_t _root(const LSkeleton& p_skeleton, std::vector<uint32_t>& r_size)
+static int32_t _root(const Skeleton& p_skeleton, std::vector<uint32_t>& r_size)
 {
     const uint32_t count = p_skeleton.joint_count();
     r_size.assign(count, 1u);
@@ -189,7 +189,7 @@ static int32_t _root(const LSkeleton& p_skeleton, std::vector<uint32_t>& r_size)
     return best;
 }
 
-static int32_t _hips(const LSkeleton& p_skeleton, int32_t p_root, const std::vector<uint32_t>& p_size)
+static int32_t _hips(const Skeleton& p_skeleton, int32_t p_root, const std::vector<uint32_t>& p_size)
 {
     const uint32_t count = p_skeleton.joint_count();
     for (uint32_t i = 0; i < count; ++i) {
@@ -293,14 +293,14 @@ static void _phase(const ClipMeta& p_meta, uint32_t p_frames, std::vector<float>
     }
 }
 
-void clip_analyze(LAnimation& r_clip, const LSkeleton* p_skeleton, std::string_view p_name)
+void clip_analyze(Animation& r_clip, const Skeleton* p_skeleton, std::string_view p_name)
 {
     ClipMeta meta;
     clip_name_tags(p_name, meta);
     r_clip.meta = meta;
     const uint32_t frames = r_clip.frame_count;
     if (!p_skeleton || p_skeleton->joint_count() == 0 || frames == 0) return;
-    const LSkeleton& skeleton = *p_skeleton;
+    const Skeleton& skeleton = *p_skeleton;
     const uint32_t joints = skeleton.joint_count();
 
     std::vector<int32_t> map;

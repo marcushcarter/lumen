@@ -11,7 +11,7 @@
 #include <windows.h>
 #include <shellapi.h>
 
-namespace lumen {
+namespace hh {
 
 void ui_menu_push_style()
 {

@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <iterator>
 
-namespace lumen::drivers {
+namespace hh::drivers {
 
 Error ImGuiDriver::initialize(const ImGuiDriverCreateInfo& p_create_info)
 {
@@ -62,7 +62,7 @@ Error ImGuiDriver::initialize(const ImGuiDriverCreateInfo& p_create_info)
     init_info.ImageCount = p_create_info.image_count;
     init_info.PipelineInfoMain.RenderPass = p_create_info.render_pass;
     init_info.PipelineInfoMain.Subpass = p_create_info.subpass;
-    init_info.CheckVkResultFn = [](VkResult err){ if(err) fprintf(stderr, "[Lumen] Vulkan error in ImGui backend: %d\n", err); };
+    init_info.CheckVkResultFn = [](VkResult err){ if(err) fprintf(stderr, "[Hammerhead] Vulkan error in ImGui backend: %d\n", err); };
 
     ERR_FAIL_COND_V_MSG(!ImGui_ImplVulkan_Init(&init_info), FAILED, "Failed to initialize ImGui Vulkan backend.");
 

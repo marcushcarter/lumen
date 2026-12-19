@@ -7,7 +7,7 @@
 #include <cmath>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 void PostProcessFeature::_create_histogram_pass()
 {

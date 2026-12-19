@@ -2,7 +2,7 @@
 #include <imgui.h>
 #include <cstdint>
 
-namespace lumen {
+namespace hh {
 
 struct UiStyle
 {

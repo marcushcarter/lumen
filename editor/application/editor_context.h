@@ -5,7 +5,7 @@
 #include <drivers/windows/window_driver_win32.h>
 #include <core/assets/guid.h>
 
-namespace lumen {
+namespace hh {
 
 namespace drivers { struct ImGuiDriver; }
 namespace drivers { struct GitDriver; }

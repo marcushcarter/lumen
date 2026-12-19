@@ -1,6 +1,6 @@
 #include <core/io/embedded_resource.h>
 
-namespace lumen {
+namespace hh {
 
 EmbeddedResource::Blob EmbeddedResource::load(const wchar_t* p_resource_name)
 {

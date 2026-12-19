@@ -4,7 +4,7 @@
 #include <cstdarg>
 #include <cstdio>
 
-namespace lumen {
+namespace hh {
 
 void str_lower(std::string& r_text)
 {

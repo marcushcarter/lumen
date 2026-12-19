@@ -2,7 +2,7 @@
 #include <core/rendering/features/feature.h>
 #include <core/rendering/scene_gpu.h>
 
-namespace lumen {
+namespace hh {
 
 struct GeometryFeature : Feature
 {

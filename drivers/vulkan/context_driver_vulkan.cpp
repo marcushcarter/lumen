@@ -3,7 +3,7 @@
 #include <windows.h>
 #include <dxgi1_6.h>
 
-namespace lumen::drivers {
+namespace hh::drivers {
 
 Error ContextDriverVulkan::_initialize_vulkan_version()
 {
@@ -112,7 +112,7 @@ Error ContextDriverVulkan::_find_validation_layers()
     }
 
     if (enabled_validation_layer_names.empty()) {
-        fprintf(stderr, "[Lumen] Warning: VK_LAYER_KHRONOS_validation not found. Running without validation layers.\n");
+        fprintf(stderr, "[Hammerhead] Warning: VK_LAYER_KHRONOS_validation not found. Running without validation layers.\n");
     }
 
     return OK;

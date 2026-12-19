@@ -5,7 +5,7 @@
 #include <core/scene/scene.h>
 #include <unordered_map>
 
-namespace lumen {
+namespace hh {
 
 struct PhysicsSystem;
 struct PhysicsWorld;

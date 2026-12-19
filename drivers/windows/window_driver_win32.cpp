@@ -27,10 +27,10 @@
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandlerEx(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam, ImGuiIO& io);
 
-namespace lumen::drivers {
+namespace hh::drivers {
 
-static constexpr const wchar_t* WINDOW_CLASS = L"LumenWindowClass";
-static constexpr const wchar_t* POPUP_CLASS = L"LumenPopupWindowClass";
+static constexpr const wchar_t* WINDOW_CLASS = L"HammerheadWindowClass";
+static constexpr const wchar_t* POPUP_CLASS = L"HammerheadPopupWindowClass";
 
 std::wstring WindowDriverWin32::utf8_to_wide(std::string_view p_text)
 {
@@ -407,7 +407,7 @@ void WindowDriverWin32::notify(Window& r_window, const std::string& p_title, con
         if (!icon) icon = LoadIconW(nullptr, IDI_APPLICATION);
         nid.uFlags = NIF_ICON | NIF_TIP;
         nid.hIcon = icon;
-        wcsncpy_s(nid.szTip, L"Lumen", _TRUNCATE);
+        wcsncpy_s(nid.szTip, L"Hammerhead", _TRUNCATE);
         if (!Shell_NotifyIconW(NIM_ADD, &nid)) return;
         nid.uVersion = NOTIFYICON_VERSION_4;
         Shell_NotifyIconW(NIM_SETVERSION, &nid);

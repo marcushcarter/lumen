@@ -8,7 +8,7 @@
 #include <compare>
 #include <functional>
 
-namespace lumen {
+namespace hh {
 
 struct Guid
 {
@@ -42,9 +42,9 @@ static_assert(std::is_standard_layout_v<Guid>);
 }
 
 template<>
-struct std::hash<lumen::Guid>
+struct std::hash<hh::Guid>
 {
-    size_t operator()(lumen::Guid p_guid) const noexcept {
+    size_t operator()(hh::Guid p_guid) const noexcept {
         return (size_t)p_guid.value;
     }
 };

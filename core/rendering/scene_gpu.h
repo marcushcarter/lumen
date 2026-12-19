@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <glm/glm.hpp>
 
-namespace lumen {
+namespace hh {
 
 using namespace glm;
 

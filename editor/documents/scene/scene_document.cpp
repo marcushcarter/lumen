@@ -15,7 +15,7 @@
 #include <editor/ui/ui_widgets.h>
 #include <imgui.h>
 
-namespace lumen {
+namespace hh {
 
 void SceneDocument::_close_all(EditorContext& ctx)
 {
@@ -65,7 +65,7 @@ bool SceneDocument::_confirm_discard(EditorContext& ctx, int32_t p_index, const 
     using Choice = drivers::Win32Dialogs::SaveChoice;
     const std::string name = p_index == SCENE ? _name : templates[p_index]->name();
     const std::wstring heading = L"'" + drivers::WindowDriverWin32::utf8_to_wide(name) + L"' has unsaved changes";
-    const Choice choice = drivers::Win32Dialogs::ask_save(L"Lumen Editor", heading.c_str(), p_body, p_save);
+    const Choice choice = drivers::Win32Dialogs::ask_save(L"Hammerhead Editor", heading.c_str(), p_body, p_save);
     if (choice == Choice::CANCEL) return false;
     if (choice == Choice::DISCARD) return true;
     return p_index == SCENE ? _save_scene(ctx) == Error::OK : templates[p_index]->save(ctx) == Error::OK;

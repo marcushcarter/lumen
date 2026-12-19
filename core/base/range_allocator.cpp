@@ -3,7 +3,7 @@
 #include <cassert>
 #include <cstddef>
 
-namespace lumen {
+namespace hh {
 
 void RangeAllocator::reset(uint32_t p_capacity)
 {

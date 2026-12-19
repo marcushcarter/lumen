@@ -1,7 +1,7 @@
 #include <editor/assets/asset_registry.h>
 #include <core/project/project.h>
 
-namespace lumen {
+namespace hh {
 
 void AssetRegistry::_rebuild()
 {

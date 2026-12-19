@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 Error PlaySession::initialize()
 {

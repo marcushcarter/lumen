@@ -2,7 +2,7 @@
 #include <core/rendering/frame_data.h>
 #include <algorithm>
 
-namespace lumen {
+namespace hh {
 
 static constexpr VkPipelineStageFlags2 COMPUTE = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 
@@ -66,7 +66,7 @@ void UpscaleFeature::_create_sdk_pass()
         d.reset = frame.upscale_reset;
 
         if (!cl.dd->cd->upscalers.dispatch(frame.upscaler, d)) {
-            log_write("Upscale: dispatch failed, falling back to Lumen TAA.");
+            log_write("Upscale: dispatch failed, falling back to built-in TAA.");
             failed = frame.upscaler;
         }
         cl.dd->command_bind_compute_uniform_sets(cl.cmd, { cl.dd->bindless_heap.set });

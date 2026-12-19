@@ -3,7 +3,7 @@
 #include <fstream>
 #include <string_view>
 
-namespace lumen {
+namespace hh {
 
 inline bool write_file_atomic(const std::filesystem::path& p_path, const void* p_data, size_t p_size)
 {

@@ -11,7 +11,7 @@
 #include <vector>
 #include <cstdint>
 
-namespace lumen {
+namespace hh {
 
 struct RenderGraph
 {

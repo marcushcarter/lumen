@@ -19,7 +19,7 @@
 #include <filesystem>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 static bool _is_digit(char c) { return c >= '0' && c <= '9'; }
 

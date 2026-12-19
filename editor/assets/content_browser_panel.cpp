@@ -1,9 +1,9 @@
 #include <editor/assets/content_browser_panel.h>
-#include <core/assets/lmaterial.h>
-#include <core/assets/llocomotion.h>
-#include <core/assets/lterrain.h>
+#include <core/assets/material.h>
+#include <core/assets/locomotion.h>
+#include <core/assets/terrain.h>
 #include <core/base/jobs.h>
-#include <core/assets/lscene.h>
+#include <core/assets/scene.h>
 #include <core/base/strings.h>
 #include <core/scene/scene_file.h>
 #include <core/scene/scene.h>
@@ -37,7 +37,7 @@
 #include <iterator>
 #include <sstream>
 
-namespace lumen {
+namespace hh {
 
 struct NewAssetDesc {
     const char* label;
@@ -862,7 +862,7 @@ void ContentBrowserPanel::_create_asset(EditorContext& ctx, NewAsset p_kind)
     const std::filesystem::path path = _unique_path(_target_folder(), d.stem, d.ext);
     Error err = Error::FAILED;
     switch (p_kind) {
-        case NewAsset::SCENE: { LScene a; a.guid = Guid::generate(); err = a.save(path); } break;
+        case NewAsset::SCENE: { SceneAsset a; a.guid = Guid::generate(); err = a.save(path); } break;
         case NewAsset::TEMPLATE: {
             Scene tmp;
             tmp.initialize();
@@ -877,9 +877,9 @@ void ContentBrowserPanel::_create_asset(EditorContext& ctx, NewAsset p_kind)
             tmp.add<TransformComponent>(template_root);
             err = SceneFile::write(path, tmp, file);
         } break;
-        case NewAsset::TERRAIN: { LTerrain a; a.guid = Guid::generate(); err = a.save(path); } break;
-        case NewAsset::MATERIAL: { LMaterial a; a.guid = Guid::generate(); err = a.save(path); } break;
-        case NewAsset::LOCOMOTION: { LLocomotionSet a; a.guid = Guid::generate(); err = a.save(path); } break;
+        case NewAsset::TERRAIN: { Terrain a; a.guid = Guid::generate(); err = a.save(path); } break;
+        case NewAsset::MATERIAL: { Material a; a.guid = Guid::generate(); err = a.save(path); } break;
+        case NewAsset::LOCOMOTION: { LocomotionSet a; a.guid = Guid::generate(); err = a.save(path); } break;
         case NewAsset::COUNT: break;
     }
     if (err != Error::OK) {

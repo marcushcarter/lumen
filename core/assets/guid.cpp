@@ -5,7 +5,7 @@
 #include <thread>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 static constexpr char HEX[] = "0123456789abcdef";
 

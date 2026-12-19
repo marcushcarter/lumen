@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 
-namespace lumen {
+namespace hh {
 
 enum class LocoSlot : uint8_t
 {
@@ -65,7 +65,7 @@ const char* loco_slot_key(LocoSlot p_slot);
 LocoSlot loco_crouch_slot(LocoSlot p_slot);
 LocoSlot loco_stand_slot(LocoSlot p_slot);
 
-struct LLocomotionSet
+struct LocomotionSet
 {
     static constexpr const char* EXTENSION = ".llocomotion";
 
@@ -81,7 +81,7 @@ struct LLocomotionSet
     Error load(const std::filesystem::path& p_path);
     Error save(const std::filesystem::path& p_path) const;
 
-    bool operator==(const LLocomotionSet&) const = default;
+    bool operator==(const LocomotionSet&) const = default;
 };
 
 }

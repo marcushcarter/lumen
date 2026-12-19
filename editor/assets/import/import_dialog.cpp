@@ -2,7 +2,7 @@
 #include <editor/application/editor_context.h>
 #include <editor/ui/ui_style.h>
 #include <editor/ui/ui_widgets.h>
-#include <core/assets/lmesh.h>
+#include <core/assets/mesh.h>
 #include <imgui.h>
 #include <algorithm>
 #include <iterator>
@@ -10,7 +10,7 @@
 #include <cstring>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 ImportKind import_kind(const std::filesystem::path& p_src)
 {
@@ -128,14 +128,14 @@ void ImportDialog::_draw_model(ModelCooker::Settings& r_settings, bool p_materia
         if (ImGui::Checkbox("Build LODs", &dag)) mesh.dag_level = dag ? MeshDagLevel::CLUSTERED_DAG : MeshDagLevel::CLUSTERED;
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Builds LODs for both the rendered clusters and the ray tracing BVH. Turn off for small props and exact geometry.");
         int verts = (int)mesh.max_verts;
-        if (ImGui::DragInt("Max Cluster Vertices", &verts, 1.0f, (int)MeshCooker::MIN_CLUSTER_VERTS, (int)LMESH_CLUSTER_MAX_VERTS, "%d", ImGuiSliderFlags_AlwaysClamp)) mesh.max_verts = (uint32_t)verts;
+        if (ImGui::DragInt("Max Cluster Vertices", &verts, 1.0f, (int)MeshCooker::MIN_CLUSTER_VERTS, (int)MESH_CLUSTER_MAX_VERTS, "%d", ImGuiSliderFlags_AlwaysClamp)) mesh.max_verts = (uint32_t)verts;
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Most vertices one cluster may hold");
         int tris = (int)mesh.max_tris;
-        if (ImGui::DragInt("Max Cluster Triangles", &tris, 1.0f, (int)MeshCooker::MIN_CLUSTER_TRIS, (int)LMESH_CLUSTER_MAX_TRIS, "%d", ImGuiSliderFlags_AlwaysClamp)) mesh.max_tris = (uint32_t)tris;
+        if (ImGui::DragInt("Max Cluster Triangles", &tris, 1.0f, (int)MeshCooker::MIN_CLUSTER_TRIS, (int)MESH_CLUSTER_MAX_TRIS, "%d", ImGuiSliderFlags_AlwaysClamp)) mesh.max_tris = (uint32_t)tris;
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Most triangles one cluster may hold");
         ImGui::BeginDisabled(!dag);
         int group = (int)mesh.group_size;
-        if (ImGui::DragInt("Group Size", &group, 0.1f, (int)MeshCooker::MIN_GROUP_SIZE, (int)LMESH_PART_MAX_CLUSTERS, "%d", ImGuiSliderFlags_AlwaysClamp)) mesh.group_size = (uint32_t)group;
+        if (ImGui::DragInt("Group Size", &group, 0.1f, (int)MeshCooker::MIN_GROUP_SIZE, (int)MESH_PART_MAX_CLUSTERS, "%d", ImGuiSliderFlags_AlwaysClamp)) mesh.group_size = (uint32_t)group;
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Clusters merged and simplified together for each coarser LOD");
         int levels = (int)mesh.max_levels;
         if (ImGui::DragInt("Max LOD Levels", &levels, 0.1f, 1, (int)MeshCooker::MAX_LOD_LEVELS, "%d", ImGuiSliderFlags_AlwaysClamp)) mesh.max_levels = (uint32_t)levels;

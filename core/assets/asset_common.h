@@ -6,7 +6,7 @@
 #include <filesystem>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 enum class AssetType : uint32_t {
     NONE = 0,
@@ -20,7 +20,7 @@ enum class AssetType : uint32_t {
     LOCOMOTION = 13,
 };
 
-inline constexpr uint32_t LASSET_VERSION = 1;
+inline constexpr uint32_t ASSET_VERSION = 1;
 inline constexpr uint32_t COOKED_PAYLOAD_MAX = 64u * 1024 * 1024;
 
 inline AssetType asset_type_from_u32(uint32_t p_v)
@@ -79,7 +79,7 @@ struct AssetInfo
 
 inline constexpr uint32_t BCON_MAGIC = uint32_t('B') | (uint32_t('C') << 8) | (uint32_t('O') << 16) | (uint32_t('N') << 24);
 
-struct LAssetHeader
+struct AssetHeader
 {
     uint32_t magic;
     uint32_t version;
@@ -88,12 +88,12 @@ struct LAssetHeader
     uint32_t payload_size;
 };
 static_assert(sizeof(Guid) == 8, "header assumes 8-byte Guid");
-static_assert(sizeof(LAssetHeader) == 24, "LAssetHeader layout changed");
+static_assert(sizeof(AssetHeader) == 24, "AssetHeader layout changed");
 
 AssetInfo read_asset_info(const std::filesystem::path& p_path);
-bool read_asset_header(const std::filesystem::path& p_path, LAssetHeader& r_header);
+bool read_asset_header(const std::filesystem::path& p_path, AssetHeader& r_header);
 bool asset_version_supported(AssetType p_type, uint32_t p_version);
 bool write_cooked_asset(const std::filesystem::path& p_path, AssetType p_type, Guid p_guid, const void* p_payload, size_t p_size);
-bool read_cooked_asset(const std::filesystem::path& p_path, AssetType p_type, LAssetHeader& r_header, std::vector<uint8_t>& r_payload);
+bool read_cooked_asset(const std::filesystem::path& p_path, AssetType p_type, AssetHeader& r_header, std::vector<uint8_t>& r_payload);
 
 }

@@ -10,12 +10,12 @@
 #include <unordered_map>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct TerrainCache
 {
-    static constexpr uint32_t FINE_SLOT_SAMPLES = lterrain_lod_samples(0) * lterrain_lod_samples(0);
-    static constexpr uint32_t SMALL_SLOT_SAMPLES = lterrain_lod_samples(1) * lterrain_lod_samples(1);
+    static constexpr uint32_t FINE_SLOT_SAMPLES = terrain_lod_samples(0) * terrain_lod_samples(0);
+    static constexpr uint32_t SMALL_SLOT_SAMPLES = terrain_lod_samples(1) * terrain_lod_samples(1);
     static constexpr uint32_t FINE_SLOT_WORDS = (FINE_SLOT_SAMPLES + 1) / 2;
     static constexpr uint32_t SMALL_SLOT_WORDS = (SMALL_SLOT_SAMPLES + 1) / 2;
     static constexpr uint32_t STREAMED_LODS = TERRAIN_COARSE_LEVEL;
@@ -88,7 +88,7 @@ struct TerrainCache
     vec3 frozen_camera = vec3(0.0f);
     uint32_t frozen_count = 0;
 
-    static constexpr uint32_t TRACE_LEAF_LEVEL = LTERRAIN_LOD_COUNT - 1;
+    static constexpr uint32_t TRACE_LEAF_LEVEL = TERRAIN_LOD_COUNT - 1;
 
     drivers::DeviceDriverVulkan::Buffer heights;
     VkDeviceSize grads_words = 0;

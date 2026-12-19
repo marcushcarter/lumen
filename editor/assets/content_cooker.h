@@ -3,7 +3,7 @@
 #include <filesystem>
 #include <cstdint>
 
-namespace lumen {
+namespace hh {
 
 struct Project;
 

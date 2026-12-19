@@ -1,7 +1,7 @@
 #pragma once
 #include <filesystem>
 
-namespace lumen {
+namespace hh {
 
 struct LaunchArgs
 {

@@ -5,7 +5,7 @@
 #include <glm/glm.hpp>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct OutlineFeature : Feature
 {

@@ -6,7 +6,7 @@
 #include <core/scene/components.h>
 #include <core/scene/scene.h>
 
-namespace lumen {
+namespace hh {
 
 void PoseSystem::clear()
 {
@@ -17,7 +17,7 @@ void PoseSystem::clear()
 
 const PoseSystem::Binding* PoseSystem::_binding(const Renderer& p_renderer, uint32_t p_mesh_index)
 {
-    const LMeshRig* rig = p_renderer.geometry.rig(p_mesh_index);
+    const MeshRig* rig = p_renderer.geometry.rig(p_mesh_index);
     if (!rig) return nullptr;
     const SkeletonCache::Entry* skeleton = p_renderer.skeletons.get(rig->skeleton);
     if (!skeleton) return nullptr;
@@ -77,8 +77,8 @@ void PoseSystem::_skin(const Work& p_work, bool p_rebuilt)
         r_pose.skin.clear();
         return;
     }
-    const LMeshRig* rig = p_work.rig;
-    const LSkeleton* skeleton = p_work.skeleton;
+    const MeshRig* rig = p_work.rig;
+    const Skeleton* skeleton = p_work.skeleton;
     if (!skeleton || r_pose.skeleton != p_work.skeleton_guid || r_pose.local.size() != skeleton->joint_count()) {
         r_pose.skin = binding->rest_skin;
         return;

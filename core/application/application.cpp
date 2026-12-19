@@ -10,7 +10,7 @@
 #include <chrono>
 #include <fstream>
 
-namespace lumen {
+namespace hh {
 
 Error Application::_initialize(const ApplicationCreateInfo& p_create_info)
 {
@@ -312,7 +312,7 @@ Error Application::run()
 
 void Application::report_fatal_error(Error p_error)
 {
-    log_write("[Lumen] Fatal error: %s", error_names[static_cast<size_t>(p_error)]);
+    log_write("[Hammerhead] Fatal error: %s", error_names[static_cast<size_t>(p_error)]);
 
     const std::filesystem::path dir = Paths::logs();
     if (dir.empty()) return;

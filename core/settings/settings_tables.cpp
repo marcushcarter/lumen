@@ -1,7 +1,7 @@
 #include <core/settings/user_settings.h>
 #include <iterator>
 
-namespace lumen {
+namespace hh {
 
 std::vector<Preset> settings_presets = {
     { "Minimum",       { { &UserSettings::model_quality, 0 }, { &UserSettings::shadow_quality, 0 }, { &UserSettings::lighting_quality, 0 }, { &UserSettings::reflection_quality, 0 } } },

@@ -4,7 +4,7 @@
 #include <core/scene/scene.h>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct Renderer;
 struct Project;

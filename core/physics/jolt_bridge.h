@@ -17,7 +17,7 @@
 #include <memory>
 #include <string_view>
 
-namespace lumen {
+namespace hh {
 
 struct DebugDraw;
 struct CollisionCache;
@@ -37,7 +37,7 @@ inline vec3 to_glm(JPH::RVec3Arg p_v) { return vec3((float)p_v.GetX(), (float)p_
 inline quat to_glm(JPH::QuatArg p_q) { return quat(p_q.GetW(), p_q.GetX(), p_q.GetY(), p_q.GetZ()); }
 
 inline JPH::BodyID to_jph(PhysicsBodyId p_id) { return JPH::BodyID(p_id.value); }
-inline PhysicsBodyId to_lumen(const JPH::BodyID& p_id) { return PhysicsBodyId{ p_id.GetIndexAndSequenceNumber() }; }
+inline PhysicsBodyId from_jolt(const JPH::BodyID& p_id) { return PhysicsBodyId{ p_id.GetIndexAndSequenceNumber() }; }
 inline JPH::ObjectLayer to_jph(PhysicsLayer p_layer) { return (JPH::ObjectLayer)p_layer; }
 
 BroadPhase broad_phase_of(PhysicsLayer p_layer);

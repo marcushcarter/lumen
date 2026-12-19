@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct GeometryPool;
 struct MaterialCache;

@@ -8,7 +8,7 @@
 #include <bit>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 void OutlineFeature::set_selection(const Entity* p_entities, uint32_t p_count)
 {
@@ -36,7 +36,7 @@ void OutlineFeature::_gather_mask(MaskSlot& r_slot)
     const float ppu = f.px_per_unit * MASK_SCALE;
     const auto add = [&](const Instance& p_instance, uint32_t p_index, const glm::mat4& p_model) {
         if (mask_count >= MASK_MAX_INSTANCES) return;
-        const LMesh* mesh = ctx->geometry->get(p_instance.mesh_id);
+        const Mesh* mesh = ctx->geometry->get(p_instance.mesh_id);
         if (!mesh) return;
         const float scale = std::max(glm::length(glm::vec3(p_model[0])), std::max(glm::length(glm::vec3(p_model[1])), glm::length(glm::vec3(p_model[2]))));
         const glm::vec3 center = glm::vec3(p_model * glm::vec4(mesh->pos_min + mesh->pos_extent * 0.5f, 1.0f));

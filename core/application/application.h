@@ -17,7 +17,7 @@
 #include <functional>
 #include <chrono>
 
-namespace lumen {
+namespace hh {
 
 struct RenderPath;
 

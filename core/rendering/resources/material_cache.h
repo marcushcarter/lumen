@@ -1,7 +1,7 @@
 #pragma once
 #include <drivers/vulkan/device_driver_vulkan.h>
 #include <core/rendering/scene_gpu.h>
-#include <core/assets/lmaterial.h>
+#include <core/assets/material.h>
 #include <core/assets/guid.h>
 #include <core/base/error.h>
 #include <cstdint>
@@ -9,7 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct TextureCache;
 
@@ -18,7 +18,7 @@ struct MaterialCache
     static constexpr uint32_t INITIAL_CAPACITY = 1024;
 
     struct Entry {
-        LMaterial material;
+        Material material;
         uint32_t index = MATERIAL_DEFAULT;
     };
 
@@ -52,11 +52,11 @@ struct MaterialCache
 
     Error load(const std::filesystem::path& p_path);
     void unload(Guid p_guid);
-    Error set(const LMaterial& p_material);
+    Error set(const Material& p_material);
     void clear();
 
-    GPUMaterial _build(const LMaterial& p_material, const TextureCache& p_textures);
-    static uint8_t _bin(const LMaterial& p_material);
+    GPUMaterial _build(const Material& p_material, const TextureCache& p_textures);
+    static uint8_t _bin(const Material& p_material);
     void _set_bin(uint32_t p_index, uint8_t p_bin);
     Error _grow(uint32_t p_capacity);
     void resolve(const TextureCache& p_textures);

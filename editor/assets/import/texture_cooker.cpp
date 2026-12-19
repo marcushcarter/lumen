@@ -1,6 +1,6 @@
 #include <editor/assets/import/texture_cooker.h>
 #include <core/assets/asset_common.h>
-#include <core/assets/ltexture.h>
+#include <core/assets/texture.h>
 #include <core/base/color.h>
 #include <core/base/jobs.h>
 #include <core/io/file_io.h>
@@ -26,7 +26,7 @@
 #include <cctype>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 static float _srgb_u8_to_linear(uint8_t p_c)
 {
@@ -287,16 +287,16 @@ Error TextureCooker::_cook(const Job& p_job)
         }
     }
 
-    LTexturePayloadHeader ph{};
+    TexturePayloadHeader ph{};
     ph.vk_format = fmt.vk;
     ph.width = base_w;
     ph.height = base_h;
     ph.mip_count = mip_count;
     ph.flags = (uint32_t)((fmt.srgb ? TextureFlags::SRGB : TextureFlags::NONE) | (normal ? TextureFlags::NORMAL_MAP : TextureFlags::NONE));
 
-    LAssetHeader ah{};
+    AssetHeader ah{};
     ah.magic = BCON_MAGIC;
-    ah.version = LASSET_VERSION;
+    ah.version = ASSET_VERSION;
     ah.guid = p_job.guid;
     ah.type = AssetType::TEXTURE;
     ah.payload_size = static_cast<uint32_t>(sizeof(ph) + blocks.size());
@@ -314,7 +314,7 @@ Error TextureCooker::_cook(const Job& p_job)
 
     toml::table tbl {
         { "asset", toml::table{
-            { "version", static_cast<int64_t>(LASSET_VERSION) },
+            { "version", static_cast<int64_t>(ASSET_VERSION) },
             { "guid", p_job.guid.to_string() },
             { "type", static_cast<int64_t>(AssetType::TEXTURE) } }},
         { "import", toml::table{
@@ -408,10 +408,10 @@ bool TextureCooker::decode(const std::filesystem::path& p_content_bin, ImageData
     std::ifstream in(p_content_bin, std::ios::binary);
     if (!in) return false;
     const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (bytes.size() < sizeof(LAssetHeader) + sizeof(LTexturePayloadHeader)) return false;
+    if (bytes.size() < sizeof(AssetHeader) + sizeof(TexturePayloadHeader)) return false;
 
-    LAssetHeader ah;
-    LTexturePayloadHeader ph;
+    AssetHeader ah;
+    TexturePayloadHeader ph;
     std::memcpy(&ah, bytes.data(), sizeof(ah));
     std::memcpy(&ph, bytes.data() + sizeof(ah), sizeof(ph));
     if (ah.magic != BCON_MAGIC || ah.type != AssetType::TEXTURE || ph.width == 0 || ph.height == 0) return false;

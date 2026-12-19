@@ -9,7 +9,7 @@
 #include <core/assets/guid.h>
 #include <core/base/error.h>
 
-namespace lumen {
+namespace hh {
 
 struct EditorPlay
 {

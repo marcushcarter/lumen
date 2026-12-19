@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 static constexpr const char* LINES_FALLBACK_TARGET = "Viewport";
 static constexpr uint32_t ALL_CATEGORIES = (uint32_t)DebugCategory::GENERAL | (uint32_t)DebugCategory::COLLISION | (uint32_t)DebugCategory::BONES;

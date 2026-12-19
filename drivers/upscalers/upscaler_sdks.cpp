@@ -21,7 +21,7 @@
 #include <cstring>
 #include <type_traits>
 
-namespace lumen::drivers {
+namespace hh::drivers {
 
 static constexpr const char* SL_PROJECT_ID = "6d3c1a52-8f0e-4b7a-9c25-31e4f0b8d7a1";
 static constexpr float FALLBACK_RATIO[] = { 1.0f, 1.5f, 1.7f, 2.0f, 3.0f };

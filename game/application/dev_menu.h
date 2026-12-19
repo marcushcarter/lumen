@@ -2,7 +2,7 @@
 #include <core/settings/user_settings.h>
 #include <filesystem>
 
-namespace lumen {
+namespace hh {
 
 struct FrameStats;
 

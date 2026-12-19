@@ -3,7 +3,7 @@
 #include <drivers/vulkan/device_driver_vulkan.h>
 #include <glm/glm.hpp>
 
-namespace lumen {
+namespace hh {
 
 struct RadianceCacheFeature : Feature
 {

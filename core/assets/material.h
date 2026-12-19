@@ -8,7 +8,7 @@
 #include <string>
 #include <type_traits>
 
-namespace lumen {
+namespace hh {
 
 enum class AlphaMode : uint8_t { NONE, MASKED, BLEND };
 
@@ -19,7 +19,7 @@ AlphaMode alpha_mode_from_name(const std::string& p_name, AlphaMode p_fallback);
 const char* shading_model_name(ShadingModel p_model);
 ShadingModel shading_model_from_name(const std::string& p_name, ShadingModel p_fallback);
 
-struct LMaterialParams
+struct MaterialParams
 {
     ShadingModel shading_model = ShadingModel::DEFAULT_LIT;
     AlphaMode alpha_mode = AlphaMode::NONE;
@@ -46,12 +46,12 @@ struct LMaterialParams
     Guid ao_texture;
     float ao_strength = 1.0f;
 
-    bool operator==(const LMaterialParams&) const = default;
+    bool operator==(const MaterialParams&) const = default;
 };
 
-static_assert(std::is_trivially_copyable_v<LMaterialParams>, "must be blittable");
+static_assert(std::is_trivially_copyable_v<MaterialParams>, "must be blittable");
 
-struct LMaterial : LMaterialParams
+struct Material : MaterialParams
 {
     struct ImportRecord {
         std::string source;
@@ -76,7 +76,7 @@ struct LMaterial : LMaterialParams
     Error load_cooked(const std::filesystem::path& p_path);
     Error save_cooked(const std::filesystem::path& p_path) const;
 
-    bool operator==(const LMaterial&) const = default;
+    bool operator==(const Material&) const = default;
 };
 
 }

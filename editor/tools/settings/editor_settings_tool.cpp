@@ -8,7 +8,7 @@
 #include <cfloat>
 #include <iterator>
 
-namespace lumen {
+namespace hh {
 
 Error EditorSettingsTool::create(EditorContext& ctx)
 {

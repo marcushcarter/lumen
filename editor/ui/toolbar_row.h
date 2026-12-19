@@ -1,7 +1,7 @@
 #pragma once
 #include <imgui.h>
 
-namespace lumen {
+namespace hh {
 
 struct EditorContext;
 struct EditorDocument;

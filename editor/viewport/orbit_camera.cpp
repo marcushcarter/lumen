@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 static constexpr float MAX_PITCH = 1.55f;
 static constexpr float FRAME_MARGIN = 1.1f;

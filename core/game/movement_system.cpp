@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 static const vec3 MOVE_UP(0.0f, 1.0f, 0.0f);
 static constexpr float TELEPORT_DISTANCE = 0.5f;

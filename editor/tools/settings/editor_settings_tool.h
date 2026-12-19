@@ -5,7 +5,7 @@
 #include <IconsFontAwesome6.h>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 struct EditorSettingsTool : EditorDocument
 {

@@ -1,10 +1,10 @@
 #pragma once
 #include <core/assets/guid.h>
-#include <core/assets/lcollision.h>
+#include <core/assets/mesh.h>
 #include <filesystem>
 #include <memory>
 
-namespace lumen {
+namespace hh {
 
 struct CollisionCache
 {
@@ -18,7 +18,7 @@ struct CollisionCache
     CollisionCache& operator=(const CollisionCache&) = delete;
 
     bool load(Guid p_mesh, const std::filesystem::path& p_mesh_bin);
-    bool add(const LCollision& p_collision);
+    bool add(const Collision& p_collision);
     void unload(Guid p_guid);
     void clear();
     bool has(Guid p_guid) const;

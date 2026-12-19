@@ -4,7 +4,7 @@
 #include <core/rendering/render_view.h>
 #include <imgui.h>
 
-namespace lumen {
+namespace hh {
 
 struct EditorContext;
 struct PreviewRenderPath;

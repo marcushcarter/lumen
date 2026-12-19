@@ -7,7 +7,7 @@
 #include <iterator>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 ImageData<uint8_t, 4> IconCooker::_square(const ImageData<uint8_t, 4>& p_src)
 {

@@ -1,7 +1,7 @@
 #include <editor/assets/builtin_meshes.h>
 #include <editor/assets/import/mesh_cooker.h>
 #include <core/assets/asset_common.h>
-#include <core/assets/lmesh.h>
+#include <core/assets/mesh.h>
 #include <core/io/path.h>
 #include <core/base/error.h>
 #include <assimp/Importer.hpp>
@@ -10,12 +10,12 @@
 #include <cstdio>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 std::filesystem::path BuiltinMeshes::sphere_bin()
 {
     char name[32];
-    std::snprintf(name, sizeof(name), "sphere_r%u_v%u.bin", SPHERE_REVISION, LMESH_VERSION);
+    std::snprintf(name, sizeof(name), "sphere_r%u_v%u.bin", SPHERE_REVISION, MESH_VERSION);
     return Paths::local_data(L"builtin") / name;
 }
 
@@ -65,8 +65,8 @@ static std::string _sphere_obj()
 bool BuiltinMeshes::ensure_sphere()
 {
     const std::filesystem::path bin = sphere_bin();
-    LAssetHeader ah{};
-    if (read_asset_header(bin, ah) && ah.type == AssetType::MESH && ah.version == LMESH_VERSION && ah.guid == SPHERE) return true;
+    AssetHeader ah{};
+    if (read_asset_header(bin, ah) && ah.type == AssetType::MESH && ah.version == MESH_VERSION && ah.guid == SPHERE) return true;
 
     const std::string obj = _sphere_obj();
     Assimp::Importer importer;

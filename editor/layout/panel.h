@@ -3,7 +3,7 @@
 #include <editor/ui/ui_style.h>
 #include <imgui.h>
 
-namespace lumen {
+namespace hh {
 
 enum class PanelSlot { SIDE, BOTTOM };
 

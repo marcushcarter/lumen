@@ -2,15 +2,15 @@
 #include <cctype>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
-void rig_joint_map(const LSkeleton& p_skeleton, const LMeshRig& p_rig, std::vector<int32_t>& r_map)
+void rig_joint_map(const Skeleton& p_skeleton, const MeshRig& p_rig, std::vector<int32_t>& r_map)
 {
     r_map.resize(p_rig.joints.size());
     for (size_t j = 0; j < p_rig.joints.size(); ++j) r_map[j] = p_skeleton.find(p_rig.joints[j]);
 }
 
-void rig_skin(const std::vector<mat4>& p_skeleton_global, const LMeshRig& p_rig, const std::vector<int32_t>& p_map, std::vector<mat4>& r_skin)
+void rig_skin(const std::vector<mat4>& p_skeleton_global, const MeshRig& p_rig, const std::vector<int32_t>& p_map, std::vector<mat4>& r_skin)
 {
     r_skin.resize(p_rig.inverse_binds.size());
     for (size_t j = 0; j < r_skin.size(); ++j) {
@@ -19,7 +19,7 @@ void rig_skin(const std::vector<mat4>& p_skeleton_global, const LMeshRig& p_rig,
     }
 }
 
-int32_t skeleton_find_head(const LSkeleton& p_skeleton, const char* p_name)
+int32_t skeleton_find_head(const Skeleton& p_skeleton, const char* p_name)
 {
     if (p_name && p_name[0]) return p_skeleton.find(p_name);
     for (uint32_t i = 0; i < p_skeleton.joint_count(); ++i) {

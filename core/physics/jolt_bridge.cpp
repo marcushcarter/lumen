@@ -17,7 +17,7 @@
 #include <cstdarg>
 #include <cstdio>
 
-namespace lumen {
+namespace hh {
 
 namespace jolt {
 
@@ -137,7 +137,7 @@ void JobAdapter::init()
 
 int JobAdapter::GetMaxConcurrency() const
 {
-    return std::max(1, (int)lumen::job_system().thread_count());
+    return std::max(1, (int)hh::job_system().thread_count());
 }
 
 JobAdapter::Job* JobAdapter::_allocate(const char* p_name, JPH::ColorArg p_color, const JobFunction& p_function, JPH::uint32 p_dependencies)
@@ -177,7 +177,7 @@ void JobAdapter::QueueJob(Job* p_job)
 {
     p_job->AddRef();
     const JobDecl decl{ .entry = &JobAdapter::_execute, .data = p_job, .name = "Physics" };
-    lumen::job_system().run(&decl, 1, JobPriority::HIGH);
+    hh::job_system().run(&decl, 1, JobPriority::HIGH);
 }
 
 void JobAdapter::QueueJobs(Job** p_jobs, JPH::uint p_count)
@@ -192,7 +192,7 @@ void JobAdapter::QueueJobs(Job** p_jobs, JPH::uint p_count)
             job->AddRef();
             decls[i] = JobDecl{ .entry = &JobAdapter::_execute, .data = job, .name = "Physics" };
         }
-        lumen::job_system().run(decls, n, JobPriority::HIGH);
+        hh::job_system().run(decls, n, JobPriority::HIGH);
         done += n;
     }
 }

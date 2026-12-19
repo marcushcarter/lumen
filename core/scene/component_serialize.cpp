@@ -2,7 +2,7 @@
 #include <string>
 #include <algorithm>
 
-namespace lumen {
+namespace hh {
 
 void serialize(Archive& a, NameComponent& r_c)
 {

@@ -3,7 +3,7 @@
 #include <cstdio>
 #include <iterator>
 
-namespace lumen {
+namespace hh {
 
 const char* error_names[] = {
     "OK",

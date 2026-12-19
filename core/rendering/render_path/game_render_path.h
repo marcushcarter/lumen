@@ -5,7 +5,7 @@
 #include <core/rendering/features/present/present_feature.h>
 #include <core/rendering/features/present/imgui_feature.h>
 
-namespace lumen {
+namespace hh {
 
 struct GameRenderPath : SceneRenderPath
 {

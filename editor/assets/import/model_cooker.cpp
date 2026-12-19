@@ -2,11 +2,10 @@
 #include <editor/assets/import/clip_analyzer.h>
 #include <editor/application/editor_context.h>
 #include <editor/assets/import/animation_cooker.h>
-#include <editor/assets/import/skeleton_cooker.h>
-#include <editor/assets/import/collision_cooker.h>
+#include <editor/assets/import/mesh_cooker.h>
 #include <core/assets/asset_common.h>
-#include <core/assets/lmesh.h>
-#include <core/assets/lmaterial.h>
+#include <core/assets/mesh.h>
+#include <core/assets/material.h>
 #include <core/project/project.h>
 #include <core/base/jobs.h>
 #include <core/base/error.h>
@@ -22,7 +21,7 @@
 #include <toml++/toml.hpp>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct MapRef { std::filesystem::path source; TextureUsage usage = TextureUsage::COLOR; float alpha_cutoff = 0.0f; };
 struct SlotMaps { MapRef base; MapRef normal; };
@@ -194,9 +193,9 @@ static glm::vec3 _base_color(const aiMaterial* p_mat)
     return glm::vec3(_linear_to_srgb(c.r), _linear_to_srgb(c.g), _linear_to_srgb(c.b));
 }
 
-static LMaterial _build_material(const std::vector<TextureCooker::Job>& p_textures, const aiMaterial* p_mat, const SlotMaps& p_maps)
+static Material _build_material(const std::vector<TextureCooker::Job>& p_textures, const aiMaterial* p_mat, const SlotMaps& p_maps)
 {
-    LMaterial m;
+    Material m;
     int two_sided = 0;
     if (p_mat->Get(AI_MATKEY_TWOSIDED, two_sided) == AI_SUCCESS) m.two_sided = two_sided != 0;
     m.alpha_mode = _alpha_mode(p_mat);
@@ -221,7 +220,7 @@ static std::vector<Guid> _import_materials(const ModelCooker::Job& p_job, const 
     std::error_code ec;
     for (auto it = std::filesystem::directory_iterator(p_job.dst_dir, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
         if (it->path().extension() != ".lmaterial") continue;
-        LMaterial m;
+        Material m;
         if (m.load(it->path()) == Error::OK && m.import.source == source) existing.push_back({ m.guid, m.import.name });
     }
 
@@ -250,7 +249,7 @@ static std::vector<Guid> _import_materials(const ModelCooker::Job& p_job, const 
             if (!std::filesystem::exists(dst, ec) && !p_job.session->staged_exists(dst)) break;
         }
 
-        LMaterial m = _build_material(p_textures, mat, p_maps[s]);
+        Material m = _build_material(p_textures, mat, p_maps[s]);
         m.guid = Guid::generate();
         m.import.source = source;
         m.import.name = original;
@@ -291,7 +290,7 @@ static ImportLocation _import_location(const std::filesystem::path& p_dst_dir, c
     }
 }
 
-bool ModelCooker::_import_skeleton(const Job& p_job, const aiScene* p_scene, LSkeleton& r_skeleton)
+bool ModelCooker::_import_skeleton(const Job& p_job, const aiScene* p_scene, Skeleton& r_skeleton)
 {
     r_skeleton = {};
     if (!p_job.settings.mesh_settings.load_skeleton || !SkeletonCooker::build(p_scene, p_job.settings.mesh_settings, r_skeleton)) return false;
@@ -301,22 +300,22 @@ bool ModelCooker::_import_skeleton(const Job& p_job, const aiScene* p_scene, LSk
 
 uint32_t ModelCooker::_import_animations(const Job& p_job, const aiScene* p_scene, const std::filesystem::path& p_dir, Guid p_skeleton, bool p_notify)
 {
-    LSkeleton built;
+    Skeleton built;
     const bool known = p_skeleton.valid() && SkeletonCooker::build(p_scene, p_job.settings.mesh_settings, built);
     const std::wstring stem = p_job.settings.name.empty() ? p_job.source.stem().wstring() : p_job.settings.name;
     uint32_t imported = 0;
     for (uint32_t a = 0; a < p_scene->mNumAnimations; a++) {
         if (p_job.session->step().cancelled()) break;
         const aiAnimation* anim = p_scene->mAnimations[a];
-        LSkeleton found;
-        const LSkeleton* skeleton = known ? &built : nullptr;
+        Skeleton found;
+        const Skeleton* skeleton = known ? &built : nullptr;
         Guid skeleton_guid = known ? p_skeleton : Guid{};
         if (!skeleton) {
             skeleton_guid = AnimationCooker::find_skeleton(*p_job.project, anim, found);
             if (skeleton_guid.valid()) skeleton = &found;
         }
 
-        LAnimation clip;
+        Animation clip;
         if (!AnimationCooker::build(p_scene, anim, p_job.settings.mesh_settings, skeleton, clip)) {
             log_write("ModelCooker: animation '%s' has no usable tracks.", anim->mName.C_Str());
             continue;
@@ -357,7 +356,7 @@ struct CollisionPlan
 {
     bool cook = false;
     CollisionSettings settings;
-    LCollision data;
+    Collision data;
 };
 
 static CollisionPlan _plan_collision(const ModelCooker::Job& p_job, const aiScene* p_scene)
@@ -413,7 +412,7 @@ Error ModelCooker::_import(const Job& p_job)
     std::vector<Guid> assigned;
     Guid existing_guid;
     std::error_code ec;
-    if (std::filesystem::exists(p_job.dst_lmesh, ec)) lmesh_asset_materials(p_job.dst_lmesh, existing_guid, assigned);
+    if (std::filesystem::exists(p_job.dst_lmesh, ec)) mesh_asset_materials(p_job.dst_lmesh, existing_guid, assigned);
     assigned.resize(slots.size());
     const bool missing = std::any_of(assigned.begin(), assigned.end(), [](Guid g) { return !g.valid(); });
     const bool generate = p_job.settings.mesh_settings.generate_materials && missing;
@@ -459,7 +458,7 @@ Error ModelCooker::_import(const Job& p_job)
     CollisionPlan collision = _plan_collision(p_job, scene);
     MeshCooker::Job mesh;
     mesh.source = p_job.source;
-    LSkeleton skeleton_data;
+    Skeleton skeleton_data;
     if (_import_skeleton(p_job, scene, skeleton_data)) mesh.skeleton_data = &skeleton_data;
     if (collision.cook) mesh.collision = collision.data.to_payload();
     mesh.guid = p_job.mesh_guid;

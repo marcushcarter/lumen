@@ -4,11 +4,11 @@
 #include <string>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 struct AssetDragPayload
 {
-    static constexpr const char* TYPE = "LUMEN_ASSET";
+    static constexpr const char* TYPE = "HH_ASSET";
     static constexpr uint32_t MAX_PATH_LENGTH = 1024;
 
     Guid guid;

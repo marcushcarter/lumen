@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-namespace lumen::drivers {
+namespace hh::drivers {
 
 enum class Upscaler : uint8_t { OFF, TAA, FSR3, FSR4, DLSS4, DLSS45, XESS, COUNT };
 enum class UpscaleQuality : uint8_t { NATIVE_AA, QUALITY, BALANCED, PERFORMANCE, ULTRA_PERFORMANCE, COUNT };

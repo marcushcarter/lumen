@@ -3,7 +3,7 @@
 #include <core/scene/scene.h>
 #include <glm/glm.hpp>
 
-namespace lumen {
+namespace hh {
 
 using namespace glm;
 

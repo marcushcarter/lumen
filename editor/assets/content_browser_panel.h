@@ -13,7 +13,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct ContentBrowserPanel : Panel
 {

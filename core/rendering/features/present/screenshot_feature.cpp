@@ -6,7 +6,7 @@
 #include <chrono>
 #include <ctime>
 
-namespace lumen {
+namespace hh {
 
 void ScreenshotFeature::_writeback()
 {

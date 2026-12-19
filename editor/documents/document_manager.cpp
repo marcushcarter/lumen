@@ -6,7 +6,7 @@
 #include <string>
 #include <cstdio>
 
-namespace lumen {
+namespace hh {
 
 size_t DocumentManager::_index_of(DocumentKind p_kind, Guid p_guid) const
 {
@@ -80,7 +80,7 @@ bool DocumentManager::_confirm_discard(EditorContext& ctx, EditorDocument& r_doc
 {
     using Choice = drivers::Win32Dialogs::SaveChoice;
     const std::wstring heading = L"'" + drivers::WindowDriverWin32::utf8_to_wide(r_document.title()) + L"' has unsaved changes";
-    const Choice choice = drivers::Win32Dialogs::ask_save(L"Lumen Editor", heading.c_str(), L"Do you want to save them before closing?", L"Save and Close");
+    const Choice choice = drivers::Win32Dialogs::ask_save(L"Hammerhead Editor", heading.c_str(), L"Do you want to save them before closing?", L"Save and Close");
     if (choice == Choice::CANCEL) return false;
     if (choice == Choice::SAVE) return r_document.save(ctx) == Error::OK;
     return true;
@@ -99,7 +99,7 @@ bool DocumentManager::confirm_discard_all(EditorContext& ctx)
     if (count == 0) return true;
     if (count == 1) return _confirm_discard(ctx, *only);
     const std::wstring heading = std::to_wstring(count) + L" documents have unsaved changes";
-    const Choice choice = drivers::Win32Dialogs::ask_save(L"Lumen Editor", heading.c_str(), L"Do you want to save them before closing?", L"Save All and Close");
+    const Choice choice = drivers::Win32Dialogs::ask_save(L"Hammerhead Editor", heading.c_str(), L"Do you want to save them before closing?", L"Save All and Close");
     if (choice == Choice::CANCEL) return false;
     if (choice == Choice::DISCARD) return true;
     bool ok = true;

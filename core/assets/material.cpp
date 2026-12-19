@@ -1,4 +1,4 @@
-#include <core/assets/lmaterial.h>
+#include <core/assets/material.h>
 #include <core/assets/asset_common.h>
 #include <core/io/file_io.h>
 #include <toml++/toml.hpp>
@@ -6,7 +6,7 @@
 #include <sstream>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 const char* alpha_mode_name(AlphaMode p_mode)
 {
@@ -112,7 +112,7 @@ void _fields(P& m, V&& v)
 
 }
 
-Error LMaterial::load(const std::filesystem::path& p_path)
+Error Material::load(const std::filesystem::path& p_path)
 {
     using enum Error;
     toml::table tbl;
@@ -123,9 +123,9 @@ Error LMaterial::load(const std::filesystem::path& p_path)
     auto asset = t["asset"];
     if (asset_type_from_u32((uint32_t)asset["type"].value_or<int64_t>(0)) != AssetType::MATERIAL) return FAILED;
 
-    *this = LMaterial{};
+    *this = Material{};
     guid = Guid::from_string(asset["guid"].value_or(std::string{}));
-    _fields(static_cast<LMaterialParams&>(*this), Reader{ t[asset_type_section(AssetType::MATERIAL)] });
+    _fields(static_cast<MaterialParams&>(*this), Reader{ t[asset_type_section(AssetType::MATERIAL)] });
 
     if (const toml::table* rec = t["import"].as_table()) {
         import.source = (*rec)["source"].value_or(std::string{});
@@ -134,14 +134,14 @@ Error LMaterial::load(const std::filesystem::path& p_path)
     return OK;
 }
 
-Error LMaterial::save(const std::filesystem::path& p_path) const
+Error Material::save(const std::filesystem::path& p_path) const
 {
     using enum Error;
     toml::table m;
-    _fields(static_cast<const LMaterialParams&>(*this), Writer{ m });
+    _fields(static_cast<const MaterialParams&>(*this), Writer{ m });
     toml::table tbl {
         { "asset", toml::table{
-            { "version", (int64_t)LASSET_VERSION },
+            { "version", (int64_t)ASSET_VERSION },
             { "guid", guid.to_string() },
             { "type", (int64_t)AssetType::MATERIAL } }},
         { std::string(asset_type_section(AssetType::MATERIAL)), std::move(m) },
@@ -156,30 +156,30 @@ Error LMaterial::save(const std::filesystem::path& p_path) const
     return write_file_atomic(p_path, ss.str()) ? OK : FAILED;
 }
 
-Error LMaterial::load_cooked(const std::filesystem::path& p_path)
+Error Material::load_cooked(const std::filesystem::path& p_path)
 {
     using enum Error;
-    LAssetHeader header{};
+    AssetHeader header{};
     std::vector<uint8_t> payload;
-    if (!read_cooked_asset(p_path, AssetType::MATERIAL, header, payload) || payload.size() != sizeof(LMaterialParams)) return FAILED;
+    if (!read_cooked_asset(p_path, AssetType::MATERIAL, header, payload) || payload.size() != sizeof(MaterialParams)) return FAILED;
 
-    LMaterialParams p;
+    MaterialParams p;
     std::memcpy(&p, payload.data(), sizeof(p));
     if (p.alpha_mode > AlphaMode::BLEND || p.shading_model >= ShadingModel::COUNT) return FAILED;
     for (TextureChannel c : { p.mask_channel, p.roughness_channel, p.metallic_channel, p.ao_channel }) {
         if (c > TextureChannel::A) return FAILED;
     }
 
-    *this = LMaterial{};
-    static_cast<LMaterialParams&>(*this) = p;
+    *this = Material{};
+    static_cast<MaterialParams&>(*this) = p;
     guid = header.guid;
     return OK;
 }
 
-Error LMaterial::save_cooked(const std::filesystem::path& p_path) const
+Error Material::save_cooked(const std::filesystem::path& p_path) const
 {
     using enum Error;
-    const LMaterialParams& p = *this;
+    const MaterialParams& p = *this;
     return write_cooked_asset(p_path, AssetType::MATERIAL, guid, &p, sizeof(p)) ? OK : FAILED;
 }
 

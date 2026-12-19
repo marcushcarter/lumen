@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 /***************/
 /**** SETUP ****/

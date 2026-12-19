@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 inline bool toml_has_string(const toml::array* p_list, const char* p_value)
 {

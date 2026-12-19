@@ -3,7 +3,7 @@
 #include <core/scene/scene.h>
 #include <IconsFontAwesome6.h>
 
-namespace lumen {
+namespace hh {
 
 struct PropertiesPanel : Panel
 {

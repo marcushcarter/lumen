@@ -3,7 +3,7 @@
 #include <cfloat>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 static constexpr float BAND_MIN_SIZE = 0.5f;
 static constexpr float NEAR_PER_METRE = 12.0f;

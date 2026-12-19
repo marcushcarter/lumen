@@ -2,7 +2,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 
-namespace lumen {
+namespace hh {
 
 static constexpr float MIN_SIZE = 0.001f;
 

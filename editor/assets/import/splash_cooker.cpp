@@ -7,7 +7,7 @@
 #include <vector>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 Error SplashCooker::cook(const std::filesystem::path& p_texture_bin, const std::filesystem::path& p_dst)
 {

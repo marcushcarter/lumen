@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 
-namespace lumen {
+namespace hh {
 
 struct Scene;
 struct Camera;

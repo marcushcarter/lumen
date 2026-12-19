@@ -1,12 +1,11 @@
 #pragma once
-#include <core/assets/lmesh.h>
-#include <core/assets/lskeleton.h>
+#include <core/assets/mesh.h>
 #include <core/scene/scene.h>
 #include <imgui.h>
 #include <filesystem>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct Camera;
 struct DebugDraw;
@@ -17,13 +16,13 @@ struct RigPreview
 {
     static constexpr double POLL_S = 1.0;
 
-    LMeshRig rig;
+    MeshRig rig;
     bool skinned = false;
     Guid skeleton;
     uint32_t missing_joints = 0;
     uint64_t version = 0;
 
-    LSkeleton _skeleton;
+    Skeleton _skeleton;
     std::vector<mat4> _global;
     std::vector<int32_t> _map;
     std::vector<mat4> _skin;
@@ -35,7 +34,7 @@ struct RigPreview
 
     void refresh(EditorContext& ctx, Guid p_mesh);
     void invalidate() { _mesh = Guid{}; }
-    const LSkeleton& skeleton_data() const { return _skeleton; }
+    const Skeleton& skeleton_data() const { return _skeleton; }
     void pose(const JointTransform* p_local);
     void apply(Scene& r_world, Entity p_entity) const;
     void draw_bones(DebugDraw& r_draw, const float* p_weights = nullptr) const;

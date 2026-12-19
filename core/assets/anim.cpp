@@ -1,10 +1,10 @@
-#include <core/assets/lanim.h>
+#include <core/assets/anim.h>
 #include <core/assets/asset_common.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 inline constexpr uint32_t CLIP_META_MAGIC = uint32_t('C') | (uint32_t('M') << 8) | (uint32_t('E') << 16) | (uint32_t('T') << 24);
 inline constexpr uint32_t CLIP_MAX_STRING = 4096;
@@ -65,7 +65,7 @@ float ClipCurve::evaluate(float p_time) const
     return keys.back().y;
 }
 
-uint32_t LAnimation::frame_at(float p_time) const
+uint32_t Animation::frame_at(float p_time) const
 {
     if (frame_count == 0) return 0;
     return std::min((uint32_t)std::lround(std::clamp(p_time, 0.0f, duration) * sample_rate), frame_count - 1);
@@ -81,7 +81,7 @@ static T _curve_at(const std::vector<T>& p_values, float p_time, float p_duratio
     return mix(p_values[i0], p_values[i1], f - (float)i0);
 }
 
-float LAnimation::phase_at(float p_time) const
+float Animation::phase_at(float p_time) const
 {
     if (meta.phase.empty()) return 0.0f;
     const uint32_t count = (uint32_t)meta.phase.size();
@@ -95,12 +95,12 @@ float LAnimation::phase_at(float p_time) const
     return p - std::floor(p);
 }
 
-float LAnimation::traveled_at(float p_time) const
+float Animation::traveled_at(float p_time) const
 {
     return meta.traveled.empty() ? 0.0f : _curve_at(meta.traveled, p_time, duration, sample_rate);
 }
 
-vec4 LAnimation::trajectory_at(float p_time) const
+vec4 Animation::trajectory_at(float p_time) const
 {
     return meta.trajectory.empty() ? vec4(0.0f) : _curve_at(meta.trajectory, p_time, duration, sample_rate);
 }
@@ -167,7 +167,7 @@ struct _MetaReader
     }
 };
 
-static void _write_meta(const LAnimation& p_clip, std::vector<uint8_t>& r_out)
+static void _write_meta(const Animation& p_clip, std::vector<uint8_t>& r_out)
 {
     const ClipMeta& m = p_clip.meta;
     _MetaWriter w{ r_out };
@@ -203,7 +203,7 @@ static void _write_meta(const LAnimation& p_clip, std::vector<uint8_t>& r_out)
     }
 }
 
-static bool _read_meta(_MetaReader& r, LAnimation& r_clip)
+static bool _read_meta(_MetaReader& r, Animation& r_clip)
 {
     ClipMeta& m = r_clip.meta;
     uint32_t magic = 0;
@@ -240,7 +240,7 @@ static bool _read_meta(_MetaReader& r, LAnimation& r_clip)
     return r.left == 0;
 }
 
-JointTransform LAnimation::sample(uint32_t p_track, float p_time) const
+JointTransform Animation::sample(uint32_t p_track, float p_time) const
 {
     const JointTransform* frames = samples.data() + (size_t)p_track * frame_count;
     const float f = std::clamp(p_time, 0.0f, duration) * sample_rate;
@@ -256,21 +256,21 @@ JointTransform LAnimation::sample(uint32_t p_track, float p_time) const
     return out;
 }
 
-Error LAnimation::load_cooked(const std::filesystem::path& p_path)
+Error Animation::load_cooked(const std::filesystem::path& p_path)
 {
     using enum Error;
-    LAssetHeader header{};
+    AssetHeader header{};
     std::vector<uint8_t> payload;
-    if (!read_cooked_asset(p_path, AssetType::ANIMATION, header, payload) || payload.size() < sizeof(LAnimPayloadHeader)) return FAILED;
+    if (!read_cooked_asset(p_path, AssetType::ANIMATION, header, payload) || payload.size() < sizeof(AnimPayloadHeader)) return FAILED;
 
-    LAnimPayloadHeader ph;
+    AnimPayloadHeader ph;
     std::memcpy(&ph, payload.data(), sizeof(ph));
     if (ph.track_count > ANIM_MAX_TRACKS || ph.frame_count == 0 || ph.frame_count > ANIM_MAX_FRAMES || ph.sample_rate <= 0.0f) return FAILED;
     const size_t sample_bytes = (size_t)ph.track_count * ph.frame_count * sizeof(JointTransform);
     const size_t body_bytes = sizeof(ph) + ph.name_bytes + sample_bytes;
     if (payload.size() < body_bytes) return FAILED;
 
-    *this = LAnimation{};
+    *this = Animation{};
     guid = header.guid;
     skeleton = ph.skeleton;
     duration = ph.duration;
@@ -290,13 +290,13 @@ Error LAnimation::load_cooked(const std::filesystem::path& p_path)
     if (sample_bytes) std::memcpy(samples.data(), payload.data() + sizeof(ph) + ph.name_bytes, sample_bytes);
     _MetaReader reader{ payload.data() + body_bytes, payload.size() - body_bytes };
     if (!_read_meta(reader, *this)) {
-        *this = LAnimation{};
+        *this = Animation{};
         return FAILED;
     }
     return OK;
 }
 
-Error LAnimation::save_cooked(const std::filesystem::path& p_path) const
+Error Animation::save_cooked(const std::filesystem::path& p_path) const
 {
     using enum Error;
     const uint32_t count = track_count();
@@ -308,7 +308,7 @@ Error LAnimation::save_cooked(const std::filesystem::path& p_path) const
         text.push_back('\0');
     }
 
-    const LAnimPayloadHeader ph{ skeleton, duration, sample_rate, frame_count, count, (uint32_t)text.size(), 0 };
+    const AnimPayloadHeader ph{ skeleton, duration, sample_rate, frame_count, count, (uint32_t)text.size(), 0 };
     const size_t sample_bytes = samples.size() * sizeof(JointTransform);
     std::vector<uint8_t> payload(sizeof(ph) + text.size() + sample_bytes);
     std::memcpy(payload.data(), &ph, sizeof(ph));

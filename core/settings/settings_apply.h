@@ -1,7 +1,7 @@
 #pragma once
 #include <core/settings/user_settings.h>
 
-namespace lumen {
+namespace hh {
 
 struct RenderView;
 namespace drivers { struct DeviceDriverVulkan; }

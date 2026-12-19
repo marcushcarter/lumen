@@ -8,7 +8,7 @@
 #include <cstdio>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 static void _angle_text(float p_degrees, char* r_buf, size_t p_size)
 {
@@ -29,7 +29,7 @@ static bool _name_field(const char* p_id, std::string& r_name)
 void AnimationDetailsPanel::_draw_warnings(EditorContext& ctx)
 {
     (void)ctx;
-    const LAnimation& clip = tab->clip;
+    const Animation& clip = tab->clip;
     if (!clip.skeleton.valid()) ui_warning("No skeleton matched. Import the character, then reimport this animation.");
     if (tab->missing_tracks) ui_warning("%u of %u tracks aren't in the preview skeleton", tab->missing_tracks, clip.track_count());
     if (clip.skeleton.valid() && clip.frame_count && clip.meta.feet[0].joint.empty() && clip.meta.feet[1].joint.empty()) ui_warning("No foot bones found. Foot bones need 'foot' or 'ankle' and a side (Left/Right, _l/_r) in their name.");
@@ -157,7 +157,7 @@ void AnimationDetailsPanel::draw_contents(EditorContext& ctx)
     if (!tab) return;
     ui_field_push_style();
 
-    const LAnimation& clip = tab->clip;
+    const Animation& clip = tab->clip;
     const ClipMeta& meta = clip.meta;
 
     if (ui_category("Info")) {

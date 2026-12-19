@@ -1,7 +1,7 @@
 #include <drivers/windows/cursor_lock_win32.h>
 #include <windows.h>
 
-namespace lumen::drivers {
+namespace hh::drivers {
 
 static constexpr USHORT HID_USAGE_PAGE_GENERIC = 0x01;
 static constexpr USHORT HID_USAGE_GENERIC_MOUSE = 0x02;

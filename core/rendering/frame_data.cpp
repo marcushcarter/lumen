@@ -1,6 +1,6 @@
 #include <core/rendering/frame_data.h>
 
-namespace lumen {
+namespace hh {
 
 void FrameData::reset()
 {

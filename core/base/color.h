@@ -1,7 +1,7 @@
 #pragma once
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 inline float color_srgb_to_linear(float p_c)
 {

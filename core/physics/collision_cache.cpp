@@ -1,5 +1,5 @@
 #include <core/physics/collision_cache.h>
-#include <core/assets/lmesh.h>
+#include <core/assets/mesh.h>
 #include <core/physics/jolt_bridge.h>
 #include <core/physics/collision_preview.h>
 #include <core/base/error.h>
@@ -12,7 +12,7 @@
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <unordered_map>
 
-namespace lumen {
+namespace hh {
 
 struct CollisionCache::Impl
 {
@@ -35,7 +35,7 @@ static JPH::RefConst<JPH::Shape> _result(const JPH::ShapeSettings::ShapeResult& 
     return p_result.Get();
 }
 
-static JPH::RefConst<JPH::Shape> _place(JPH::RefConst<JPH::Shape> p_shape, const LCollision& p_collision)
+static JPH::RefConst<JPH::Shape> _place(JPH::RefConst<JPH::Shape> p_shape, const Collision& p_collision)
 {
     if (!p_shape) return nullptr;
     const bool moved = dot(p_collision.center, p_collision.center) > PLACEMENT_EPSILON;
@@ -47,7 +47,7 @@ static JPH::RefConst<JPH::Shape> _place(JPH::RefConst<JPH::Shape> p_shape, const
 
 static constexpr float HULL_CONVEX_RADIUS = 0.02f;
 
-static JPH::RefConst<JPH::Shape> _build_part(const LCollision& p_collision, const LCollisionPart& p_part)
+static JPH::RefConst<JPH::Shape> _build_part(const Collision& p_collision, const CollisionPart& p_part)
 {
     if (p_part.kind() == CollisionType::HULL) {
         JPH::Array<JPH::Vec3> points;
@@ -71,18 +71,18 @@ static JPH::RefConst<JPH::Shape> _build_part(const LCollision& p_collision, cons
     return _result(settings.Create(), "mesh part");
 }
 
-static JPH::RefConst<JPH::Shape> _build_shapes(const LCollision& p_collision)
+static JPH::RefConst<JPH::Shape> _build_shapes(const Collision& p_collision)
 {
     JPH::StaticCompoundShapeSettings compound;
     JPH::RefConst<JPH::Shape> only;
     uint32_t added = 0;
-    for (const LCollisionShape& s : p_collision.shapes) {
+    for (const CollisionShape& s : p_collision.shapes) {
         JPH::RefConst<JPH::Shape> shape = jolt::primitive_shape(physics_shape(s));
         if (!shape) continue;
         compound.AddShape(jolt::to_jph(vec3(s.center)), jolt::to_jph(normalize(s.orientation())), shape);
         added++;
     }
-    for (const LCollisionPart& part : p_collision.parts) {
+    for (const CollisionPart& part : p_collision.parts) {
         JPH::RefConst<JPH::Shape> shape = _build_part(p_collision, part);
         if (!shape) continue;
         compound.AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), shape);
@@ -94,7 +94,7 @@ static JPH::RefConst<JPH::Shape> _build_shapes(const LCollision& p_collision)
     return _result(compound.Create(), "compound");
 }
 
-static JPH::RefConst<JPH::Shape> _build(const LCollision& p_collision)
+static JPH::RefConst<JPH::Shape> _build(const Collision& p_collision)
 {
     switch (p_collision.type) {
         case CollisionType::MESH: {
@@ -137,8 +137,8 @@ CollisionCache::~CollisionCache() = default;
 bool CollisionCache::load(Guid p_mesh, const std::filesystem::path& p_mesh_bin)
 {
     std::vector<uint8_t> payload;
-    LCollision collision;
-    if (!lmesh_read_collision(p_mesh_bin, payload) || collision.from_payload(payload.data(), payload.size()) != Error::OK) {
+    Collision collision;
+    if (!mesh_read_collision(p_mesh_bin, payload) || collision.from_payload(payload.data(), payload.size()) != Error::OK) {
         log_write("CollisionCache: '%s' has no readable collision.", p_mesh_bin.string().c_str());
         return false;
     }
@@ -146,7 +146,7 @@ bool CollisionCache::load(Guid p_mesh, const std::filesystem::path& p_mesh_bin)
     return add(collision);
 }
 
-bool CollisionCache::add(const LCollision& p_collision)
+bool CollisionCache::add(const Collision& p_collision)
 {
     JPH::RefConst<JPH::Shape> shape = _build(p_collision);
     if (!shape) return false;

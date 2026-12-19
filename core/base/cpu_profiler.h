@@ -4,7 +4,7 @@
 #include <mutex>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct CpuProfiler
 {

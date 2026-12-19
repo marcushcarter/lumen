@@ -8,7 +8,7 @@
 #include <editor/ui/ui_style.h>
 #include <imgui_internal.h>
 
-namespace lumen {
+namespace hh {
 
 Error PreviewView::_ensure(EditorContext& ctx, uint32_t p_width, uint32_t p_height)
 {

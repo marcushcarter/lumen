@@ -2,7 +2,7 @@
 #include <core/base/error.h>
 #include <map>
 
-namespace lumen {
+namespace hh {
 
 struct ConsoleCommand
 {

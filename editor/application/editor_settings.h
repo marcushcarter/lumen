@@ -3,7 +3,7 @@
 #include <core/base/error.h>
 #include <imgui.h>
 
-namespace lumen {
+namespace hh {
 
 namespace drivers { struct WindowDriverWin32; }
 

@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <cstdio>
 
-namespace lumen {
+namespace hh {
 
 void ReferencesDialog::open(EditorContext& ctx, Guid p_target, Mode p_mode)
 {

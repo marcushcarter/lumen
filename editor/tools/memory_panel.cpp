@@ -7,7 +7,7 @@
 #include <imgui_internal.h>
 #include <cstdio>
 
-namespace lumen {
+namespace hh {
 
 static const char* _heap_label(VkMemoryHeapFlags p_flags, uint32_t p_index, char* r_buf, size_t p_size)
 {

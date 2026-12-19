@@ -3,7 +3,7 @@
 #include <core/rendering/frame_data.h>
 #include <algorithm>
 
-namespace lumen {
+namespace hh {
 
 void SpecularGIFeature::_create_passes()
 {

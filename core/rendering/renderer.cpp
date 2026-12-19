@@ -5,8 +5,8 @@
 #include <core/scene/scene.h>
 #include <core/scene/components.h>
 #include <core/assets/asset_common.h>
-#include <core/assets/lmaterial.h>
-#include <core/assets/lmesh.h>
+#include <core/assets/material.h>
+#include <core/assets/mesh.h>
 #include <core/io/embedded_resource.h>
 #include <core/base/cpu_profiler.h>
 #include <glm/glm.hpp>
@@ -16,7 +16,7 @@
 #include <cfloat>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 using namespace glm;
 
@@ -184,7 +184,7 @@ Error Renderer::load(const std::filesystem::path& p_content_dir, const std::file
         if (!it->is_regular_file(ec)) continue;
         const std::filesystem::path& path = it->path();
         if (path.extension() != ".bin") continue;
-        LAssetHeader ah{};
+        AssetHeader ah{};
         if (!read_asset_header(path, ah)) continue;
         switch (ah.type) {
             case AssetType::TEXTURE:
@@ -195,7 +195,7 @@ Error Renderer::load(const std::filesystem::path& p_content_dir, const std::file
                 skeletons.load_mesh(ah.guid, path);
                 if (authoring) break;
                 std::vector<Guid> slots;
-                lmesh_read_materials(path, slots);
+                mesh_read_materials(path, slots);
                 mesh_slots.set(ah.guid, ah.guid, slots);
                 break;
             }
@@ -204,7 +204,7 @@ Error Renderer::load(const std::filesystem::path& p_content_dir, const std::file
                 break;
             case AssetType::MATERIAL: {
                 if (authoring) break;
-                LMaterial material;
+                Material material;
                 if (material.load_cooked(path) == OK) materials.set(material);
                 break;
             }
@@ -366,7 +366,7 @@ static void _box_transform(const vec3& p_min, const vec3& p_extent, const mat4& 
     r_max = center + extent;
 }
 
-static void _world_box(const LMesh& p_mesh, const mat4& p_model, vec3& r_min, vec3& r_max)
+static void _world_box(const Mesh& p_mesh, const mat4& p_model, vec3& r_min, vec3& r_max)
 {
     _box_transform(p_mesh.pos_min, p_mesh.pos_extent, p_model, r_min, r_max);
 }
@@ -660,7 +660,7 @@ static void _player_lod_fit(FrameData& r_frame)
     r_frame.player_lod_density = scale * std::exp2(std::ceil(std::log2(density) * PLAYER_LOD_STEPS) / PLAYER_LOD_STEPS);
 }
 
-static void _static_add(StaticInstances& r_static, const LMesh& p_mesh, uint32_t p_mesh_index, uint32_t p_entity, uint32_t p_slot_base, const mat4& p_model, const vec4& p_tint)
+static void _static_add(StaticInstances& r_static, const Mesh& p_mesh, uint32_t p_mesh_index, uint32_t p_entity, uint32_t p_slot_base, const mat4& p_model, const vec4& p_tint)
 {
     vec3 lo, hi;
     _world_box(p_mesh, p_model, lo, hi);
@@ -782,7 +782,7 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
             if (static_insts.instances.size() >= MAX_INSTANCES) return;
             uint32_t mesh_index, slot_base;
             mesh_slots.lookup(p_model.mesh, mesh_index, slot_base);
-            const LMesh* mesh = geometry.get(mesh_index);
+            const Mesh* mesh = geometry.get(mesh_index);
             if (!mesh) return;
             const mat4 model = p_world.world_matrix(p_entity);
             if (!_model_sane(model)) return;
@@ -815,7 +815,7 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
             cache.model_version = mesh_slots.version;
             mesh_slots.lookup(p_model.mesh, cache.mesh_index, cache.slot_base);
         }
-        const LMesh* mesh = geometry.get(cache.mesh_index);
+        const Mesh* mesh = geometry.get(cache.mesh_index);
         if (!mesh) return;
         const mat4 model = p_world.world_matrix(p_entity);
         if (!_model_sane(model)) return;

@@ -1,6 +1,6 @@
 #include <editor/assets/import/terrain_cooker.h>
 #include <core/assets/asset_common.h>
-#include <core/assets/lterrain.h>
+#include <core/assets/terrain.h>
 #include <core/base/jobs.h>
 #include <core/io/file_io.h>
 #include <core/project/project.h>
@@ -12,7 +12,7 @@
 #include <numeric>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct HeightGrid
 {
@@ -42,16 +42,16 @@ static uint64_t _align(uint64_t p_value, uint64_t p_align)
 
 static void _tile_bounds(const HeightGrid& p_grid, int64_t p_ox, int64_t p_oy, uint16_t* r_bounds)
 {
-    uint32_t level_base[LTERRAIN_LOD_COUNT];
+    uint32_t level_base[TERRAIN_LOD_COUNT];
     uint32_t base = 0;
-    for (uint32_t l = 0; l < LTERRAIN_LOD_COUNT; l++) {
+    for (uint32_t l = 0; l < TERRAIN_LOD_COUNT; l++) {
         level_base[l] = base;
         base += (1u << l) * (1u << l);
     }
 
-    const uint32_t leaf = LTERRAIN_LOD_COUNT - 1;
+    const uint32_t leaf = TERRAIN_LOD_COUNT - 1;
     const uint32_t leaf_n = 1u << leaf;
-    const int64_t leaf_q = LTERRAIN_TILE_QUADS >> leaf;
+    const int64_t leaf_q = TERRAIN_TILE_QUADS >> leaf;
     for (uint32_t j = 0; j < leaf_n; j++) {
         for (uint32_t i = 0; i < leaf_n; i++) {
             uint16_t lo = UINT16_MAX;
@@ -95,23 +95,23 @@ Error TerrainCooker::write_cooked(const std::filesystem::path& p_bin, Guid p_gui
     const HeightGrid grid{ p_samples, (int64_t)p_w, (int64_t)p_h };
     const uint32_t w = p_w;
     const uint32_t h = p_h;
-    const uint32_t tiles_x = std::max(1u, (w - 1 + LTERRAIN_TILE_QUADS - 1) / LTERRAIN_TILE_QUADS);
-    const uint32_t tiles_y = std::max(1u, (h - 1 + LTERRAIN_TILE_QUADS - 1) / LTERRAIN_TILE_QUADS);
+    const uint32_t tiles_x = std::max(1u, (w - 1 + TERRAIN_TILE_QUADS - 1) / TERRAIN_TILE_QUADS);
+    const uint32_t tiles_y = std::max(1u, (h - 1 + TERRAIN_TILE_QUADS - 1) / TERRAIN_TILE_QUADS);
     const uint32_t tile_count = tiles_x * tiles_y;
-    const uint32_t coarse_w = tiles_x * LTERRAIN_TILE_QUADS / LTERRAIN_COARSE_STEP + 1;
-    const uint32_t coarse_h = tiles_y * LTERRAIN_TILE_QUADS / LTERRAIN_COARSE_STEP + 1;
-    const uint32_t bounds_nodes = lterrain_bounds_nodes();
+    const uint32_t coarse_w = tiles_x * TERRAIN_TILE_QUADS / TERRAIN_COARSE_STEP + 1;
+    const uint32_t coarse_h = tiles_y * TERRAIN_TILE_QUADS / TERRAIN_COARSE_STEP + 1;
+    const uint32_t bounds_nodes = terrain_bounds_nodes();
 
     uint64_t lod_samples = 0;
-    for (uint32_t l = 0; l < LTERRAIN_LOD_COUNT; l++) lod_samples += (uint64_t)lterrain_lod_samples(l) * lterrain_lod_samples(l);
+    for (uint32_t l = 0; l < TERRAIN_LOD_COUNT; l++) lod_samples += (uint64_t)terrain_lod_samples(l) * terrain_lod_samples(l);
     const uint32_t height_size = (uint32_t)(lod_samples * sizeof(uint16_t));
-    const uint64_t tile_stride = _align(height_size, LTERRAIN_PAGE_ALIGN);
+    const uint64_t tile_stride = _align(height_size, TERRAIN_PAGE_ALIGN);
 
-    LTerrainPayloadHeader ph{};
-    ph.format_version = LTERRAIN_FORMAT_VERSION;
-    ph.tile_quads = LTERRAIN_TILE_QUADS;
-    ph.apron = LTERRAIN_APRON;
-    ph.lod_count = LTERRAIN_LOD_COUNT;
+    TerrainPayloadHeader ph{};
+    ph.format_version = TERRAIN_FORMAT_VERSION;
+    ph.tile_quads = TERRAIN_TILE_QUADS;
+    ph.apron = TERRAIN_APRON;
+    ph.lod_count = TERRAIN_LOD_COUNT;
     ph.tiles_x = tiles_x;
     ph.tiles_y = tiles_y;
     ph.samples_x = w;
@@ -120,57 +120,57 @@ Error TerrainCooker::write_cooked(const std::filesystem::path& p_bin, Guid p_gui
     ph.height_min = p_height_min;
     ph.height_max = p_height_max;
     ph.layer_count = 0;
-    ph.coarse_step = LTERRAIN_COARSE_STEP;
+    ph.coarse_step = TERRAIN_COARSE_STEP;
     ph.coarse_w = coarse_w;
     ph.coarse_h = coarse_h;
     ph.bounds_nodes = bounds_nodes;
-    ph.bounds_offset = sizeof(LAssetHeader) + sizeof(LTerrainPayloadHeader);
+    ph.bounds_offset = sizeof(AssetHeader) + sizeof(TerrainPayloadHeader);
     ph.bounds_size = (uint64_t)tile_count * bounds_nodes * 2 * sizeof(uint16_t);
     ph.coarse_offset = ph.bounds_offset + ph.bounds_size;
     ph.coarse_size = (uint64_t)coarse_w * coarse_h * sizeof(uint16_t);
     ph.directory_offset = ph.coarse_offset + ph.coarse_size;
-    ph.directory_size = (uint64_t)tile_count * sizeof(LTerrainTileEntry);
-    const uint64_t tiles_offset = _align(ph.directory_offset + ph.directory_size, LTERRAIN_PAGE_ALIGN);
+    ph.directory_size = (uint64_t)tile_count * sizeof(TerrainTileEntry);
+    const uint64_t tiles_offset = _align(ph.directory_offset + ph.directory_size, TERRAIN_PAGE_ALIGN);
     const uint64_t total = tiles_offset + tile_stride * tile_count;
-    if (total - sizeof(LAssetHeader) > UINT32_MAX) {
+    if (total - sizeof(AssetHeader) > UINT32_MAX) {
         log_write("Terrain: '%s' is too large for one terrain file.", p_bin.string().c_str());
         return FAILED;
     }
 
     std::vector<uint8_t> bin((size_t)total, 0);
-    LAssetHeader ah{};
+    AssetHeader ah{};
     ah.magic = BCON_MAGIC;
-    ah.version = LASSET_VERSION;
+    ah.version = ASSET_VERSION;
     ah.guid = p_guid;
     ah.type = AssetType::TERRAIN;
-    ah.payload_size = (uint32_t)(total - sizeof(LAssetHeader));
+    ah.payload_size = (uint32_t)(total - sizeof(AssetHeader));
     std::memcpy(bin.data(), &ah, sizeof(ah));
     std::memcpy(bin.data() + sizeof(ah), &ph, sizeof(ph));
 
     uint16_t* coarse = reinterpret_cast<uint16_t*>(bin.data() + ph.coarse_offset);
     for (uint32_t j = 0; j < coarse_h; j++) {
-        for (uint32_t i = 0; i < coarse_w; i++) coarse[j * coarse_w + i] = grid.at((int64_t)i * LTERRAIN_COARSE_STEP, (int64_t)j * LTERRAIN_COARSE_STEP);
+        for (uint32_t i = 0; i < coarse_w; i++) coarse[j * coarse_w + i] = grid.at((int64_t)i * TERRAIN_COARSE_STEP, (int64_t)j * TERRAIN_COARSE_STEP);
     }
 
     std::vector<uint32_t> order(tile_count);
     std::iota(order.begin(), order.end(), 0u);
     std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return _morton(a % tiles_x, a / tiles_x) < _morton(b % tiles_x, b / tiles_x); });
 
-    LTerrainTileEntry* directory = reinterpret_cast<LTerrainTileEntry*>(bin.data() + ph.directory_offset);
+    TerrainTileEntry* directory = reinterpret_cast<TerrainTileEntry*>(bin.data() + ph.directory_offset);
     uint16_t* bounds = reinterpret_cast<uint16_t*>(bin.data() + ph.bounds_offset);
     for (uint32_t slot = 0; slot < tile_count; slot++) {
         const uint32_t t = order[slot];
-        const int64_t ox = (int64_t)(t % tiles_x) * LTERRAIN_TILE_QUADS;
-        const int64_t oy = (int64_t)(t / tiles_x) * LTERRAIN_TILE_QUADS;
+        const int64_t ox = (int64_t)(t % tiles_x) * TERRAIN_TILE_QUADS;
+        const int64_t oy = (int64_t)(t / tiles_x) * TERRAIN_TILE_QUADS;
         const uint64_t offset = tiles_offset + tile_stride * slot;
         directory[t] = { offset, height_size, 0u, 0u, 0u };
 
         uint16_t* out = reinterpret_cast<uint16_t*>(bin.data() + offset);
-        for (uint32_t l = 0; l < LTERRAIN_LOD_COUNT; l++) {
+        for (uint32_t l = 0; l < TERRAIN_LOD_COUNT; l++) {
             const int64_t stride = (int64_t)1 << l;
-            const uint32_t s = lterrain_lod_samples(l);
+            const uint32_t s = terrain_lod_samples(l);
             for (uint32_t j = 0; j < s; j++) {
-                for (uint32_t i = 0; i < s; i++) *out++ = grid.at(ox + ((int64_t)i - (int64_t)LTERRAIN_APRON) * stride, oy + ((int64_t)j - (int64_t)LTERRAIN_APRON) * stride);
+                for (uint32_t i = 0; i < s; i++) *out++ = grid.at(ox + ((int64_t)i - (int64_t)TERRAIN_APRON) * stride, oy + ((int64_t)j - (int64_t)TERRAIN_APRON) * stride);
             }
         }
         _tile_bounds(grid, ox, oy, bounds + (size_t)t * bounds_nodes * 2);
@@ -215,11 +215,11 @@ Error TerrainCooker::_cook(const Job& p_job)
 
     uint32_t tiles_x = 0, tiles_y = 0;
     const ImportStep tile_step = step.sub(LOAD_SHARE, TILES_END);
-    const Error err = write_cooked(p_job.content_bin, p_job.guid, pixels, (uint32_t)w, (uint32_t)h, LTERRAIN_DEFAULT_SPACING, LTERRAIN_DEFAULT_HEIGHT_MIN, LTERRAIN_DEFAULT_HEIGHT_MAX, &tile_step, tiles_x, tiles_y);
+    const Error err = write_cooked(p_job.content_bin, p_job.guid, pixels, (uint32_t)w, (uint32_t)h, TERRAIN_DEFAULT_SPACING, TERRAIN_DEFAULT_HEIGHT_MIN, TERRAIN_DEFAULT_HEIGHT_MAX, &tile_step, tiles_x, tiles_y);
     stbi_image_free(pixels);
     if (err != OK) return err;
 
-    LTerrain terrain;
+    Terrain terrain;
     terrain.guid = p_job.guid;
     terrain.source = p_job.source.generic_string();
     terrain.source_width = (uint32_t)w;

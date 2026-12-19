@@ -12,7 +12,7 @@
 #include <cmath>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 static constexpr uint32_t INVALID_OP = 0xFFFFFFFFu;
 

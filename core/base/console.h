@@ -4,7 +4,7 @@
 #include <string_view>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 using ConsoleArgs = std::vector<std::string_view>;
 using ConsoleFn = std::function<void(const ConsoleArgs& p_args)>;

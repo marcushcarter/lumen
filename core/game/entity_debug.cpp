@@ -7,7 +7,7 @@
 #include <cmath>
 #include <unordered_set>
 
-namespace lumen {
+namespace hh {
 
 static constexpr float COLLISION_DEBUG_RANGE = 60.0f;
 static constexpr float BONES_DEBUG_RANGE = 40.0f;
@@ -57,7 +57,7 @@ static void _draw_collision(DebugDraw& r_draw, const Scene& p_scene, Entity p_en
         if (collision->source == CollisionSource::MESH) {
             if (const CollisionMeshCache::Entry* model = _model_collision(p_scene, p_entity, p_source)) {
                 if (model->data.type == CollisionType::HULL) _draw_triangles(r_draw, world, *model, style);
-                else if (model->data.type != CollisionType::MESH) debug_draw_lcollision(r_draw, world, model->data, style);
+                else if (model->data.type != CollisionType::MESH) debug_draw_collision(r_draw, world, model->data, style);
                 else if (collision->motion != PhysicsMotion::STATIC) _draw_triangles(r_draw, world, *model, style);
             }
         } else {

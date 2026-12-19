@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 static thread_local CpuProfiler::Lane* t_lane = nullptr;
 

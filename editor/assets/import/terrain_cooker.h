@@ -2,7 +2,7 @@
 #include <editor/assets/import/asset_import_tracker.h>
 #include <filesystem>
 
-namespace lumen {
+namespace hh {
 
 struct EditorContext;
 

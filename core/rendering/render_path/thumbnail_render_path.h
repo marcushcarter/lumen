@@ -2,7 +2,7 @@
 #include <core/rendering/render_path/scene_render_path.h>
 #include <core/rendering/features/editor/thumbnail_capture_feature.h>
 
-namespace lumen {
+namespace hh {
 
 struct ThumbnailRenderPath : SceneRenderPath
 {

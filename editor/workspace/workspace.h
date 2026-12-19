@@ -13,7 +13,7 @@
 #include <memory>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 struct EditorDocument;
 

@@ -2,7 +2,7 @@
 #include <core/rendering/features/feature.h>
 #include <core/rendering/features/editor/editor_overlay.h>
 
-namespace lumen {
+namespace hh {
 
 struct PreviewOutputFeature : Feature
 {

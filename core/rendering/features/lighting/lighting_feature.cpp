@@ -5,7 +5,7 @@
 #include <core/rendering/frame_data.h>
 #include <core/io/embedded_resource.h>
 
-namespace lumen {
+namespace hh {
 
 struct LightingPush {
     VkDeviceAddress camera_addr;

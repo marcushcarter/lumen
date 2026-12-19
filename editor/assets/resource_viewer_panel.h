@@ -10,9 +10,9 @@
 #include <string>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
-struct LTexture;
+struct Texture;
 struct ToolbarRow;
 struct AssetDocument;
 struct AnimationDocument;
@@ -76,7 +76,7 @@ struct ResourceViewerPanel : Panel
     void draw_properties(EditorContext& ctx);
     void _draw_texture_info(EditorContext& ctx);
 
-    const LTexture* texture(EditorContext& ctx) const;
+    const Texture* texture(EditorContext& ctx) const;
     uint8_t visible_channels(EditorContext& ctx) const;
     void _draw_texture_canvas(EditorContext& ctx, ImVec2 p_min, ImVec2 p_max);
     void _draw_texture_toolbar(EditorContext& ctx);

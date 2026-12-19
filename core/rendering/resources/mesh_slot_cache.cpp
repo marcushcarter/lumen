@@ -1,9 +1,9 @@
 #include <core/rendering/resources/mesh_slot_cache.h>
 #include <core/rendering/resources/geometry_pool.h>
 #include <core/rendering/resources/material_cache.h>
-#include <core/assets/lmesh.h>
+#include <core/assets/mesh.h>
 
-namespace lumen {
+namespace hh {
 
 using Buffer = drivers::DeviceDriverVulkan::Buffer;
 
@@ -35,7 +35,7 @@ Error MeshSlotCache::load(const std::filesystem::path& p_lmesh)
 {
     Guid guid;
     std::vector<Guid> materials;
-    if (!lmesh_asset_materials(p_lmesh, guid, materials)) return Error::FAILED;
+    if (!mesh_asset_materials(p_lmesh, guid, materials)) return Error::FAILED;
     set(guid, guid, materials);
     return Error::OK;
 }
@@ -96,7 +96,7 @@ void MeshSlotCache::resolve(const GeometryPool& p_geometry, const MaterialCache&
         entry.mesh_index = p_geometry.find(entry.mesh);
         entry.slot_base = 0;
         entry.slot_count = 0;
-        const LMesh* mesh = p_geometry.get(entry.mesh_index);
+        const Mesh* mesh = p_geometry.get(entry.mesh_index);
         if (!mesh) continue;
         if (slot_table.size() + mesh->slot_count > MAX_SLOTS) {
             overflow = true;

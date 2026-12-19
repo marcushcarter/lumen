@@ -1,10 +1,10 @@
 #pragma once
 #include <editor/assets/import/asset_import_tracker.h>
-#include <core/assets/ltexture.h>
+#include <core/assets/texture.h>
 #include <core/io/image_io.h>
 #include <filesystem>
 
-namespace lumen {
+namespace hh {
 
 struct Project;
 struct EditorContext;

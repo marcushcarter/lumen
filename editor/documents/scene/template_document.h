@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct TemplateDocument
 {

@@ -7,7 +7,7 @@
 #include <cstring>
 #include <fstream>
 
-namespace lumen {
+namespace hh {
 
 static constexpr uint32_t MAX_COARSE_SAMPLES = 1025u * 1025u;
 static constexpr uint32_t MAX_TILES = 64u * 64u;
@@ -128,7 +128,7 @@ void TerrainCache::_activate(Guid p_terrain)
         log_write("Terrain: couldn't open '%s'.", it->second.string().c_str());
         return;
     }
-    const LTerrainPayloadHeader& h = source.header;
+    const TerrainPayloadHeader& h = source.header;
     const uint32_t coarse_words = ((uint32_t)source.coarse.size() + 1) / 2;
     if ((uint64_t)h.coarse_w * h.coarse_h > MAX_COARSE_SAMPLES || source.tile_count() > MAX_TILES || coarse_words > COARSE_POOL_WORDS) {
         log_write("Terrain: '%s' is bigger than the streaming limits.", it->second.string().c_str());
@@ -357,7 +357,7 @@ void TerrainCache::_plan_streaming(const vec3& p_camera)
         std::shared_ptr<Request> r = std::make_shared<Request>();
         r->tile = t;
         r->lod = tile.desired;
-        r->samples.resize((size_t)lterrain_lod_samples(r->lod) * lterrain_lod_samples(r->lod));
+        r->samples.resize((size_t)terrain_lod_samples(r->lod) * terrain_lod_samples(r->lod));
         tile.loading = r->lod;
         const std::filesystem::path path = source.path;
         const uint64_t offset = source.tiles[t].offset + source.lod_offsets[r->lod];
@@ -365,7 +365,7 @@ void TerrainCache::_plan_streaming(const vec3& p_camera)
         job_system().run_background_owned([r, path, offset] {
             r->ok = _read_range(path, offset, (uint64_t)r->samples.size() * sizeof(uint16_t), r->samples.data());
             if (r->ok) {
-                const uint32_t n = lterrain_lod_samples(r->lod);
+                const uint32_t n = terrain_lod_samples(r->lod);
                 r->grads.resize(r->samples.size());
                 _build_grads(r->samples.data(), n, n, r->grads.data());
             }
@@ -376,10 +376,10 @@ void TerrainCache::_plan_streaming(const vec3& p_camera)
 
 void TerrainCache::_node_box(uint32_t p_tile, uint32_t p_level, uint32_t p_i, uint32_t p_j, vec3& r_min, vec3& r_max) const
 {
-    const LTerrainPayloadHeader& h = source.header;
+    const TerrainPayloadHeader& h = source.header;
     const float size = (float)(TERRAIN_PATCH_QUADS << p_level);
-    const float x0 = (float)((p_tile % h.tiles_x) * LTERRAIN_TILE_QUADS) + (float)p_i * size;
-    const float z0 = (float)((p_tile / h.tiles_x) * LTERRAIN_TILE_QUADS) + (float)p_j * size;
+    const float x0 = (float)((p_tile % h.tiles_x) * TERRAIN_TILE_QUADS) + (float)p_i * size;
+    const float z0 = (float)((p_tile / h.tiles_x) * TERRAIN_TILE_QUADS) + (float)p_j * size;
     float lo, hi;
     source.node_range(p_tile, TERRAIN_COARSE_LEVEL - p_level, p_i, p_j, lo, hi);
     r_min = origin + vec3(x0 * h.spacing, lo, z0 * h.spacing);
@@ -389,9 +389,9 @@ void TerrainCache::_node_box(uint32_t p_tile, uint32_t p_level, uint32_t p_i, ui
 void TerrainCache::_emit(uint32_t p_tile, uint32_t p_level, uint32_t p_i, uint32_t p_j, uint32_t p_quarter)
 {
     if (patch_count >= TERRAIN_MAX_PATCHES) return;
-    const LTerrainPayloadHeader& h = source.header;
+    const TerrainPayloadHeader& h = source.header;
     const uint32_t size = TERRAIN_PATCH_QUADS << p_level;
-    patches[patch_count++] = { (p_tile % h.tiles_x) * LTERRAIN_TILE_QUADS + p_i * size, (p_tile / h.tiles_x) * LTERRAIN_TILE_QUADS + p_j * size, p_tile, p_level | (p_quarter << 4) };
+    patches[patch_count++] = { (p_tile % h.tiles_x) * TERRAIN_TILE_QUADS + p_i * size, (p_tile / h.tiles_x) * TERRAIN_TILE_QUADS + p_j * size, p_tile, p_level | (p_quarter << 4) };
 }
 
 bool TerrainCache::_select_node(const CameraUniform& p_camera, uint32_t p_tile, uint32_t p_level, uint32_t p_i, uint32_t p_j, bool p_root)
@@ -484,7 +484,7 @@ void TerrainCache::update(Guid p_terrain, const CameraUniform& p_camera, uint64_
     }
     if (upload_used) dd->buffer_flush(staging[p_slot], 0, upload_used);
 
-    const LTerrainPayloadHeader& h = source.header;
+    const TerrainPayloadHeader& h = source.header;
     TerrainUniform& u = _uniform;
     u = {};
     u.origin_spacing = vec4(origin, h.spacing);

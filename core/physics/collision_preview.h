@@ -1,6 +1,6 @@
 #pragma once
 #include <core/assets/guid.h>
-#include <core/assets/lcollision.h>
+#include <core/assets/mesh.h>
 #include <core/rendering/debug_draw.h>
 #include <core/scene/components.h>
 #include <core/physics/physics_types.h>
@@ -9,14 +9,14 @@
 #include <unordered_map>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct CollisionMeshCache
 {
     static constexpr double POLL_S = 1.0;
 
     struct Entry {
-        LCollision data;
+        Collision data;
         mutable std::vector<uint32_t> edges;
         mutable bool edges_built = false;
         std::filesystem::file_time_type time{};
@@ -33,11 +33,11 @@ struct CollisionMeshCache
 
 mat4 collision_shape_matrix(const CollisionShapeEntry& p_shape);
 uint32_t collision_color(const CollisionComponent& p_collision);
-void debug_draw_lcollision(DebugDraw& r_draw, const mat4& p_transform, const LCollision& p_collision, const DebugDraw::Style& p_style);
+void debug_draw_collision(DebugDraw& r_draw, const mat4& p_transform, const Collision& p_collision, const DebugDraw::Style& p_style);
 PhysicsShape physics_shape(const CollisionShapeEntry& p_shape);
-PhysicsShape physics_shape(const LCollisionShape& p_shape);
+PhysicsShape physics_shape(const CollisionShape& p_shape);
 void debug_draw_physics_shape(DebugDraw& r_draw, const mat4& p_transform, const PhysicsShape& p_shape, const DebugDraw::Style& p_style);
-void debug_draw_lcollision_shape(DebugDraw& r_draw, const mat4& p_transform, const LCollisionShape& p_shape, const DebugDraw::Style& p_style);
+void debug_draw_collision_shape(DebugDraw& r_draw, const mat4& p_transform, const CollisionShape& p_shape, const DebugDraw::Style& p_style);
 void debug_draw_collision_shape(DebugDraw& r_draw, const mat4& p_world, const CollisionShapeEntry& p_shape, const DebugDraw::Style& p_style);
 
 }

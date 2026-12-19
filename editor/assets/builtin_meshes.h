@@ -2,7 +2,7 @@
 #include <core/assets/guid.h>
 #include <filesystem>
 
-namespace lumen {
+namespace hh {
 
 struct BuiltinMeshes
 {

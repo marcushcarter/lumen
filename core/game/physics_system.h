@@ -9,7 +9,7 @@
 #include <unordered_map>
 #include <cfloat>
 
-namespace lumen {
+namespace hh {
 
 struct Renderer;
 struct Project;

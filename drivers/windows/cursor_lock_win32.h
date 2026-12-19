@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdint>
 
-namespace lumen::drivers {
+namespace hh::drivers {
 
 struct CursorLockWin32
 {

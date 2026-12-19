@@ -2,7 +2,7 @@
 #include <core/scene/scene.h>
 #include <cstdint>
 
-namespace lumen {
+namespace hh {
 
 struct EditorContext;
 

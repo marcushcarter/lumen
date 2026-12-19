@@ -3,7 +3,7 @@
 #include <core/base/color.h>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 void Theme::apply() const
 {

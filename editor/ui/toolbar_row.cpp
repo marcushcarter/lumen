@@ -6,7 +6,7 @@
 #include <IconsFontAwesome6.h>
 #include <imgui_internal.h>
 
-namespace lumen {
+namespace hh {
 
 static ImGuiID g_open_header_menu = 0;
 

@@ -3,7 +3,7 @@
 #include <core/rendering/frame_data.h>
 #include <algorithm>
 
-namespace lumen {
+namespace hh {
 
 static constexpr VkPipelineStageFlags2 COMPUTE = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 

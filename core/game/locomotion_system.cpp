@@ -12,7 +12,7 @@
 #include <cmath>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 static const vec3 LOCO_UP(0.0f, 1.0f, 0.0f);
 
@@ -69,7 +69,7 @@ static JointTransform _decompose(const mat4& p_m)
     return t;
 }
 
-static mat4 _parent_global(const LSkeleton& p_skeleton, const std::vector<JointTransform>& p_local, int32_t p_joint)
+static mat4 _parent_global(const Skeleton& p_skeleton, const std::vector<JointTransform>& p_local, int32_t p_joint)
 {
     mat4 m(1.0f);
     for (int32_t j = p_skeleton.parents[p_joint]; j >= 0; j = p_skeleton.parents[j]) m = p_local[j].matrix() * m;
@@ -136,7 +136,7 @@ LocomotionSystem::Set* LocomotionSystem::_set(Guid p_guid)
     set.poll = now;
     std::filesystem::path path;
     if (locate) path = locate(p_guid);
-    else if (project) path = project->content_path(p_guid, LLocomotionSet::EXTENSION);
+    else if (project) path = project->content_path(p_guid, LocomotionSet::EXTENSION);
     if (path.empty()) {
         set.loaded = false;
         return nullptr;
@@ -162,7 +162,7 @@ void LocomotionSystem::_resolve(Set& r_set)
     for (const Binding*& b : r_set.slot_bindings) b = nullptr;
 }
 
-void LocomotionSystem::_bind(Set& r_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid)
+void LocomotionSystem::_bind(Set& r_set, const Skeleton& p_skeleton, Guid p_skeleton_guid)
 {
     r_set.bound_skeleton = p_skeleton_guid;
     for (uint32_t i = 0; i < LOCO_SLOT_COUNT; ++i) {
@@ -171,7 +171,7 @@ void LocomotionSystem::_bind(Set& r_set, const LSkeleton& p_skeleton, Guid p_ske
     }
 }
 
-const LocomotionSystem::Binding* LocomotionSystem::_slot_binding(const Set& p_set, LocoSlot p_slot, const LSkeleton& p_skeleton, Guid p_skeleton_guid)
+const LocomotionSystem::Binding* LocomotionSystem::_slot_binding(const Set& p_set, LocoSlot p_slot, const Skeleton& p_skeleton, Guid p_skeleton_guid)
 {
     const uint32_t i = (uint32_t)p_slot;
     if (i >= LOCO_SLOT_COUNT) return nullptr;
@@ -182,7 +182,7 @@ const LocomotionSystem::Binding* LocomotionSystem::_slot_binding(const Set& p_se
     return it != bindings.end() ? &it->second : nullptr;
 }
 
-void LocomotionSystem::_prepare_bindings(Set& r_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid)
+void LocomotionSystem::_prepare_bindings(Set& r_set, const Skeleton& p_skeleton, Guid p_skeleton_guid)
 {
     if (!r_set.bound_skeleton.valid()) {
         _bind(r_set, p_skeleton, p_skeleton_guid);
@@ -221,7 +221,7 @@ const LocomotionSystem::Clip* LocomotionSystem::_clip(Guid p_guid)
     return &clip;
 }
 
-const LocomotionSystem::Binding* LocomotionSystem::_binding(Guid p_clip, const Clip& p_data, const LSkeleton& p_skeleton, Guid p_skeleton_guid)
+const LocomotionSystem::Binding* LocomotionSystem::_binding(Guid p_clip, const Clip& p_data, const Skeleton& p_skeleton, Guid p_skeleton_guid)
 {
     const uint64_t k = hash_combine(p_clip.value, p_skeleton_guid.value);
     auto [it, added] = bindings.try_emplace(k);
@@ -238,7 +238,7 @@ const LocomotionSystem::Binding* LocomotionSystem::_binding(Guid p_clip, const C
     const Guid source = p_data.anim.skeleton;
     if (project && source.valid() && source != p_skeleton_guid) {
         auto [sk, loaded] = authored.try_emplace(source);
-        if (loaded && sk->second.load_cooked(project->content_path(source)) != Error::OK) sk->second = LSkeleton{};
+        if (loaded && sk->second.load_cooked(project->content_path(source)) != Error::OK) sk->second = Skeleton{};
         if (sk->second.joint_count()) clip_retarget(sk->second, p_skeleton, b.map, b.retarget);
     }
     if (!p_data.anim.meta.root_joint.empty()) {
@@ -254,7 +254,7 @@ const LocomotionSystem::Clip* LocomotionSystem::_slot_clip(const Set& p_set, Loc
     return (uint32_t)p_slot < LOCO_SLOT_COUNT ? p_set.slot_clips[(uint32_t)p_slot] : nullptr;
 }
 
-bool LocomotionSystem::_sample(const Set& p_set, LocoSlot p_slot, const LSkeleton& p_skeleton, Guid p_skeleton_guid, float p_time, std::vector<JointTransform>& r_pose)
+bool LocomotionSystem::_sample(const Set& p_set, LocoSlot p_slot, const Skeleton& p_skeleton, Guid p_skeleton_guid, float p_time, std::vector<JointTransform>& r_pose)
 {
     const Clip* clip = _slot_clip(p_set, p_slot);
     const Binding* b = clip ? _slot_binding(p_set, p_slot, p_skeleton, p_skeleton_guid) : nullptr;
@@ -283,7 +283,7 @@ bool LocomotionSystem::_sample(const Set& p_set, LocoSlot p_slot, const LSkeleto
     return true;
 }
 
-void LocomotionSystem::_legs(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton)
+void LocomotionSystem::_legs(Character& r_char, const Set& p_set, const Skeleton& p_skeleton)
 {
     if (r_char.legs_ready) return;
     r_char.legs_ready = true;
@@ -304,7 +304,7 @@ void LocomotionSystem::_legs(Character& r_char, const Set& p_set, const LSkeleto
     }
 }
 
-void LocomotionSystem::_stride_warp(Character& r_char, const LSkeleton& p_skeleton, std::vector<JointTransform>& r_pose, float p_stride, const vec3& p_dir)
+void LocomotionSystem::_stride_warp(Character& r_char, const Skeleton& p_skeleton, std::vector<JointTransform>& r_pose, float p_stride, const vec3& p_dir)
 {
     r_char.globals.resize(p_skeleton.joint_count());
     p_skeleton.globals(r_pose.data(), r_char.globals.data());
@@ -333,7 +333,7 @@ void LocomotionSystem::_stride_warp(Character& r_char, const LSkeleton& p_skelet
 }
 
 
-void LocomotionSystem::_crouch_sample(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid, LocoSlot p_slot, float p_time, bool p_normalized, std::vector<JointTransform>& r_pose)
+void LocomotionSystem::_crouch_sample(Character& r_char, const Set& p_set, const Skeleton& p_skeleton, Guid p_skeleton_guid, LocoSlot p_slot, float p_time, bool p_normalized, std::vector<JointTransform>& r_pose)
 {
     const Clip* clip = _slot_clip(p_set, p_slot);
     if (!clip || !_sample(p_set, p_slot, p_skeleton, p_skeleton_guid, p_normalized ? p_time * clip->anim.duration : p_time, r_pose)) {
@@ -351,7 +351,7 @@ void LocomotionSystem::_crouch_sample(Character& r_char, const Set& p_set, const
     if (_sample(p_set, other, p_skeleton, p_skeleton_guid, t, r_char.pair_pose)) _mix_pose(r_pose, r_char.pair_pose, weight);
 }
 
-void LocomotionSystem::_effort(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid)
+void LocomotionSystem::_effort(Character& r_char, const Set& p_set, const Skeleton& p_skeleton, Guid p_skeleton_guid)
 {
     if (r_char.impulse <= 1e-3f || r_char.arms.empty() || _slot_clip(p_set, LocoSlot::SPRINT_IMPULSE)) return;
     if (r_char.swing_mean.size() != r_char.out.size()) {
@@ -380,7 +380,7 @@ void LocomotionSystem::_effort(Character& r_char, const Set& p_set, const LSkele
     }
 }
 
-const std::vector<vec3>* LocomotionSystem::_mantle_path(Character& r_char, const Set& p_set, LocoSlot p_slot, const LSkeleton& p_skeleton, Guid p_skeleton_guid)
+const std::vector<vec3>* LocomotionSystem::_mantle_path(Character& r_char, const Set& p_set, LocoSlot p_slot, const Skeleton& p_skeleton, Guid p_skeleton_guid)
 {
     const Guid guid = p_set.data.clip(p_slot);
     auto it = clips.find(guid);
@@ -414,7 +414,7 @@ const std::vector<vec3>* LocomotionSystem::_mantle_path(Character& r_char, const
     return &path;
 }
 
-void LocomotionSystem::_dip(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, float p_amount)
+void LocomotionSystem::_dip(Character& r_char, const Set& p_set, const Skeleton& p_skeleton, float p_amount)
 {
     _legs(r_char, p_set, p_skeleton);
     if (r_char.pelvis == SKELETON_NO_JOINT || p_amount <= 1e-4f) return;
@@ -436,7 +436,7 @@ void LocomotionSystem::_dip(Character& r_char, const Set& p_set, const LSkeleton
     }
 }
 
-float LocomotionSystem::_match_cycle(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid, const MovementComponent* p_move, float p_speed)
+float LocomotionSystem::_match_cycle(Character& r_char, const Set& p_set, const Skeleton& p_skeleton, Guid p_skeleton_guid, const MovementComponent* p_move, float p_speed)
 {
     _legs(r_char, p_set, p_skeleton);
     const size_t count = p_skeleton.joint_count();
@@ -485,7 +485,7 @@ float LocomotionSystem::_match_cycle(Character& r_char, const Set& p_set, const 
     return best;
 }
 
-float LocomotionSystem::_foot_speed(Character& r_char, const Set& p_set, LocoSlot p_slot, const LSkeleton& p_skeleton, Guid p_skeleton_guid, float p_from, float p_to)
+float LocomotionSystem::_foot_speed(Character& r_char, const Set& p_set, LocoSlot p_slot, const Skeleton& p_skeleton, Guid p_skeleton_guid, float p_from, float p_to)
 {
     _legs(r_char, p_set, p_skeleton);
     const Clip* clip = _slot_clip(p_set, p_slot);
@@ -518,7 +518,7 @@ bool LocomotionSystem::_one_shot(LocoSlot p_slot)
     return (stand >= LocoSlot::TURN_L90 && stand <= LocoSlot::ROTATE_R) || p_slot == LocoSlot::CROUCH_ENTER || p_slot == LocoSlot::CROUCH_EXIT || p_slot >= LocoSlot::ROLL;
 }
 
-vec3 LocomotionSystem::_travel(const Set& p_set, LocoSlot p_slot, const LSkeleton& p_skeleton, Guid p_skeleton_guid, float p_time)
+vec3 LocomotionSystem::_travel(const Set& p_set, LocoSlot p_slot, const Skeleton& p_skeleton, Guid p_skeleton_guid, float p_time)
 {
     const Clip* clip = _slot_clip(p_set, p_slot);
     if (!clip || clip->anim.meta.trajectory.empty()) return vec3(0.0f);
@@ -588,7 +588,7 @@ void LocomotionSystem::_blend(Character& r_char, float p_dt, bool p_pose)
     }
 }
 
-bool LocomotionSystem::_cycle(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid, const MovementComponent* p_move, float p_dt, bool p_crouch, bool p_advance, bool p_pose, std::vector<JointTransform>& r_pose)
+bool LocomotionSystem::_cycle(Character& r_char, const Set& p_set, const Skeleton& p_skeleton, Guid p_skeleton_guid, const MovementComponent* p_move, float p_dt, bool p_crouch, bool p_advance, bool p_pose, std::vector<JointTransform>& r_pose)
 {
     struct Gait { LocoSlot f, b, lf, lb, rf, rb; float native; float weight; };
     Gait gaits[3] = {
@@ -754,7 +754,7 @@ bool LocomotionSystem::_cycle(Character& r_char, const Set& p_set, const LSkelet
     return true;
 }
 
-void LocomotionSystem::_lean(Character& r_char, const Set& p_set, const LSkeleton& p_skeleton, const MovementComponent* p_move, float p_dt, bool p_pose)
+void LocomotionSystem::_lean(Character& r_char, const Set& p_set, const Skeleton& p_skeleton, const MovementComponent* p_move, float p_dt, bool p_pose)
 {
     if (!p_move || p_dt <= 0.0f) return;
 
@@ -795,7 +795,7 @@ static uint64_t _entity_key(Entity p_entity)
     return ((uint64_t)p_entity.index << 32) | p_entity.generation;
 }
 
-void LocomotionSystem::_evaluate(Character& r_char, MovementComponent* p_move, TransformComponent* r_transform, const CameraComponent* p_camera, const Set& p_set, const LSkeleton& p_skeleton, Guid p_skeleton_guid, float p_dt, bool p_pose)
+void LocomotionSystem::_evaluate(Character& r_char, MovementComponent* p_move, TransformComponent* r_transform, const CameraComponent* p_camera, const Set& p_set, const Skeleton& p_skeleton, Guid p_skeleton_guid, float p_dt, bool p_pose)
 {
     MovementComponent* move = p_move;
     const vec3 velocity = move ? vec3(move->velocity.x, 0.0f, move->velocity.z) : vec3(0.0f);
@@ -1395,7 +1395,7 @@ void LocomotionSystem::_write_pose(const Work& p_work)
     PoseComponent* pose = p_work.pose;
     if (!pose) return;
     const Character& c = *p_work.character;
-    const LSkeleton& skeleton = *p_work.skeleton;
+    const Skeleton& skeleton = *p_work.skeleton;
     pose->held = !p_work.posing && pose->skeleton == p_work.skeleton_guid && pose->local.size() == c.out.size();
     if (pose->held) return;
     pose->skeleton = p_work.skeleton_guid;
@@ -1443,11 +1443,11 @@ void LocomotionSystem::update(GameSession& r_session, float p_dt)
     for (Entity e : entities) {
         const MeshComponent& mesh = *world.try_get<MeshComponent>(e);
         const CharacterComponent& character = *world.try_get<CharacterComponent>(e);
-        const LMeshRig* rig = renderer->geometry.rig(renderer->mesh_slots.mesh_index(mesh.mesh));
+        const MeshRig* rig = renderer->geometry.rig(renderer->mesh_slots.mesh_index(mesh.mesh));
         if (!rig) continue;
         const SkeletonCache::Entry* entry = renderer->skeletons.get(rig->skeleton);
         if (!entry || entry->skeleton.joint_count() == 0) continue;
-        const LSkeleton& skeleton = entry->skeleton;
+        const Skeleton& skeleton = entry->skeleton;
         Set* set = _set(character.set);
         if (!set) continue;
         _prepare_bindings(*set, skeleton, rig->skeleton);

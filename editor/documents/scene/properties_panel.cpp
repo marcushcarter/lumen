@@ -10,9 +10,8 @@
 #include <editor/documents/scene/scene_document.h>
 #include <editor/documents/scene/template_document.h>
 #include <editor/play/editor_play.h>
-#include <editor/assets/import/collision_cooker.h>
-#include <editor/viewport/shape_gizmo.h>
 #include <editor/assets/import/mesh_cooker.h>
+#include <editor/viewport/shape_gizmo.h>
 #include <core/rendering/renderer.h>
 #include <core/scene/template.h>
 #include <core/scene/scene.h>
@@ -27,7 +26,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 static bool g_section_open = false;
 

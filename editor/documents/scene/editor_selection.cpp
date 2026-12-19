@@ -1,7 +1,7 @@
 #include <editor/documents/scene/editor_selection.h>
 #include <algorithm>
 
-namespace lumen {
+namespace hh {
 
 void EditorSelection::clear()
 {

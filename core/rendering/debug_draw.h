@@ -5,7 +5,7 @@
 #include <type_traits>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 using namespace glm;
 

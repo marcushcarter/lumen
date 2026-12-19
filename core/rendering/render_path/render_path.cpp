@@ -1,7 +1,7 @@
 #include <core/rendering/render_path/render_path.h>
 #include <core/rendering/frame_data.h>
 
-namespace lumen {
+namespace hh {
 
 Error RenderPath::create_resources()
 {

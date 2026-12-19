@@ -2,13 +2,12 @@
 #include <editor/assets/import/asset_import_tracker.h>
 #include <editor/assets/import/mesh_cooker.h>
 #include <editor/assets/import/texture_cooker.h>
-#include <editor/assets/import/collision_cooker.h>
 #include <filesystem>
 #include <memory>
 
 struct aiScene;
 
-namespace lumen {
+namespace hh {
 
 struct EditorContext;
 struct Project;
@@ -38,7 +37,7 @@ struct ModelCooker
     };
 
     static Error _import(const Job& p_job);
-    static bool _import_skeleton(const Job& p_job, const aiScene* p_scene, LSkeleton& r_skeleton);
+    static bool _import_skeleton(const Job& p_job, const aiScene* p_scene, Skeleton& r_skeleton);
     static uint32_t _import_animations(const Job& p_job, const aiScene* p_scene, const std::filesystem::path& p_dir, Guid p_skeleton, bool p_notify);
 
     static Error _launch(EditorContext& ctx, Job& r_job, const std::filesystem::path& p_session_dst);

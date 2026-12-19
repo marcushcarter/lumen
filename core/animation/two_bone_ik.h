@@ -1,10 +1,10 @@
 #pragma once
-#include <core/assets/lskeleton.h>
+#include <core/assets/mesh.h>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 using namespace glm;
 
@@ -17,7 +17,7 @@ struct TwoBoneChain
     bool valid() const { return upper >= 0 && mid >= 0 && end >= 0; }
 };
 
-TwoBoneChain two_bone_chain(const LSkeleton& p_skeleton, int32_t p_end);
-bool two_bone_ik(const LSkeleton& p_skeleton, std::vector<JointTransform>& r_local, std::vector<mat4>& r_globals, const TwoBoneChain& p_chain, const vec3& p_target, const vec3& p_pole, bool p_keep_end_rotation);
+TwoBoneChain two_bone_chain(const Skeleton& p_skeleton, int32_t p_end);
+bool two_bone_ik(const Skeleton& p_skeleton, std::vector<JointTransform>& r_local, std::vector<mat4>& r_globals, const TwoBoneChain& p_chain, const vec3& p_target, const vec3& p_pole, bool p_keep_end_rotation);
 
 }

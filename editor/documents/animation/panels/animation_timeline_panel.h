@@ -2,7 +2,7 @@
 #include <editor/layout/panel.h>
 #include <editor/documents/animation/animation_document.h>
 
-namespace lumen {
+namespace hh {
 
 struct AnimationTimelinePanel : Panel
 {

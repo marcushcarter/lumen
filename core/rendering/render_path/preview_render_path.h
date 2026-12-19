@@ -4,7 +4,7 @@
 #include <core/rendering/features/editor/grid_feature.h>
 #include <core/rendering/features/editor/preview_output_feature.h>
 
-namespace lumen {
+namespace hh {
 
 struct PreviewRenderPath : SceneRenderPath
 {

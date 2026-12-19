@@ -1,17 +1,17 @@
 #pragma once
-#include <core/assets/lskeleton.h>
+#include <core/assets/mesh.h>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 using namespace glm;
 
 struct Scene;
 struct Renderer;
-struct LMeshRig;
+struct MeshRig;
 struct PoseComponent;
 
 struct PoseSystem
@@ -24,8 +24,8 @@ struct PoseSystem
     struct Work {
         PoseComponent* pose = nullptr;
         const Binding* binding = nullptr;
-        const LMeshRig* rig = nullptr;
-        const LSkeleton* skeleton = nullptr;
+        const MeshRig* rig = nullptr;
+        const Skeleton* skeleton = nullptr;
         Guid skeleton_guid;
     };
 

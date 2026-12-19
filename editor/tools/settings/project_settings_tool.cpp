@@ -10,7 +10,7 @@
 #include <cfloat>
 #include <cstdio>
 
-namespace lumen {
+namespace hh {
 
 Error ProjectSettingsTool::create(EditorContext& ctx)
 {

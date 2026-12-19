@@ -1,10 +1,10 @@
 #pragma once
-#include <core/assets/lmaterial.h>
+#include <core/assets/material.h>
 #include <editor/documents/asset_document.h>
 #include <editor/ui/ui_style.h>
 #include <IconsFontAwesome6.h>
 
-namespace lumen {
+namespace hh {
 
 struct MaterialDocument : AssetDocument
 {
@@ -12,8 +12,8 @@ struct MaterialDocument : AssetDocument
     static constexpr const char* ICON = ICON_FA_PALETTE;
     static constexpr float FIT_MARGIN = 1.15f;
 
-    LMaterial material;
-    LMaterial saved;
+    Material material;
+    Material saved;
     bool _framed = false;
 
     const char* _type_name() const override { return "Material"; }

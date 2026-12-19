@@ -12,7 +12,7 @@
 #include <core/rendering/features/lighting/sdf_feature.h>
 #include <core/rendering/features/lighting/radiance_cache_feature.h>
 
-namespace lumen {
+namespace hh {
 
 struct SceneRenderPath : RenderPath
 {

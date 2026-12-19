@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace lumen {
+namespace hh {
 
 enum class UiButton { GHOST, DANGER, PRIMARY, SUCCESS, NEUTRAL };
 enum class UiRename { NONE, COMMIT, CANCEL };

@@ -6,7 +6,7 @@
 #include <fstream>
 #include <sstream>
 
-namespace lumen {
+namespace hh {
 
 /***************/
 /**** FILES ****/
@@ -189,7 +189,7 @@ Error Project::destroy(const std::filesystem::path& p_root)
     std::error_code ec;
 
     if (!std::filesystem::exists(p_root / FILE_NAME, ec) || ec) {
-        log_write("Project: '%s' is not a Lumen project; refusing to delete.", p_root.string().c_str());
+        log_write("Project: '%s' is not a Hammerhead project; refusing to delete.", p_root.string().c_str());
         return FAILED;
     }
 

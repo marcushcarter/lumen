@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace lumen {
+namespace hh {
 
 inline constexpr uint64_t HASH_FNV_OFFSET = 1469598103934665603ull;
 inline constexpr uint64_t HASH_FNV_PRIME = 1099511628211ull;

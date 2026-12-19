@@ -3,7 +3,7 @@
 #include <core/assets/guid.h>
 #include <core/base/error.h>
 #include <core/base/range_allocator.h>
-#include <core/assets/lmesh.h>
+#include <core/assets/mesh.h>
 #include <core/rendering/resources/mesh_page_reader.h>
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -13,7 +13,7 @@
 #include <filesystem>
 #include <cfloat>
 
-namespace lumen {
+namespace hh {
 
 using namespace glm;
 
@@ -43,7 +43,7 @@ struct GeometryAddresses
     VkDeviceAddress sdfs;
 };
 
-struct LMesh
+struct Mesh
 {
     uint32_t cluster_base;
     uint32_t cluster_count;
@@ -65,8 +65,8 @@ struct GeometryPool
     static constexpr uint32_t MAX_CLUSTERS = 4u * 1024 * 1024;
     static constexpr uint32_t MAX_POSITION_WORDS = 128u * 1024 * 1024;
     static constexpr uint32_t MAX_ATTRIBUTE_WORDS = 128u * 1024 * 1024;
-    static constexpr uint32_t RASTER_CLUSTER_TRIS = LMESH_CLUSTER_MAX_TRIS;
-    static constexpr uint32_t RASTER_CLUSTER_VERTS = LMESH_CLUSTER_MAX_VERTS;
+    static constexpr uint32_t RASTER_CLUSTER_TRIS = MESH_CLUSTER_MAX_TRIS;
+    static constexpr uint32_t RASTER_CLUSTER_VERTS = MESH_CLUSTER_MAX_VERTS;
     static constexpr uint32_t MAX_GROUPS = 512u * 1024;
     static constexpr uint32_t MAX_SKIN_WORDS = 8u * 1024 * 1024;
     static constexpr uint32_t MAX_MESHES = 64u * 1024;
@@ -75,8 +75,8 @@ struct GeometryPool
     static constexpr uint32_t MAX_SDF_WORDS = 64u * 1024 * 1024;
     static constexpr uint32_t SDF_NONE = UINT32_MAX;
     static constexpr uint32_t MAX_NODE_DEPTH = 16;
-    static constexpr uint32_t LOCAL_TRI_SLOT_OVERFLOW = LMESH_LOCAL_SLOT_OVERFLOW;
-    static constexpr uint32_t CLUSTER_SLOT_MIXED = LMESH_CLUSTER_SLOT_MIXED;
+    static constexpr uint32_t LOCAL_TRI_SLOT_OVERFLOW = MESH_LOCAL_SLOT_OVERFLOW;
+    static constexpr uint32_t CLUSTER_SLOT_MIXED = MESH_CLUSTER_SLOT_MIXED;
     static constexpr uint32_t INVALID_MESH = UINT32_MAX;
     static constexpr uint32_t MESH_FLAG_STREAMED = 1u;
 
@@ -273,11 +273,11 @@ struct GeometryPool
     uint32_t max_cluster_tris = 0;
     uint32_t max_node_depth = 0;
 
-    std::vector<LMesh> meshes;
+    std::vector<Mesh> meshes;
     std::vector<MeshRanges> mesh_ranges;
     std::vector<Guid> mesh_guids;
     std::vector<std::vector<JointBox>> mesh_joint_boxes;
-    std::vector<LMeshRig> mesh_rigs;
+    std::vector<MeshRig> mesh_rigs;
 
     std::vector<uint32_t> free_meshes;
     std::vector<RetiredMesh> _retired_meshes;
@@ -330,27 +330,27 @@ struct GeometryPool
     void _collect(uint64_t p_frame_number);
     VkDeviceSize _resident_bytes() const;
 
-    uint32_t _load_resident(Guid p_guid, const std::string& p_name, LMeshData& r_data, uint32_t p_id);
-    uint32_t _load_streamed(Guid p_guid, const std::filesystem::path& p_path, LMeshData& r_tables, uint32_t p_id);
+    uint32_t _load_resident(Guid p_guid, const std::string& p_name, MeshData& r_data, uint32_t p_id);
+    uint32_t _load_streamed(Guid p_guid, const std::filesystem::path& p_path, MeshData& r_tables, uint32_t p_id);
     uint32_t _claim_id();
-    uint32_t _commit_id(uint32_t p_id, Guid p_guid, const LMesh& p_mesh, const MeshRanges& p_ranges, std::vector<JointBox>&& r_boxes, LMeshRig&& r_rig);
-    bool _hierarchy_depth(std::vector<LMeshNode>& r_nodes, const MeshRanges& p_ranges, uint32_t& r_depth) const;
+    uint32_t _commit_id(uint32_t p_id, Guid p_guid, const Mesh& p_mesh, const MeshRanges& p_ranges, std::vector<JointBox>&& r_boxes, MeshRig&& r_rig);
+    bool _hierarchy_depth(std::vector<MeshNode>& r_nodes, const MeshRanges& p_ranges, uint32_t& r_depth) const;
 
     bool _stage(ArenaKind p_kind, uint32_t p_offset, const void* p_data, VkDeviceSize p_bytes);
     bool _stage_bytes(ArenaKind p_kind, VkDeviceSize p_dst, const void* p_data, VkDeviceSize p_bytes);
-    void _page_clusters(const LMeshData& p_tables, uint32_t p_page, uint32_t p_tri, uint32_t p_group_base, std::vector<Cluster>& r_clusters, std::vector<uint32_t>& r_slots, std::vector<uint32_t>& r_bounds) const;
-    static void _rebase_streams(std::vector<LMeshClusterStreams>& r_streams, uint32_t p_position, uint32_t p_attribute, uint32_t p_skin);
-    bool _allocate_page(StreamPage& r_page, const LMeshPage& p_info, const LMeshPackedPage& p_packed, bool p_wide);
-    void _free_page(StreamPage& r_page, const LMeshPage& p_info);
-    void _retire_page(StreamPage& r_page, const LMeshPage& p_info);
+    void _page_clusters(const MeshData& p_tables, uint32_t p_page, uint32_t p_tri, uint32_t p_group_base, std::vector<Cluster>& r_clusters, std::vector<uint32_t>& r_slots, std::vector<uint32_t>& r_bounds) const;
+    static void _rebase_streams(std::vector<MeshClusterStreams>& r_streams, uint32_t p_position, uint32_t p_attribute, uint32_t p_skin);
+    bool _allocate_page(StreamPage& r_page, const MeshPage& p_info, const MeshPackedPage& p_packed, bool p_wide);
+    void _free_page(StreamPage& r_page, const MeshPage& p_info);
+    void _retire_page(StreamPage& r_page, const MeshPage& p_info);
     VkDeviceSize _staging_free() const;
-    static uint64_t _page_gpu_bytes(const LMeshPage& p_page, bool p_wide, bool p_skinned);
-    static std::vector<JointBox> _joint_boxes(const std::vector<LMeshJointBox>& p_boxes);
+    static uint64_t _page_gpu_bytes(const MeshPage& p_page, bool p_wide, bool p_skinned);
+    static std::vector<JointBox> _joint_boxes(const std::vector<MeshJointBox>& p_boxes);
     void _stream_tick();
     void _stream_read_requests();
     void _stream_take_results();
     void _stream_issue_loads();
-    bool _page_install(uint32_t p_mesh, uint32_t p_page, const LMeshPageData& p_data, const LMeshPackedPage& p_packed);
+    bool _page_install(uint32_t p_mesh, uint32_t p_page, const MeshPageData& p_data, const MeshPackedPage& p_packed);
     void _page_evict(uint32_t p_mesh, uint32_t p_page);
     bool _evict_for(uint64_t p_bytes, uint32_t& r_budget_evictions, std::vector<uint64_t>& r_candidates, size_t& r_cursor, bool& r_built);
     void _stream_forget(uint32_t p_mesh);
@@ -373,11 +373,11 @@ struct GeometryPool
         return it == by_guid.end() ? INVALID_MESH : it->second;
     }
 
-    const LMesh* get(uint32_t p_id) const {
+    const Mesh* get(uint32_t p_id) const {
         return p_id < meshes.size() && mesh_guids[p_id].valid() ? &meshes[p_id] : nullptr;
     }
 
-    const LMeshRig* rig(uint32_t p_id) const {
+    const MeshRig* rig(uint32_t p_id) const {
         return get(p_id) && !mesh_rigs[p_id].joints.empty() ? &mesh_rigs[p_id] : nullptr;
     }
 

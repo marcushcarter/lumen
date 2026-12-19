@@ -5,7 +5,7 @@
 #include <core/rendering/features/present/screenshot_feature.h>
 #include <core/base/error.h>
 
-namespace lumen {
+namespace hh {
 
 struct RenderPath
 {

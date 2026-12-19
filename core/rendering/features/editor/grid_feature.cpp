@@ -6,7 +6,7 @@
 #include <cmath>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 static glm::vec4 _row(const glm::mat4& p_m, int p_row)
 {

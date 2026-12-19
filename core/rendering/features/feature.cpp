@@ -1,7 +1,7 @@
 #include <core/rendering/features/feature.h>
 #include <core/io/embedded_resource.h>
 
-namespace lumen {
+namespace hh {
 
 drivers::DeviceDriverVulkan::ImageCreateInfo Feature::_storage_image_info(const char* p_name, uint32_t p_width, uint32_t p_height, VkFormat p_format)
 {

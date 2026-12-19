@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 struct ProjectSettingsTool : EditorDocument
 {

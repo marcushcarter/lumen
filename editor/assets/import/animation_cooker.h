@@ -1,6 +1,6 @@
 #pragma once
 #include <editor/assets/import/mesh_cooker.h>
-#include <core/assets/lanim.h>
+#include <core/assets/anim.h>
 #include <toml++/toml.hpp>
 #include <filesystem>
 #include <string>
@@ -9,7 +9,7 @@
 struct aiAnimation;
 struct aiScene;
 
-namespace lumen {
+namespace hh {
 
 struct Project;
 struct EditorContext;
@@ -39,12 +39,12 @@ struct AnimationCooker
         std::vector<ClipCurve> curves;
     };
 
-    static bool build(const aiScene* p_scene, const aiAnimation* p_anim, const MeshCooker::CookSettings& p_settings, const LSkeleton* p_skeleton, LAnimation& r_clip);
-    static Guid find_skeleton(const Project& p_project, const aiAnimation* p_anim, LSkeleton& r_skeleton);
-    static Error cook(const Job& p_job, const LAnimation& p_clip);
-    static void read_authored(const toml::table& p_section, LAnimation& r_clip);
-    static void read_authored(const std::filesystem::path& p_lanim, LAnimation& r_clip);
-    static void write_authored(toml::table& r_section, const LAnimation& p_clip);
+    static bool build(const aiScene* p_scene, const aiAnimation* p_anim, const MeshCooker::CookSettings& p_settings, const Skeleton* p_skeleton, Animation& r_clip);
+    static Guid find_skeleton(const Project& p_project, const aiAnimation* p_anim, Skeleton& r_skeleton);
+    static Error cook(const Job& p_job, const Animation& p_clip);
+    static void read_authored(const toml::table& p_section, Animation& r_clip);
+    static void read_authored(const std::filesystem::path& p_lanim, Animation& r_clip);
+    static void write_authored(toml::table& r_section, const Animation& p_clip);
     static void read_source(const toml::table& p_section, std::vector<ClipCurve>& r_curves);
     static void read_source_curves(const std::filesystem::path& p_source, const std::string& p_clip, float p_duration, uint32_t p_frames, std::vector<ClipCurve>& r_curves);
     static void merge_curves(std::vector<ClipCurve>& r_curves, const std::vector<ClipCurve>& p_source);

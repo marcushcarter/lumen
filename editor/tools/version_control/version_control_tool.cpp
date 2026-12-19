@@ -21,7 +21,7 @@
 #include <mutex>
 #include <unordered_map>
 
-namespace lumen {
+namespace hh {
 
 using GitState = drivers::GitDriver::State;
 

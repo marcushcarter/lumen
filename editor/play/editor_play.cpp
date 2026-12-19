@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 Error EditorPlay::initialize()
 {

@@ -15,7 +15,7 @@
 #include <imgui_internal.h>
 #include <cfloat>
 
-namespace lumen {
+namespace hh {
 
 void RigPreview::refresh(EditorContext& ctx, Guid p_mesh)
 {
@@ -30,7 +30,7 @@ void RigPreview::refresh(EditorContext& ctx, Guid p_mesh)
         if (new_mesh || (!ec && t != _mesh_time)) {
             _mesh = p_mesh;
             _mesh_time = ec ? std::filesystem::file_time_type{} : t;
-            skinned = p_mesh.valid() && lmesh_read_rig(bin, rig);
+            skinned = p_mesh.valid() && mesh_read_rig(bin, rig);
             skeleton = rig.skeleton;
             _stale = true;
         }
@@ -89,7 +89,7 @@ void RigPreview::apply(Scene& r_world, Entity p_entity) const
 bool RigPreview::bounds(const GeometryPool& p_geometry, Guid p_mesh, vec3& r_center, float& r_radius) const
 {
     const uint32_t id = p_geometry.find(p_mesh);
-    const LMesh* mesh = p_geometry.get(id);
+    const Mesh* mesh = p_geometry.get(id);
     if (!mesh) return false;
     r_center = vec3(mesh->bounds_sphere);
     r_radius = mesh->bounds_sphere.w;

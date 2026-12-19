@@ -8,7 +8,7 @@
 #include <cmath>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 static constexpr float INSTANCE_SATURATION = 0.6f;
 static constexpr float INSTANCE_VALUE = 1.0f;
@@ -56,11 +56,11 @@ void debug_draw_entity_bones(DebugDraw& r_draw, const Scene& p_world, const Rend
     if (!model_c || !pose || pose->skin.empty()) return;
     uint32_t mesh_index, slot_base;
     p_renderer.mesh_slots.lookup(model_c->mesh, mesh_index, slot_base);
-    const LMeshRig* rig = p_renderer.geometry.rig(mesh_index);
+    const MeshRig* rig = p_renderer.geometry.rig(mesh_index);
     if (!rig) return;
     const SkeletonCache::Entry* entry = p_renderer.skeletons.get(rig->skeleton);
     if (!entry) return;
-    const LSkeleton& skeleton = entry->skeleton;
+    const Skeleton& skeleton = entry->skeleton;
 
     std::vector<int32_t> map;
     std::vector<vec3> joints;

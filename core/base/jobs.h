@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct SpinLock
 {

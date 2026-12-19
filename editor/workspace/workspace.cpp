@@ -23,7 +23,7 @@
 #include <iterator>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 static constexpr const char* TRANSFORM_ORIENTATION_NAMES[] = { "Global", "Local" };
 

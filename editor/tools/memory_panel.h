@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct RenderGraph;
 struct GeometryPool;

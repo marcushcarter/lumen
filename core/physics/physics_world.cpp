@@ -32,7 +32,7 @@
 #include <string>
 #include <unordered_map>
 
-namespace lumen {
+namespace hh {
 
 using namespace jolt;
 
@@ -410,7 +410,7 @@ PhysicsBodyId PhysicsWorld::create_body(const PhysicsBodyDesc& p_desc)
         log_write("Physics: body limit reached.");
         return {};
     }
-    return to_lumen(id);
+    return from_jolt(id);
 }
 
 static constexpr uint32_t HEIGHT_FIELD_BLOCK = 4;
@@ -452,7 +452,7 @@ PhysicsBodyId PhysicsWorld::create_height_field_body(PhysicsHeightField& r_field
         log_write("Physics: body limit reached.");
         return {};
     }
-    return to_lumen(id);
+    return from_jolt(id);
 }
 
 void PhysicsWorld::destroy_body(PhysicsBodyId p_body)
@@ -631,7 +631,7 @@ static void _fill_hit(const JPH::PhysicsSystem& p_system, const JPH::BodyID& p_b
     r_hit.position = p_position;
     r_hit.fraction = p_fraction;
     r_hit.distance = p_fraction * p_max_distance;
-    r_hit.body = to_lumen(p_body);
+    r_hit.body = from_jolt(p_body);
     JPH::BodyLockRead lock(p_system.GetBodyLockInterface(), p_body);
     if (!lock.Succeeded()) return;
     const JPH::Body& body = lock.GetBody();
@@ -724,7 +724,7 @@ uint32_t PhysicsWorld::overlap_sphere(const vec3& p_center, float p_radius, std:
     impl->system.GetNarrowPhaseQuery().CollideShape(&shape, JPH::Vec3::sOne(), JPH::RMat44::sTranslation(to_jph_r(p_center)), settings, JPH::RVec3::sZero(), collector, bp, ol, body_filter);
 
     for (const JPH::CollideShapeResult& hit : collector.mHits) {
-        const PhysicsBodyId id = to_lumen(hit.mBodyID2);
+        const PhysicsBodyId id = from_jolt(hit.mBodyID2);
         if (std::find(r_bodies.begin(), r_bodies.end(), id) == r_bodies.end()) r_bodies.push_back(id);
     }
     return (uint32_t)r_bodies.size();

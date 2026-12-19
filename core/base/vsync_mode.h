@@ -3,7 +3,7 @@
 #include <iterator>
 #include <string_view>
 
-namespace lumen {
+namespace hh {
 
 enum class VsyncMode : uint8_t { OFF, FAST, ON };
 

@@ -5,7 +5,7 @@
 #include <cfloat>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 static const vec3 AXIS_UNIT[3] = { vec3(1.0f, 0.0f, 0.0f), vec3(0.0f, 1.0f, 0.0f), vec3(0.0f, 0.0f, 1.0f) };
 static const char* AXIS_LABEL[3] = { "X", "Y", "Z" };

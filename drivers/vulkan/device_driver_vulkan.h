@@ -9,7 +9,7 @@
 
 namespace shaderc { class Compiler; }
 
-namespace lumen::drivers {
+namespace hh::drivers {
 
 struct DeviceDriverVulkan
 {

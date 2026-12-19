@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lumen {
+namespace hh {
 
 static constexpr float IK_EPSILON = 1.0e-4f;
 
@@ -32,7 +32,7 @@ static vec3 _axis(const vec3& p_a, const vec3& p_b, const vec3& p_fallback)
     return flen > IK_EPSILON ? f / flen : vec3(1.0f, 0.0f, 0.0f);
 }
 
-TwoBoneChain two_bone_chain(const LSkeleton& p_skeleton, int32_t p_end)
+TwoBoneChain two_bone_chain(const Skeleton& p_skeleton, int32_t p_end)
 {
     TwoBoneChain chain;
     if (p_end < 0 || p_end >= (int32_t)p_skeleton.joint_count()) return chain;
@@ -46,7 +46,7 @@ TwoBoneChain two_bone_chain(const LSkeleton& p_skeleton, int32_t p_end)
     return chain;
 }
 
-bool two_bone_ik(const LSkeleton& p_skeleton, std::vector<JointTransform>& r_local, std::vector<mat4>& r_globals, const TwoBoneChain& p_chain, const vec3& p_target, const vec3& p_pole, bool p_keep_end_rotation)
+bool two_bone_ik(const Skeleton& p_skeleton, std::vector<JointTransform>& r_local, std::vector<mat4>& r_globals, const TwoBoneChain& p_chain, const vec3& p_target, const vec3& p_pole, bool p_keep_end_rotation)
 {
     if (!p_chain.valid() || r_local.size() != p_skeleton.joint_count()) return false;
     r_globals.resize(r_local.size());

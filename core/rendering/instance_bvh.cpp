@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cfloat>
 
-namespace lumen {
+namespace hh {
 
 static constexpr uint32_t MAX_PLANES = 32;
 static constexpr uint32_t STACK_SIZE = 64;

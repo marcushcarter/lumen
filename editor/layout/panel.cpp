@@ -5,7 +5,7 @@
 #include <cstring>
 #include <cstdio>
 
-namespace lumen {
+namespace hh {
 
 float panel_header_height()
 {

@@ -3,7 +3,7 @@
 #include <core/scene/components.h>
 #include <cstdint>
 
-namespace lumen {
+namespace hh {
 
 struct Project;
 struct Renderer;

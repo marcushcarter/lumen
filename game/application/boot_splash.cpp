@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <thread>
 
-namespace lumen {
+namespace hh {
 
 Error BootSplash::show(drivers::WindowDriverWin32& p_driver, std::string_view p_title, const uint32_t* p_bgra, int p_width, int p_height)
 {

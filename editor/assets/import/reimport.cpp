@@ -13,7 +13,7 @@
 #include <core/assets/asset_common.h>
 #include <algorithm>
 
-namespace lumen {
+namespace hh {
 
 ReimportTarget reimport_target(const std::filesystem::path& p_asset)
 {
@@ -98,7 +98,7 @@ static bool _confirm_reload(const EditorDocument& p_window)
 {
     const std::string_view name = p_window.title();
     const std::wstring heading = L"'" + drivers::WindowDriverWin32::utf8_to_wide(name) + L"' has unsaved changes";
-    return drivers::Win32Dialogs::ask(L"Lumen Editor", heading.c_str(), L"Reimporting reloads it from the new files and discards those changes.", L"Reimport", L"Cancel");
+    return drivers::Win32Dialogs::ask(L"Hammerhead Editor", heading.c_str(), L"Reimporting reloads it from the new files and discards those changes.", L"Reimport", L"Cancel");
 }
 
 static bool _confirm_documents(EditorContext& ctx, const std::vector<ReimportTarget>& p_targets)

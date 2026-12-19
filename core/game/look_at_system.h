@@ -6,7 +6,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct Renderer;
 
@@ -44,7 +44,7 @@ struct LookAtSystem : GameSystem
         Entity entity;
         Looker* looker = nullptr;
         const LookAtComponent* look = nullptr;
-        const LSkeleton* skeleton = nullptr;
+        const Skeleton* skeleton = nullptr;
         PoseComponent* pose = nullptr;
     };
 
@@ -59,8 +59,8 @@ struct LookAtSystem : GameSystem
     void stop(GameSession& r_session) override;
 
     void _gather(const Scene& p_world);
-    void _rig(Looker& r_looker, const LSkeleton& p_skeleton, const CameraComponent* p_camera);
-    void _look(const Scene& p_world, Entity p_entity, Looker& r_looker, const LookAtComponent& p_look, const LSkeleton& p_skeleton, PoseComponent& r_pose, float p_dt);
+    void _rig(Looker& r_looker, const Skeleton& p_skeleton, const CameraComponent* p_camera);
+    void _look(const Scene& p_world, Entity p_entity, Looker& r_looker, const LookAtComponent& p_look, const Skeleton& p_skeleton, PoseComponent& r_pose, float p_dt);
 };
 
 }

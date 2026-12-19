@@ -9,11 +9,11 @@
 #include <cstdio>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 void AnimationTimelinePanel::_draw_strip(ImVec2 p_min, ImVec2 p_max)
 {
-    LAnimation& clip = tab->clip;
+    Animation& clip = tab->clip;
     ClipPlayer& player = tab->player;
     const UiStyle& ui = ui_style();
     const float h = p_max.y - p_min.y;
@@ -103,7 +103,7 @@ void AnimationTimelinePanel::_draw_events(float p_y, float p_h)
 void AnimationTimelinePanel::_draw_contacts(float p_x, float p_y, float p_h)
 {
     const UiStyle& ui = ui_style();
-    const LAnimation& clip = tab->clip;
+    const Animation& clip = tab->clip;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float frame_w = clip.frame_count > 1 ? (_track_max - _track_min) / (float)(clip.frame_count - 1) : 0.0f;
     for (int s = 0; s < (int)ClipFootSide::COUNT; ++s) {
@@ -123,7 +123,7 @@ void AnimationTimelinePanel::_draw_contacts(float p_x, float p_y, float p_h)
 void AnimationTimelinePanel::_draw_graph(float p_x, ImVec2 p_min, ImVec2 p_max)
 {
     const UiStyle& ui = ui_style();
-    const LAnimation& clip = tab->clip;
+    const Animation& clip = tab->clip;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (tab->graph == ClipGraph::CURVE && (tab->graph_curve < 0 || tab->graph_curve >= (int32_t)tab->curves.size())) tab->graph = ClipGraph::PHASE;
 

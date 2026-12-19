@@ -7,9 +7,9 @@
 #include <unordered_map>
 #include <filesystem>
 
-namespace lumen {
+namespace hh {
 
-struct LTexture
+struct Texture
 {
     Guid guid;
     drivers::DeviceDriverVulkan::Image image;
@@ -27,7 +27,7 @@ struct TextureCache
     uint64_t frame_number = 0;
     uint64_t version = 0;
 
-    std::vector<LTexture> slots;
+    std::vector<Texture> slots;
     std::vector<uint32_t> free_slots;
     std::vector<Retired> _retired;
     std::unordered_map<Guid, uint32_t> by_guid;
@@ -40,13 +40,13 @@ struct TextureCache
     void unload(Guid p_guid);
     void clear();
 
-    const LTexture* get(Guid p_guid) const {
+    const Texture* get(Guid p_guid) const {
         auto it = by_guid.find(p_guid);
         return it == by_guid.end() ? nullptr : &slots[it->second];
     }
 
     uint32_t bindless_of(Guid p_guid) const {
-        const LTexture* t = get(p_guid);
+        const Texture* t = get(p_guid);
         return t ? t->image.bindless_sampled : UINT32_MAX;
     }
 };

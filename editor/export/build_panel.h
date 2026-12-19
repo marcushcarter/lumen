@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 struct BuildPanel : Panel
 {

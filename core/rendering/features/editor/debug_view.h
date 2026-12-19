@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <IconsFontAwesome6.h>
 
-namespace lumen {
+namespace hh {
 
 enum class DebugViewOp : uint32_t {
     COPY = 0,

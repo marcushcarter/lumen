@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-namespace lumen {
+namespace hh {
 
 inline void ImageIO::_write_callback(void* p_context, void* p_data, int p_size)
 {

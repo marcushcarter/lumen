@@ -9,12 +9,10 @@
 #include <core/rendering/renderer.h>
 #include <core/settings/settings_apply.h>
 #include <core/settings/user_settings.h>
-#include <core/assets/lmesh.h>
+#include <core/assets/mesh.h>
 #include <core/scene/template.h>
 #include <cfloat>
-#include <core/assets/lskeleton.h>
 #include <editor/ui/ui_style.h>
-#include <cfloat>
 #include <core/scene/components.h>
 #include <core/project/project.h>
 #include <core/io/image_io.h>
@@ -29,7 +27,7 @@
 #include <cstdlib>
 #include <string>
 
-namespace lumen {
+namespace hh {
 
 static constexpr uint64_t STAMP_MISSING = 0x6D697373696E6721ull;
 
@@ -48,7 +46,7 @@ static uint64_t _stamp(const std::filesystem::path& p_path)
     return _mix((uint64_t)t.time_since_epoch().count(), ec ? 0 : (uint64_t)size);
 }
 
-static void _texture_refs(const LMaterial& p_material, std::vector<Guid>& r_out)
+static void _texture_refs(const Material& p_material, std::vector<Guid>& r_out)
 {
     p_material.for_each_texture([&](Guid g) {
         if (std::find(r_out.begin(), r_out.end(), g) == r_out.end()) r_out.push_back(g);
@@ -231,7 +229,7 @@ void ThumbnailCache::_collect(EditorContext& ctx, bool p_all)
     }
     if (ctx.renderer && !p_all) {
         for (auto it = texture_views.begin(); it != texture_views.end();) {
-            const LTexture* tex = ctx.renderer->textures.get(it->first);
+            const Texture* tex = ctx.renderer->textures.get(it->first);
             if (tex && tex->image.image == it->second.image) {
                 ++it;
                 continue;
@@ -272,7 +270,7 @@ void ThumbnailCache::_retire_view(EditorContext& ctx, VkImageView p_view)
 
 VkImageView ThumbnailCache::_texture_view(EditorContext& ctx, Guid p_guid)
 {
-    const LTexture* tex = ctx.renderer->textures.get(p_guid);
+    const Texture* tex = ctx.renderer->textures.get(p_guid);
     if (!tex) return VK_NULL_HANDLE;
     const drivers::DeviceDriverVulkan::Image& image = tex->image;
     const uint32_t channels = TextureViewer::channel_count(image.format);
@@ -310,7 +308,7 @@ std::filesystem::path ThumbnailCache::_content_file(EditorContext& ctx, Guid p_g
     return ctx.project ? ctx.project->content_path(p_guid) : std::filesystem::path{};
 }
 
-const LMaterial* ThumbnailCache::_parsed_material(EditorContext& ctx, Guid p_guid, uint64_t& r_stamp)
+const Material* ThumbnailCache::_parsed_material(EditorContext& ctx, Guid p_guid, uint64_t& r_stamp)
 {
     const std::filesystem::path file = _asset_file(ctx, p_guid);
     r_stamp = _stamp(file);
@@ -318,7 +316,7 @@ const LMaterial* ThumbnailCache::_parsed_material(EditorContext& ctx, Guid p_gui
     ParsedMaterial& p = materials[p_guid];
     if (p.stamp != r_stamp) {
         p.stamp = r_stamp;
-        if (p.material.load(file) != Error::OK) p.material = LMaterial{};
+        if (p.material.load(file) != Error::OK) p.material = Material{};
     }
     return p.material.guid == p_guid ? &p.material : nullptr;
 }
@@ -334,7 +332,7 @@ const ThumbnailCache::ParsedAnimation* ThumbnailCache::_parsed_animation(EditorC
     if (p.stamp != r_stamp) {
         p.stamp = r_stamp;
         p.mesh = {};
-        if (p.clip.load_cooked(_content_file(ctx, p_guid)) != Error::OK) p.clip = LAnimation{};
+        if (p.clip.load_cooked(_content_file(ctx, p_guid)) != Error::OK) p.clip = Animation{};
         p.mesh = RigPreview::find_mesh(ctx, p.clip.skeleton);
     }
     return p.clip.frame_count && p.mesh.valid() ? &p : nullptr;
@@ -343,9 +341,9 @@ const ThumbnailCache::ParsedAnimation* ThumbnailCache::_parsed_animation(EditorC
 void ThumbnailCache::_pose_animation(Guid p_guid)
 {
     auto it = animations.find(p_guid);
-    const LSkeleton& skeleton = rig.skeleton_data();
+    const Skeleton& skeleton = rig.skeleton_data();
     if (it == animations.end() || skeleton.joint_count() == 0) return;
-    const LAnimation& clip = it->second.clip;
+    const Animation& clip = it->second.clip;
     std::vector<int32_t> map;
     clip_track_map(skeleton, clip, map);
     std::vector<JointTransform> local = skeleton.rest;
@@ -371,7 +369,7 @@ const ThumbnailCache::ParsedMesh* ThumbnailCache::_parsed_mesh(EditorContext& ct
     ParsedMesh& p = parsed_meshes[p_guid];
     if (p.stamp != r_stamp) {
         p.stamp = r_stamp;
-        if (!lmesh_asset_materials(file, p.guid, p.materials)) p = ParsedMesh{ r_stamp };
+        if (!mesh_asset_materials(file, p.guid, p.materials)) p = ParsedMesh{ r_stamp };
     }
     return p.guid == p_guid ? &p : nullptr;
 }
@@ -382,17 +380,17 @@ bool ThumbnailCache::_resolve(EditorContext& ctx, Guid p_guid, AssetType p_type,
     r_job.guid = p_guid;
     r_job.type = p_type;
     uint64_t key = _mix(_mix(_mix(0, VERSION), (uint64_t)p_type), p_guid.value);
-    key = _mix(key, LMESH_VERSION);
+    key = _mix(key, MESH_VERSION);
 
     auto add_rig = [&](Guid p_mesh) {
-        LMeshRig mesh_rig;
-        if (!lmesh_read_rig(_content_file(ctx, p_mesh), mesh_rig) || !mesh_rig.skeleton.valid()) return;
+        MeshRig mesh_rig;
+        if (!mesh_read_rig(_content_file(ctx, p_mesh), mesh_rig) || !mesh_rig.skeleton.valid()) return;
         key = _mix(_mix(key, mesh_rig.skeleton.value), _stamp(_content_file(ctx, mesh_rig.skeleton)));
     };
 
     auto add_material = [&](Guid p_material) {
         uint64_t stamp = STAMP_MISSING;
-        const LMaterial* m = _parsed_material(ctx, p_material, stamp);
+        const Material* m = _parsed_material(ctx, p_material, stamp);
         key = _mix(_mix(key, p_material.value), stamp);
         if (!m) return;
         std::vector<Guid> textures;
@@ -670,7 +668,7 @@ bool ThumbnailCache::_template_bounds(EditorContext& ctx, const Job& p_job, vec3
     vec3 hi(-FLT_MAX);
     bool any = false;
     for (const Piece& piece : p_job.pieces) {
-        const LMesh* mesh = geometry.get(geometry.find(piece.mesh));
+        const Mesh* mesh = geometry.get(geometry.find(piece.mesh));
         if (!mesh) continue;
         const mat4& m = piece.matrix;
         const float s = std::max(length(vec3(m[0])), std::max(length(vec3(m[1])), length(vec3(m[2]))));

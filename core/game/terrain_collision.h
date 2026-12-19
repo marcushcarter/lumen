@@ -5,7 +5,7 @@
 #include <memory>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 struct TerrainCollision
 {

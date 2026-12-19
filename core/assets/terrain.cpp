@@ -1,12 +1,12 @@
-#include <core/assets/lterrain.h>
+#include <core/assets/terrain.h>
 #include <core/assets/asset_common.h>
 #include <core/io/file_io.h>
 #include <toml++/toml.hpp>
 #include <sstream>
 
-namespace lumen {
+namespace hh {
 
-Error LTerrain::load(const std::filesystem::path& p_path)
+Error Terrain::load(const std::filesystem::path& p_path)
 {
     using enum Error;
     toml::table tbl;
@@ -16,7 +16,7 @@ Error LTerrain::load(const std::filesystem::path& p_path)
     auto asset = tbl["asset"];
     if (asset_type_from_u32((uint32_t)asset["type"].value_or<int64_t>(0)) != AssetType::TERRAIN) return FAILED;
 
-    *this = LTerrain{};
+    *this = Terrain{};
     guid = Guid::from_string(asset["guid"].value_or(std::string{}));
 
     auto import = tbl["import"];
@@ -30,18 +30,18 @@ Error LTerrain::load(const std::filesystem::path& p_path)
     samples_y = (uint32_t)terrain["samples_y"].value_or<int64_t>(0);
     tiles_x = (uint32_t)terrain["tiles_x"].value_or<int64_t>(0);
     tiles_y = (uint32_t)terrain["tiles_y"].value_or<int64_t>(0);
-    spacing = (float)terrain["spacing"].value_or((double)LTERRAIN_DEFAULT_SPACING);
-    height_min = (float)terrain["height_min"].value_or((double)LTERRAIN_DEFAULT_HEIGHT_MIN);
-    height_max = (float)terrain["height_max"].value_or((double)LTERRAIN_DEFAULT_HEIGHT_MAX);
+    spacing = (float)terrain["spacing"].value_or((double)TERRAIN_DEFAULT_SPACING);
+    height_min = (float)terrain["height_min"].value_or((double)TERRAIN_DEFAULT_HEIGHT_MIN);
+    height_max = (float)terrain["height_max"].value_or((double)TERRAIN_DEFAULT_HEIGHT_MAX);
     return OK;
 }
 
-Error LTerrain::save(const std::filesystem::path& p_path) const
+Error Terrain::save(const std::filesystem::path& p_path) const
 {
     using enum Error;
     toml::table tbl{
         { "asset", toml::table{
-            { "version", static_cast<int64_t>(LASSET_VERSION) },
+            { "version", static_cast<int64_t>(ASSET_VERSION) },
             { "guid", guid.valid() ? guid.to_string() : std::string{} },
             { "type", static_cast<int64_t>(AssetType::TERRAIN) } }},
     };

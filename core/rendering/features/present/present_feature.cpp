@@ -3,7 +3,7 @@
 #include <core/rendering/features/post/post_process_feature.h>
 #include <core/io/embedded_resource.h>
 
-namespace lumen {
+namespace hh {
 
 Error PresentFeature::create_resources()
 {

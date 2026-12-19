@@ -9,7 +9,7 @@
 #include <cstring>
 #include <unordered_map>
 
-namespace lumen {
+namespace hh {
 
 /*****************/
 /**** LIBRARY ****/

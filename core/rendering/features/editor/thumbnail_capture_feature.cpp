@@ -3,7 +3,7 @@
 #include <core/io/embedded_resource.h>
 #include <cstring>
 
-namespace lumen {
+namespace hh {
 
 bool ThumbnailCaptureFeature::collect(uint32_t p_slot, uint64_t& r_ticket, std::vector<uint8_t>& r_pixels)
 {

@@ -1,7 +1,7 @@
 #pragma once
 #include <windows.h>
 
-namespace lumen {
+namespace hh {
 
 struct EmbeddedResource
 {

@@ -7,7 +7,7 @@
 #include <cmath>
 #include <vector>
 
-namespace lumen {
+namespace hh {
 
 static std::vector<uint32_t> _blue_noise_ranks(uint32_t p_seed)
 {

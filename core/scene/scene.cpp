@@ -4,7 +4,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <string_view>
 
-namespace lumen {
+namespace hh {
 
 bool character_is_player(const Scene& p_world, Entity p_entity)
 {

@@ -4,7 +4,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
-namespace lumen {
+namespace hh {
 
 static constexpr const char* ZONE_LABELS[] = { "Left Top", "Left Bottom", "Right Top", "Right Bottom", "Bottom" };
 

@@ -2,7 +2,7 @@
 #include <editor/ui/ui_widgets.h>
 #include <imgui_internal.h>
 
-namespace lumen {
+namespace hh {
 
 void DocumentLayout::shutdown()
 {

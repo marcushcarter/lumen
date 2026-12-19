@@ -9,7 +9,6 @@ struct EditorResources
 {
     drivers::DeviceDriverVulkan* dd = nullptr;
     drivers::DeviceDriverVulkan::Image icon_image;
-    drivers::DeviceDriverVulkan::Image logo_image;
 
     Error initialize(drivers::DeviceDriverVulkan& r_dd);
     void shutdown();

@@ -38,6 +38,16 @@ add_subdirectory(editor)
 set(APP_GENERATED_DIR ${CMAKE_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${APP_GENERATED_DIR})
 
+set(APP_ICON_PNG ${CMAKE_SOURCE_DIR}/assets/editor/branding/icon.png)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${APP_ICON_PNG})
+set(APP_ICON_ICO ${APP_GENERATED_DIR}/hammerhead.ico)
+if(NOT EXISTS ${APP_ICON_ICO} OR ${APP_ICON_PNG} IS_NEWER_THAN ${APP_ICON_ICO})
+    execute_process(
+        COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_SOURCE_DIR}/cmake/PngToIco.ps1 ${APP_ICON_PNG} ${APP_ICON_ICO}
+        COMMAND_ERROR_IS_FATAL ANY
+    )
+endif()
+
 app_generate_asset_rc(
     ${APP_GENERATED_DIR}/embedded_assets_shared.rc
     ${CMAKE_SOURCE_DIR}/assets/shared/shaders
@@ -46,8 +56,8 @@ app_generate_asset_rc(
 
 app_generate_asset_rc(
     ${APP_GENERATED_DIR}/embedded_assets_editor.rc
-    ${CMAKE_SOURCE_DIR}/assets/editor/logos
     ${CMAKE_SOURCE_DIR}/assets/editor/fonts
+    FILES ${APP_ICON_PNG}
 )
 
 set(APP_SHARED_ASSETS ${APP_GENERATED_DIR}/embedded_assets_shared.rc)

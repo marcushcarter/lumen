@@ -1002,7 +1002,7 @@ void EditorApplication::_titlebar_logo(const TitlebarLayout& p_layout)
     const ImVec2 mn(ImFloor(p_layout.origin.x + (p_layout.logo - side) * 0.5f), ImFloor(p_layout.origin.y + (p_layout.height - side) * 0.5f));
     const ImVec2 mx(mn.x + side, mn.y + side);
     VkDescriptorSet logo_set = imgui.texture_cache.get(resources.icon_image.image_view);
-    if (logo_set) dl->AddImage(logo_set, mn, mx, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), ui.color.text);
+    if (logo_set) dl->AddImage(logo_set, mn, mx, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
 }
 
 EditorContext& EditorApplication::_context()

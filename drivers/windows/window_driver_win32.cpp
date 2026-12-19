@@ -50,6 +50,7 @@ Error WindowDriverWin32::initialize()
     WNDCLASSW wc{};
     wc.lpfnWndProc = _wnd_proc;
     wc.hInstance = instance;
+    wc.hIcon = LoadIconW(instance, L"APP_ICON");
     wc.lpszClassName = WINDOW_CLASS;
     ERR_FAIL_COND_V_MSG(!RegisterClassW(&wc), FAILED, "Couldn't register the Win32 window class.");
 
@@ -58,7 +59,7 @@ Error WindowDriverWin32::initialize()
     popup.lpfnWndProc = _wnd_proc;
     popup.hInstance = instance;
     popup.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    popup.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
+    popup.hIcon = LoadIconW(instance, L"APP_ICON");
     popup.lpszClassName = POPUP_CLASS;
     ERR_FAIL_COND_V_MSG(!RegisterClassW(&popup), FAILED, "Couldn't register the Win32 popup window class.");
 

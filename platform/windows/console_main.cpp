@@ -4,7 +4,7 @@
 #include <vector>
 
 #ifndef APP_WRAPPER_TARGET
-#error "console_wrapper.cpp requires APP_WRAPPER_TARGET"
+#error "console_main.cpp requires APP_WRAPPER_TARGET"
 #endif
 
 static const wchar_t* skip_first_arg(const wchar_t* cmd)

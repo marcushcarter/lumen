@@ -39,6 +39,21 @@ ImportSession::Staged ImportSession::stage(const Project& p_project, const std::
     return o.staged;
 }
 
+std::filesystem::path ImportSession::stage_content(const std::filesystem::path& p_content, Guid p_guid, bool p_notify)
+{
+    Output o;
+    o.guid = p_guid;
+    o.notify = p_notify;
+    o.content_bin = p_content;
+    o.staged.content_bin = staging / "content" / p_content.filename();
+    std::error_code ec;
+    std::filesystem::create_directories(o.staged.content_bin.parent_path(), ec);
+
+    std::lock_guard lock(outputs_mutex);
+    outputs.push_back(o);
+    return o.staged.content_bin;
+}
+
 void ImportSession::keep_loaded(const std::filesystem::path& p_asset)
 {
     std::lock_guard lock(outputs_mutex);
@@ -186,6 +201,10 @@ void AssetImportTracker::_commit(ImportSession& r_session)
         }
     }
     for (const ImportSession::Output& o : r_session.outputs) {
+        if (o.asset.empty()) {
+            completed.push_back({ o.guid, r_session.dst, o.content_bin, o.notify, o.keep_loaded });
+            continue;
+        }
         if (!_move_replace(o.staged.asset, o.asset)) {
             log_write("Import: failed to move '%s'; staged files kept in '%s'.", o.asset.string().c_str(), r_session.staging.string().c_str());
             return;

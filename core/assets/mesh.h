@@ -332,8 +332,8 @@ bool mesh_replace_section(const std::filesystem::path& p_bin, MeshSectionType p_
 
 bool mesh_read_materials(const std::filesystem::path& p_bin, std::vector<Guid>& r_materials, Guid* r_guid = nullptr);
 bool mesh_write_materials(const std::filesystem::path& p_bin, const std::vector<Guid>& p_materials);
-bool mesh_asset_materials(const std::filesystem::path& p_lmesh, Guid& r_guid, std::vector<Guid>& r_materials);
-bool mesh_save_asset_materials(const std::filesystem::path& p_lmesh, const std::vector<Guid>& p_materials);
+bool mesh_asset_materials(const std::filesystem::path& p_mesh_asset, Guid& r_guid, std::vector<Guid>& r_materials);
+bool mesh_save_asset_materials(const std::filesystem::path& p_mesh_asset, const std::vector<Guid>& p_materials);
 
 
 enum class CollisionType : uint8_t { MESH, HULL, BOX, SPHERE, CAPSULE, SHAPES, CYLINDER, TAPERED_CYLINDER, TAPERED_CAPSULE, WEDGE, NONE, COUNT };

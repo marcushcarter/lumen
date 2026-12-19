@@ -31,7 +31,7 @@ struct TextureCooker
 
     struct Job {
         std::filesystem::path source;
-        std::filesystem::path dst_ltexture;
+        std::filesystem::path dst_texture_asset;
         std::filesystem::path content_bin;
         Guid guid;
         CookSettings settings;
@@ -40,7 +40,7 @@ struct TextureCooker
 
     static Error _cook(const Job& p_job);
     static uint64_t cost(const std::filesystem::path& p_src, const CookSettings& p_settings);
-    static bool load_settings(const std::filesystem::path& p_ltexture, CookSettings& r_settings, std::filesystem::path& r_source);
+    static bool load_settings(const std::filesystem::path& p_texture_asset, CookSettings& r_settings, std::filesystem::path& r_source);
 
     static void import_async(EditorContext& ctx, const std::filesystem::path& p_src, const std::filesystem::path& p_dst, const CookSettings& p_settings = {});
 

@@ -114,13 +114,13 @@ static std::vector<TextureCooker::Job> _texture_jobs(const ModelCooker::Job& p_j
         if (seen) continue;
 
         const std::wstring base = r.source.stem().wstring();
-        std::filesystem::path dst = dir / (base + L".ltexture");
-        for (uint32_t i = 1; std::find(used.begin(), used.end(), dst) != used.end(); ++i) dst = dir / (base + L"_" + std::to_wstring(i) + L".ltexture");
+        std::filesystem::path dst = dir / (base + L".texture");
+        for (uint32_t i = 1; std::find(used.begin(), used.end(), dst) != used.end(); ++i) dst = dir / (base + L"_" + std::to_wstring(i) + L".texture");
         used.push_back(dst);
 
         TextureCooker::Job tex;
         tex.source = r.source;
-        tex.dst_ltexture = dst;
+        tex.dst_texture_asset = dst;
         std::filesystem::path saved_source;
         std::error_code exists_ec;
         if (!std::filesystem::exists(dst, exists_ec) || !TextureCooker::load_settings(dst, tex.settings, saved_source)) {
@@ -135,7 +135,7 @@ static std::vector<TextureCooker::Job> _texture_jobs(const ModelCooker::Job& p_j
             continue;
         }
         const ImportSession::Staged staged = p_job.session->stage(*p_job.project, dst, tex.guid, true, false);
-        tex.dst_ltexture = staged.asset;
+        tex.dst_texture_asset = staged.asset;
         tex.content_bin = staged.content_bin;
         jobs.push_back(std::move(tex));
         r_finals.push_back(dst);
@@ -217,7 +217,7 @@ static std::vector<Guid> _import_materials(const ModelCooker::Job& p_job, const 
     std::vector<Existing> existing;
     std::error_code ec;
     for (auto it = std::filesystem::directory_iterator(p_job.dst_dir, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
-        if (it->path().extension() != ".lmaterial") continue;
+        if (it->path().extension() != ".material") continue;
         Material m;
         if (m.load(it->path()) == Error::OK && m.import.source == source) existing.push_back({ m.guid, m.import.name });
     }
@@ -243,7 +243,7 @@ static std::vector<Guid> _import_materials(const ModelCooker::Job& p_job, const 
         std::filesystem::path dst;
         for (uint32_t i = 0;; ++i) {
             const std::string candidate = i == 0 ? name : name + " " + std::to_string(i);
-            dst = p_job.dst_dir / std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(candidate.data()), candidate.size())).concat(".lmaterial");
+            dst = p_job.dst_dir / std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(candidate.data()), candidate.size())).concat(".material");
             if (!std::filesystem::exists(dst, ec) && !p_job.session->staged_exists(dst)) break;
         }
 
@@ -264,7 +264,7 @@ static std::vector<Guid> _import_materials(const ModelCooker::Job& p_job, const 
 struct ImportLocation
 {
     std::filesystem::path folder;
-    std::filesystem::path lmesh;
+    std::filesystem::path mesh_asset;
 };
 
 static ImportLocation _import_location(const std::filesystem::path& p_dst_dir, const std::filesystem::path& p_src, const std::wstring& p_name)
@@ -274,15 +274,15 @@ static ImportLocation _import_location(const std::filesystem::path& p_dst_dir, c
     for (uint32_t i = 0;; ++i) {
         ImportLocation loc;
         loc.folder = p_dst_dir / (i == 0 ? stem : stem + L" " + std::to_wstring(i));
-        loc.lmesh = loc.folder / (stem + L".lmesh");
+        loc.mesh_asset = loc.folder / (stem + L".mesh");
         if (!std::filesystem::exists(loc.folder, ec)) return loc;
 
         for (auto it = std::filesystem::directory_iterator(loc.folder, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
-            if (it->path().extension() != ".lmesh") continue;
+            if (it->path().extension() != ".mesh") continue;
             MeshCooker::CookSettings settings;
             std::filesystem::path source;
             if (!MeshCooker::load_settings(it->path(), settings, source) || source.generic_string() != p_src.generic_string()) continue;
-            loc.lmesh = it->path();
+            loc.mesh_asset = it->path();
             return loc;
         }
     }
@@ -322,7 +322,7 @@ uint32_t ModelCooker::_import_animations(const Job& p_job, const aiScene* p_scen
         if (!skeleton_guid.valid()) log_write("ModelCooker: no skeleton matches the bones of animation '%s'. Import the character first.", anim->mName.C_Str());
 
         const std::wstring suffix = std::filesystem::path((const char8_t*)_file_safe(anim->mName.C_Str()).c_str()).wstring();
-        const std::filesystem::path dst = p_dir / ((p_scene->mNumAnimations > 1 && !suffix.empty() ? stem + L"_" + suffix : stem) + L".lanim");
+        const std::filesystem::path dst = p_dir / ((p_scene->mNumAnimations > 1 && !suffix.empty() ? stem + L"_" + suffix : stem) + L".anim");
         AnimationCooker::Job job;
         job.source = p_job.source;
         job.clip = anim->mName.C_Str();
@@ -338,7 +338,7 @@ uint32_t ModelCooker::_import_animations(const Job& p_job, const aiScene* p_scen
             continue;
         }
         const ImportSession::Staged staged = p_job.session->stage(*p_job.project, dst, clip.guid, true, p_notify);
-        job.dst_lanim = staged.asset;
+        job.dst_anim_asset = staged.asset;
         job.content_bin = staged.content_bin;
         AnimationCooker::read_source_curves(p_job.source, job.clip, clip.duration, clip.frame_count, job.source_curves);
         if (AnimationCooker::cook(job, clip) != Error::OK) {
@@ -402,7 +402,7 @@ Error ModelCooker::_import(const Job& p_job)
     std::vector<Guid> assigned;
     Guid existing_guid;
     std::error_code ec;
-    if (std::filesystem::exists(p_job.dst_lmesh, ec)) mesh_asset_materials(p_job.dst_lmesh, existing_guid, assigned);
+    if (std::filesystem::exists(p_job.dst_mesh_asset, ec)) mesh_asset_materials(p_job.dst_mesh_asset, existing_guid, assigned);
     assigned.resize(slots.size());
     const bool missing = std::any_of(assigned.begin(), assigned.end(), [](Guid g) { return !g.valid(); });
     const bool generate = p_job.settings.mesh_settings.generate_materials && missing;
@@ -455,8 +455,8 @@ Error ModelCooker::_import(const Job& p_job)
     mesh.settings = p_job.settings.mesh_settings;
     mesh.settings.collision = collision.settings;
     mesh.materials = assigned;
-    const ImportSession::Staged mesh_staged = session.stage(*p_job.project, p_job.dst_lmesh, p_job.mesh_guid, true, true);
-    mesh.dst_lmesh = mesh_staged.asset;
+    const ImportSession::Staged mesh_staged = session.stage(*p_job.project, p_job.dst_mesh_asset, p_job.mesh_guid, true, true);
+    mesh.dst_mesh_asset = mesh_staged.asset;
     mesh.content_bin = mesh_staged.content_bin;
     mesh.step = next_step(mesh_cost);
     if (const Error err = MeshCooker::cook_scene(mesh, scene); err != OK) return err;
@@ -476,10 +476,10 @@ void ModelCooker::import_async(EditorContext& ctx, const std::filesystem::path& 
     job.dst_dir = loc.folder;
     job.anim_dir = p_dst_dir;
     job.settings = p_settings;
-    job.dst_lmesh = loc.lmesh;
+    job.dst_mesh_asset = loc.mesh_asset;
 
     std::filesystem::path mesh_content_bin;
-    if (AssetImportTracker::resolve_import(*ctx.project, AssetType::MESH, job.dst_lmesh, job.mesh_guid, mesh_content_bin) != Error::OK) {
+    if (AssetImportTracker::resolve_import(*ctx.project, AssetType::MESH, job.dst_mesh_asset, job.mesh_guid, mesh_content_bin) != Error::OK) {
         log_write("Model import failed: %s", p_src.string().c_str());
         return;
     }
@@ -497,16 +497,16 @@ Error ModelCooker::_launch(EditorContext& ctx, Job& r_job, const std::filesystem
     return Error::OK;
 }
 
-Error ModelCooker::reimport(EditorContext& ctx, const std::filesystem::path& p_lmesh, const Settings* p_override)
+Error ModelCooker::reimport(EditorContext& ctx, const std::filesystem::path& p_mesh_asset, const Settings* p_override)
 {
     using enum Error;
-    const AssetInfo info = read_asset_info(p_lmesh);
+    const AssetInfo info = read_asset_info(p_mesh_asset);
     if (!info.valid() || info.type != AssetType::MESH) return FAILED;
 
     Job job;
     std::filesystem::path source;
-    if (!MeshCooker::load_settings(p_lmesh, job.settings.mesh_settings, source)) {
-        log_write("Reimport failed: '%s' has no import source.", p_lmesh.filename().string().c_str());
+    if (!MeshCooker::load_settings(p_mesh_asset, job.settings.mesh_settings, source)) {
+        log_write("Reimport failed: '%s' has no import source.", p_mesh_asset.filename().string().c_str());
         return FAILED;
     }
     std::error_code ec;
@@ -515,19 +515,19 @@ Error ModelCooker::reimport(EditorContext& ctx, const std::filesystem::path& p_l
         return FAILED;
     }
 
-    const std::filesystem::path folder = p_lmesh.parent_path();
+    const std::filesystem::path folder = p_mesh_asset.parent_path();
     job.project = ctx.project;
     job.source = source;
     job.dst_dir = folder;
     job.anim_dir = folder.parent_path();
-    job.dst_lmesh = p_lmesh;
+    job.dst_mesh_asset = p_mesh_asset;
     job.mesh_guid = info.guid;
-    job.settings.name = p_lmesh.stem().wstring();
+    job.settings.name = p_mesh_asset.stem().wstring();
     job.reimport = true;
     if (p_override) job.settings.mesh_settings = p_override->mesh_settings;
 
-    if (_launch(ctx, job, p_lmesh) != OK) return FAILED;
-    log_write("Reimporting '%s' from '%s'.", p_lmesh.filename().string().c_str(), source.string().c_str());
+    if (_launch(ctx, job, p_mesh_asset) != OK) return FAILED;
+    log_write("Reimporting '%s' from '%s'.", p_mesh_asset.filename().string().c_str(), source.string().c_str());
     return OK;
 }
 

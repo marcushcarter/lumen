@@ -104,8 +104,8 @@ ContentCooker::Result ContentCooker::cook(const Project& p_project)
     for (auto it = std::filesystem::recursive_directory_iterator(p_project.assets_dir, std::filesystem::directory_options::skip_permission_denied, ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
         if (!it->is_regular_file(ec)) continue;
         const std::filesystem::path ext = it->path().extension();
-        if (ext == ".lmesh") _cook_mesh_materials(p_project, it->path(), result);
-        else if (ext == ".lmaterial") _cook_file(p_project, it->path(), AssetType::MATERIAL, result);
+        if (ext == ".mesh") _cook_mesh_materials(p_project, it->path(), result);
+        else if (ext == ".material") _cook_file(p_project, it->path(), AssetType::MATERIAL, result);
         else if (ext == SceneFile::EXTENSION) _cook_copy(p_project, it->path(), SceneFile::EXTENSION, result);
         else if (ext == TemplateLibrary::EXTENSION) _cook_copy(p_project, it->path(), TemplateLibrary::EXTENSION, result);
         else if (ext == LocomotionSet::EXTENSION) _cook_copy(p_project, it->path(), LocomotionSet::EXTENSION, result);

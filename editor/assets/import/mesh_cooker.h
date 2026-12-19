@@ -70,9 +70,9 @@ struct CollisionCooker
     static constexpr float MIN_PRIMITIVE_SIZE = 0.001f;
 
     static bool build(const aiScene* p_scene, const CollisionSettings& p_settings, const glm::mat4& p_import, Collision& r_collision);
-    static bool has_collision(const std::filesystem::path& p_lmesh);
-    static Error reimport(EditorContext& ctx, const std::filesystem::path& p_lmesh, const CollisionSettings& p_settings);
-    static Error write_shapes(EditorContext& ctx, const std::filesystem::path& p_lmesh, const CollisionSettings& p_settings);
+    static bool has_collision(const std::filesystem::path& p_mesh_asset);
+    static Error reimport(EditorContext& ctx, const std::filesystem::path& p_mesh_asset, const CollisionSettings& p_settings);
+    static Error write_shapes(EditorContext& ctx, const std::filesystem::path& p_mesh_asset, const CollisionSettings& p_settings);
 };
 
 using namespace glm;
@@ -137,7 +137,7 @@ struct MeshCooker
 
     struct Job {
         std::filesystem::path source;
-        std::filesystem::path dst_lmesh;
+        std::filesystem::path dst_mesh_asset;
         std::filesystem::path content_bin;
         Guid guid;
         CookSettings settings;
@@ -149,7 +149,7 @@ struct MeshCooker
 
     static unsigned import_flags();
     static mat4 import_matrix(const CookSettings& p_settings);
-    static bool load_settings(const std::filesystem::path& p_lmesh, CookSettings& r_settings, std::filesystem::path& r_source);
+    static bool load_settings(const std::filesystem::path& p_mesh_asset, CookSettings& r_settings, std::filesystem::path& r_source);
     static std::vector<uint32_t> material_slots(const aiScene* p_scene);
     static Error cook_scene(const Job& p_job, const aiScene* p_scene);
 };

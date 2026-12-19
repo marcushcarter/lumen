@@ -14,7 +14,7 @@ struct Scene;
 
 struct SceneFile
 {
-    static constexpr const char* EXTENSION = ".lscene";
+    static constexpr const char* EXTENSION = ".scene";
     static constexpr const char* SECTION = "world";
     static constexpr const char* TEMPLATE_SECTION = "template";
     static constexpr const char* KEY_ROOT = "root";
@@ -22,12 +22,14 @@ struct SceneFile
     static constexpr const char* KEY_SHADOWS = "shadows";
     static constexpr const char* KEY_PHYSICS = "physics";
     static constexpr const char* KEY_TERRAIN = "terrain";
+    static constexpr const char* KEY_LEGACY_TERRAIN = "terrain";
     static constexpr const char* KEY_ENTITIES = "entities";
     static constexpr const char* KEY_GUID = "guid";
     static constexpr const char* KEY_TAGS = "tags";
 
     Guid guid;
     Guid root;
+    Guid legacy_terrain;
     AssetType type = AssetType::SCENE;
 
     static Error read(const std::filesystem::path& p_path, Scene& r_world, bool p_editor, SceneFile& r_file);

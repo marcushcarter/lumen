@@ -123,9 +123,18 @@ Error ProjectExporter::run(const Project& p_project, const std::filesystem::path
         return FAILED;
     }
 
-    const std::filesystem::path sources[] = { p_project.root / Project::FILE_NAME, p_project.content_dir };
+    std::vector<std::filesystem::path> sources = { p_project.root / Project::FILE_NAME };
+    for (auto it = std::filesystem::recursive_directory_iterator(p_project.content_dir, ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        if (it->is_regular_file(ec) && !Project::is_source(it->path())) sources.push_back(it->path());
+    }
+    if (ec) {
+        log_write("Export: couldn't scan '%s' (%s).", p_project.content_dir.string().c_str(), ec.message().c_str());
+        return FAILED;
+    }
     for (const std::filesystem::path& src : sources) {
-        std::filesystem::copy(src, out / src.lexically_relative(p_project.root), std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
+        const std::filesystem::path dst = out / src.lexically_relative(p_project.root);
+        std::filesystem::create_directories(dst.parent_path(), ec);
+        if (!ec) std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
         if (ec) {
             log_write("Export: couldn't copy '%s' (%s).", src.string().c_str(), ec.message().c_str());
             return FAILED;

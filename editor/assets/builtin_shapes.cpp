@@ -331,7 +331,7 @@ static bool _cooked(const std::filesystem::path& p_bin, Guid p_guid)
     return read_asset_header(p_bin, ah) && ah.type == AssetType::MESH && ah.guid == p_guid;
 }
 
-static bool _cook(BuiltinMesh p_kind, const ShapeMesh& p_shape, const std::filesystem::path& p_lmesh, const std::filesystem::path& p_bin)
+static bool _cook(BuiltinMesh p_kind, const ShapeMesh& p_shape, const std::filesystem::path& p_mesh_asset, const std::filesystem::path& p_bin)
 {
     const char* name = BUILTIN_NAMES[(size_t)p_kind];
     const std::string text = _obj(p_shape);
@@ -343,7 +343,7 @@ static bool _cook(BuiltinMesh p_kind, const ShapeMesh& p_shape, const std::files
     }
     MeshCooker::Job job;
     job.source = std::filesystem::path(std::string("builtin:") + name);
-    job.dst_lmesh = p_lmesh;
+    job.dst_mesh_asset = p_mesh_asset;
     job.content_bin = p_bin;
     job.guid = builtin_mesh(p_kind);
     if (builtin_hull(p_kind)) {
@@ -371,7 +371,7 @@ void builtin_shapes_prepare(const Project& p_project, Renderer& r_renderer)
         std::filesystem::create_directories(bin.parent_path(), ec);
         ShapeMesh shape;
         g_volumes[i] = _build(kind, shape);
-        if (!_cooked(bin, mesh) && !_cook(kind, shape, dir / (std::string(BUILTIN_NAMES[i]) + ".lmesh"), bin)) continue;
+        if (!_cooked(bin, mesh) && !_cook(kind, shape, dir / (std::string(BUILTIN_NAMES[i]) + ".mesh"), bin)) continue;
         if (r_renderer.geometry.find(mesh) == GeometryPool::INVALID_MESH) r_renderer.geometry.load(mesh, bin);
         r_renderer.mesh_slots.set(mesh, mesh, {});
     }

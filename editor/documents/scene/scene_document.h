@@ -47,6 +47,7 @@ struct SceneDocument
 
     void _load(EditorContext& ctx, Guid p_scene);
     void _place_camera(EditorContext& ctx);
+    void _migrate_terrain(EditorContext& ctx, Guid p_legacy);
     void _unload(EditorContext& ctx);
     void _close_all(EditorContext& ctx);
     void _draw_empty(ImVec2 p_min, ImVec2 p_max);

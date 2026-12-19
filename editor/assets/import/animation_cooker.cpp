@@ -151,7 +151,7 @@ Guid AnimationCooker::find_skeleton(const Project& p_project, const aiAnimation*
     uint32_t best_joints = UINT32_MAX;
     std::error_code ec;
     for (auto it = std::filesystem::recursive_directory_iterator(p_project.assets_dir, std::filesystem::directory_options::skip_permission_denied, ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-        if (it->path().extension() != ".lmesh") continue;
+        if (it->path().extension() != ".mesh") continue;
         const AssetInfo info = read_asset_info(it->path());
         if (!info.valid() || info.type != AssetType::MESH) continue;
         Skeleton skeleton;
@@ -282,10 +282,10 @@ void AnimationCooker::read_authored(const toml::table& p_section, Animation& r_c
     _read_curves(p_section["curves"].as_array(), r_clip.curves);
 }
 
-void AnimationCooker::read_authored(const std::filesystem::path& p_lanim, Animation& r_clip)
+void AnimationCooker::read_authored(const std::filesystem::path& p_anim_asset, Animation& r_clip)
 {
     toml::table tbl;
-    try { tbl = toml::parse_file(p_lanim.string()); }
+    try { tbl = toml::parse_file(p_anim_asset.string()); }
     catch (const toml::parse_error&) { return; }
     if (const toml::table* section = tbl[asset_type_section(AssetType::ANIMATION)].as_table()) read_authored(*section, r_clip);
 }
@@ -302,9 +302,9 @@ void AnimationCooker::write_authored(toml::table& r_section, const Animation& p_
     if (!p_clip.curves.empty()) r_section.insert_or_assign("curves", _write_curves(p_clip.curves));
 }
 
-std::string AnimationCooker::asset_name(const std::filesystem::path& p_lanim)
+std::string AnimationCooker::asset_name(const std::filesystem::path& p_anim_asset)
 {
-    const std::u8string stem = p_lanim.stem().u8string();
+    const std::u8string stem = p_anim_asset.stem().u8string();
     return std::string(stem.begin(), stem.end());
 }
 
@@ -341,7 +341,7 @@ Error AnimationCooker::cook(const Job& p_job, const Animation& p_clip)
     }
     std::ostringstream ss;
     ss << tbl;
-    return write_file_atomic(p_job.dst_lanim, ss.str()) ? OK : FAILED;
+    return write_file_atomic(p_job.dst_anim_asset, ss.str()) ? OK : FAILED;
 }
 
 static vec3 _read_vec3(const toml::node_view<toml::node>& p_node, const vec3& p_fallback)
@@ -353,10 +353,10 @@ static vec3 _read_vec3(const toml::node_view<toml::node>& p_node, const vec3& p_
     return v;
 }
 
-bool AnimationCooker::load_record(const std::filesystem::path& p_lanim, Record& r_record)
+bool AnimationCooker::load_record(const std::filesystem::path& p_anim_asset, Record& r_record)
 {
     toml::table tbl;
-    try { tbl = toml::parse_file(p_lanim.string()); }
+    try { tbl = toml::parse_file(p_anim_asset.string()); }
     catch (const toml::parse_error&) { return false; }
     const toml::node_view<toml::node> rec = tbl["import"];
     const std::string source = rec["source"].value_or(std::string());
@@ -373,7 +373,7 @@ bool AnimationCooker::load_record(const std::filesystem::path& p_lanim, Record& 
     if (const toml::table* section = anim.as_table()) read_authored(*section, authored);
     r_record.events = std::move(authored.events);
     r_record.curves = std::move(authored.curves);
-    r_record.name = asset_name(p_lanim);
+    r_record.name = asset_name(p_anim_asset);
     return true;
 }
 
@@ -427,12 +427,12 @@ static Error _reimport_clip(const Project& p_project, const AnimationCooker::Rec
     return err;
 }
 
-Error AnimationCooker::reimport(EditorContext& ctx, const std::filesystem::path& p_lanim, const MeshCooker::CookSettings* p_override)
+Error AnimationCooker::reimport(EditorContext& ctx, const std::filesystem::path& p_anim_asset, const MeshCooker::CookSettings* p_override)
 {
     using enum Error;
     Record record;
-    if (!load_record(p_lanim, record)) {
-        log_write("Reimport failed: '%s' has no import source.", p_lanim.filename().string().c_str());
+    if (!load_record(p_anim_asset, record)) {
+        log_write("Reimport failed: '%s' has no import source.", p_anim_asset.filename().string().c_str());
         return FAILED;
     }
     if (p_override) {
@@ -445,16 +445,16 @@ Error AnimationCooker::reimport(EditorContext& ctx, const std::filesystem::path&
         log_write("Reimport failed: source '%s' no longer exists.", record.source.string().c_str());
         return FAILED;
     }
-    const AssetInfo info = read_asset_info(p_lanim);
+    const AssetInfo info = read_asset_info(p_anim_asset);
     if (!info.valid() || info.type != AssetType::ANIMATION) return FAILED;
 
-    std::shared_ptr<ImportSession> session = ctx.imports->begin(*ctx.project, p_lanim);
+    std::shared_ptr<ImportSession> session = ctx.imports->begin(*ctx.project, p_anim_asset);
     if (!session) return FAILED;
-    const ImportSession::Staged staged = session->stage(*ctx.project, p_lanim, info.guid, true, true);
+    const ImportSession::Staged staged = session->stage(*ctx.project, p_anim_asset, info.guid, true, true);
 
     Job job;
     job.source = record.source;
-    job.dst_lanim = staged.asset;
+    job.dst_anim_asset = staged.asset;
     job.content_bin = staged.content_bin;
     job.clip = record.clip;
     job.translation = record.settings.translation;
@@ -466,7 +466,7 @@ Error AnimationCooker::reimport(EditorContext& ctx, const std::filesystem::path&
     job_system().run_background_owned([project, record, guid, job, session]{
         session->finish(_reimport_clip(*project, record, guid, job, session->step()));
     }, nullptr, "Animation Reimport");
-    log_write("Reimporting '%s' from '%s'.", p_lanim.filename().string().c_str(), record.source.string().c_str());
+    log_write("Reimporting '%s' from '%s'.", p_anim_asset.filename().string().c_str(), record.source.string().c_str());
     return OK;
 }
 

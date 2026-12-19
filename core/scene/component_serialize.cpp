@@ -188,7 +188,9 @@ void serialize(Archive& a, PhysicsSettings& r_c)
 
 void serialize(Archive& a, TerrainSettings& r_c)
 {
-    a.field("terrain", r_c.terrain);
+    a.field("spacing", r_c.spacing);
+    a.field("height_min", r_c.height_min);
+    a.field("height_max", r_c.height_max);
 }
 
 

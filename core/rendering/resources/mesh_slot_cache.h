@@ -42,7 +42,7 @@ struct MeshSlotCache
     Error initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_frame_count);
     void shutdown();
 
-    Error load(const std::filesystem::path& p_lmesh);
+    Error load(const std::filesystem::path& p_mesh_asset);
     void unload(Guid p_guid);
     void set(Guid p_guid, Guid p_mesh, const std::vector<Guid>& p_materials);
     void clear();

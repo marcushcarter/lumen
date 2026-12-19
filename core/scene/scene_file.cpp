@@ -209,9 +209,11 @@ Error SceneFile::read_text(std::string_view p_text, Scene& r_world, bool p_edito
         TomlReader reader(*physics);
         serialize(reader, r_world.physics);
     }
+    if (type == AssetType::SCENE) r_world.guid = r_file.guid;
     if (const toml::table* terrain = section->get_as<toml::table>(KEY_TERRAIN)) {
         TomlReader reader(*terrain);
         serialize(reader, r_world.terrain);
+        if (const auto* legacy = terrain->get_as<std::string>(KEY_LEGACY_TERRAIN)) r_file.legacy_terrain = Guid::from_string(legacy->get());
     }
     const toml::array* list = section->get_as<toml::array>(KEY_ENTITIES);
     if (!list) return OK;

@@ -78,7 +78,7 @@ bool BuiltinMeshes::ensure_sphere()
 
     MeshCooker::Job job;
     job.source = "builtin://sphere";
-    job.dst_lmesh = std::filesystem::path(bin).replace_extension(".lmesh");
+    job.dst_mesh_asset = std::filesystem::path(bin).replace_extension(".mesh");
     job.content_bin = bin;
     job.guid = SPHERE;
     if (MeshCooker::cook_scene(job, scene) != Error::OK) {

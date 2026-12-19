@@ -73,7 +73,7 @@ uint32_t TextureCache::load(Guid p_guid, const std::filesystem::path& p_path)
         return UINT32_MAX;
     }
 
-    drivers::DeviceDriverVulkan::Image img = dd->image_create_texture_compressed((VkFormat)ph.vk_format, ph.width, ph.height, ph.mip_count, bytes.data() + payload_off, (VkDeviceSize)blocks_size, "ltexture");
+    drivers::DeviceDriverVulkan::Image img = dd->image_create_texture_compressed((VkFormat)ph.vk_format, ph.width, ph.height, ph.mip_count, bytes.data() + payload_off, (VkDeviceSize)blocks_size, "texture");
     if (img.image == VK_NULL_HANDLE) {
         log_write("TextureCache: upload failed %s", p_path.string().c_str());
         return UINT32_MAX;

@@ -8,6 +8,10 @@
 #include <drivers/windows/dialogs_win32.h>
 #include <drivers/windows/window_driver_win32.h>
 #include <editor/assets/asset_registry.h>
+#include <editor/assets/import/terrain_cooker.h>
+#include <core/project/project.h>
+#include <core/terrain/terrain_source.h>
+#include <filesystem>
 #include <editor/documents/document_manager.h>
 #include <editor/documents/scene/editor_selection.h>
 #include <editor/play/editor_play.h>
@@ -105,8 +109,35 @@ void SceneDocument::_load(EditorContext& ctx, Guid p_scene)
     }
     guid = p_scene;
     _hash = _saved_hash = SceneFile::hash(*ctx.main_scene);
+    if (file.legacy_terrain.valid()) {
+        _migrate_terrain(ctx, file.legacy_terrain);
+        _hash = SceneFile::hash(*ctx.main_scene);
+    }
     _hash_poll = ImGui::GetTime();
     _place_camera(ctx);
+}
+
+void SceneDocument::_migrate_terrain(EditorContext& ctx, Guid p_legacy)
+{
+    if (!ctx.project) return;
+    Scene& world = *ctx.main_scene;
+    const std::filesystem::path bin = ctx.project->content_path(guid);
+    std::error_code ec;
+    if (!std::filesystem::exists(bin, ec)) {
+        if (TerrainCooker::migrate_legacy(*ctx.project, p_legacy, guid, world.terrain) != Error::OK) {
+            log_write("Scene: couldn't move the terrain %s into the scene.", p_legacy.to_string().c_str());
+            return;
+        }
+        log_write("Scene: moved the terrain %s into the scene. Save the scene to finish.", p_legacy.to_string().c_str());
+    } else {
+        TerrainSource source;
+        if (source.open(guid, bin) != Error::OK) return;
+        world.terrain.spacing = source.header.spacing;
+        world.terrain.height_min = source.header.height_min;
+        world.terrain.height_max = source.header.height_max;
+    }
+    if (ctx.renderer) ctx.renderer->terrain.reload(guid, bin);
+    world.terrain.revision++;
 }
 
 void SceneDocument::_place_camera(EditorContext& ctx)

@@ -178,8 +178,8 @@ Error Renderer::load(const std::filesystem::path& p_content_dir, const std::file
         for (auto it = std::filesystem::recursive_directory_iterator(p_assets_dir, ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
             if (!it->is_regular_file(ec)) continue;
             const std::filesystem::path ext = it->path().extension();
-            if (ext == ".lmesh") mesh_slots.load(it->path());
-            else if (ext == ".lmaterial") materials.load(it->path());
+            if (ext == ".mesh") mesh_slots.load(it->path());
+            else if (ext == ".material") materials.load(it->path());
         }
     }
 

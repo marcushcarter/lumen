@@ -25,7 +25,7 @@ struct Template
 
 struct TemplateLibrary
 {
-    static constexpr const char* EXTENSION = ".ltemplate";
+    static constexpr const char* EXTENSION = ".template";
 
     std::function<std::filesystem::path(Guid)> resolve;
     std::unordered_map<Guid, std::filesystem::path> paths;

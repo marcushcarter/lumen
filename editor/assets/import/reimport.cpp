@@ -74,18 +74,18 @@ bool reimport_load_settings(const ReimportTarget& p_target, ReimportSettings& r_
     }
 }
 
-static Error _reimport_texture(EditorContext& ctx, const std::filesystem::path& p_ltexture, const TextureCooker::CookSettings* p_override)
+static Error _reimport_texture(EditorContext& ctx, const std::filesystem::path& p_texture_asset, const TextureCooker::CookSettings* p_override)
 {
     TextureCooker::CookSettings settings;
     std::filesystem::path source;
-    if (!TextureCooker::load_settings(p_ltexture, settings, source)) return Error::FAILED;
+    if (!TextureCooker::load_settings(p_texture_asset, settings, source)) return Error::FAILED;
     if (p_override) settings = *p_override;
     std::error_code ec;
     if (!std::filesystem::exists(source, ec)) {
         log_write("Reimport failed: source '%s' no longer exists.", source.string().c_str());
         return Error::FAILED;
     }
-    TextureCooker::import_async(ctx, source, p_ltexture, settings);
+    TextureCooker::import_async(ctx, source, p_texture_asset, settings);
     return Error::OK;
 }
 

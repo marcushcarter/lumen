@@ -28,6 +28,7 @@ struct TerrainCollision
 
     Guid guid;
     std::filesystem::path path;
+    uint32_t revision = 0;
     TerrainSource source;
     float lowest = 0.0f;
     std::vector<Tile> tiles;
@@ -35,7 +36,7 @@ struct TerrainCollision
     std::vector<uint32_t> _order;
 
     bool valid() const { return source.valid(); }
-    void update(PhysicsWorld& r_physics, Guid p_terrain, const std::filesystem::path& p_path, const std::vector<vec3>& p_anchors);
+    void update(PhysicsWorld& r_physics, Guid p_terrain, const std::filesystem::path& p_path, uint32_t p_revision, const std::vector<vec3>& p_anchors);
     void clear(PhysicsWorld& r_physics);
 
     void _open(Guid p_terrain, const std::filesystem::path& p_path);

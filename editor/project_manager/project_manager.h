@@ -20,13 +20,12 @@ struct ProjectManager
     };
 
     static constexpr ContentKind CONTENT_KINDS[] = {
-        { "Scenes", ".lscene" },
-        { "Templates", ".ltemplate" },
-        { "Terrains", ".lterrain" },
-        { "Meshes", ".lmesh" },
-        { "Materials", ".lmaterial" },
-        { "Textures", ".ltexture" },
-        { "Animations", ".lanim" },
+        { "Scenes", ".scene" },
+        { "Templates", ".template" },
+        { "Meshes", ".mesh" },
+        { "Materials", ".material" },
+        { "Textures", ".texture" },
+        { "Animations", ".anim" },
     };
     static constexpr uint32_t CONTENT_KIND_COUNT = (uint32_t)(sizeof(CONTENT_KINDS) / sizeof(CONTENT_KINDS[0]));
 

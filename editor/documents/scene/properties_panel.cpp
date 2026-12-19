@@ -11,6 +11,11 @@
 #include <editor/documents/scene/template_document.h>
 #include <editor/play/editor_play.h>
 #include <editor/assets/import/mesh_cooker.h>
+#include <editor/assets/import/terrain_cooker.h>
+#include <core/project/project.h>
+#include <drivers/windows/dialogs_win32.h>
+#include <IconsFontAwesome6.h>
+#include <filesystem>
 #include <editor/viewport/shape_gizmo.h>
 #include <core/rendering/renderer.h>
 #include <core/scene/template.h>
@@ -248,11 +253,34 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
             _live("%.2f m/s2", live ? live->physics.gravity : 0.0f);
         }
         if (_section("Terrain")) {
-            _name("Terrain");
-            asset_field(ctx, "", "###scene_terrain", world.terrain.terrain, AssetType::TERRAIN);
-            const AssetRegistry::Entry* entry = live && ctx.assets ? ctx.assets->find(live->terrain.terrain) : nullptr;
-            if (entry) _live("%s", entry->name.c_str());
-            else _live("-");
+            const AssetRegistry::Entry* entry = ctx.assets && world.guid.valid() ? ctx.assets->find(world.guid) : nullptr;
+            std::error_code ec;
+            const bool has_base = entry && ctx.project && std::filesystem::exists(ctx.project->source_path(world.guid), ec);
+            const bool busy = entry && ctx.imports && ctx.imports->importing(entry->path);
+            _name("Spacing");
+            ImGui::DragFloat("##terrain_spacing", &world.terrain.spacing, 0.01f, 0.01f, 100.0f, "%.2f m");
+            _live("%.2f m", live ? live->terrain.spacing : 0.0f);
+            _name("Height Min");
+            ImGui::DragFloat("##terrain_height_min", &world.terrain.height_min, 1.0f, -10000.0f, world.terrain.height_max, "%.1f m");
+            _live("%.1f m", live ? live->terrain.height_min : 0.0f);
+            _name("Height Max");
+            ImGui::DragFloat("##terrain_height_max", &world.terrain.height_max, 1.0f, world.terrain.height_min, 10000.0f, "%.1f m");
+            _live("%.1f m", live ? live->terrain.height_max : 0.0f);
+            _name("Heightmap");
+            ImGui::BeginDisabled(!entry || busy);
+            if (ImGui::Button(ICON_FA_FILE_IMPORT "  Import...", ImVec2(-FLT_MIN, 0.0f))) {
+                const std::wstring file = drivers::Win32Dialogs::open_file(L"Heightmaps\0*.png;*.tga;*.bmp;*.jpg;*.jpeg\0All Files\0*.*\0");
+                if (!file.empty()) TerrainCooker::import_heightmap(ctx, world.guid, entry->path, file, world.terrain);
+            }
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(entry ? "Replaces the base layer with a grayscale image. Use 16-bit for smooth terrain." : "Save the scene first.");
+            _live("%s", busy ? "Generating" : has_base ? "Imported" : "None");
+            _name("Maps");
+            ImGui::BeginDisabled(!has_base || busy);
+            if (ImGui::Button(ICON_FA_ARROWS_ROTATE "  Generate", ImVec2(-FLT_MIN, 0.0f))) TerrainCooker::generate(ctx, world.guid, entry->path, world.terrain);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Rebuilds the runtime terrain from the base layer and the current settings.");
+            _live("-");
         }
         _section_end();
         ImGui::EndChild();

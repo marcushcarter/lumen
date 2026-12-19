@@ -54,6 +54,13 @@ std::filesystem::path Project::content_path(Guid p_guid, const char* p_extension
     return content_dir / (std::string(buf) + p_extension);
 }
 
+bool Project::is_source(const std::filesystem::path& p_path)
+{
+    const std::string name = p_path.filename().string();
+    const size_t n = std::char_traits<char>::length(SOURCE_EXTENSION);
+    return name.size() > n && name.compare(name.size() - n, n, SOURCE_EXTENSION) == 0;
+}
+
 std::filesystem::path Project::content_path(Guid p_guid) const
 {
     char buf[Guid::PATH_BUFFER + 4];

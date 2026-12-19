@@ -207,7 +207,7 @@ ProjectManager::ContentStats ProjectManager::_scan_content(const std::filesystem
         if (fec) continue;
         s.disk_bytes += size;
         const std::filesystem::path rel = it->path().lexically_relative(content);
-        if (it->path() == project_file || (!rel.empty() && *rel.begin() != "..")) s.export_bytes += size;
+        if (it->path() == project_file || (!rel.empty() && *rel.begin() != ".." && !Project::is_source(it->path()))) s.export_bytes += size;
     }
 
     ec.clear();

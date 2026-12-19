@@ -19,6 +19,8 @@
 #include <editor/documents/asset_document.h>
 #include <core/scene/template.h>
 #include <algorithm>
+#include <utility>
+#include <vector>
 #include <editor/ui/ui_style.h>
 #include <editor/ui/ui_widgets.h>
 #include <drivers/windows/dialogs_win32.h>
@@ -317,10 +319,10 @@ void EditorApplication::_tick_imports()
     imports.tick();
     if (!imports.completed.empty()) assets.request_rebuild();
     for (const auto& c : imports.completed) {
-        if (c.dst.extension() == ".lmesh") {
+        if (c.dst.extension() == ".mesh") {
             std::error_code mat_ec;
             for (auto it = std::filesystem::directory_iterator(c.dst.parent_path(), mat_ec); !mat_ec && it != std::filesystem::directory_iterator(); it.increment(mat_ec)) {
-                if (it->path().extension() == ".lmaterial") renderer.materials.load(it->path());
+                if (it->path().extension() == ".material") renderer.materials.load(it->path());
             }
             renderer.mesh_slots.load(c.dst);
         }
@@ -342,6 +344,7 @@ void EditorApplication::_tick_imports()
                 break;
             case AssetType::TERRAIN:
                 renderer.terrain.reload(c.guid, c.content_bin);
+                if (scene.guid == c.guid) scene.terrain.revision++;
                 break;
             default:
                 break;
@@ -354,10 +357,45 @@ void EditorApplication::_tick_imports()
     if (viewer_hit) viewer.reload(_context());
 }
 
+static void _migrate_extensions(const std::filesystem::path& p_root)
+{
+    static constexpr std::pair<const char*, const char*> RENAMES[] = {
+        { ".lscene", ".scene" },
+        { ".lmesh", ".mesh" },
+        { ".ltexture", ".texture" },
+        { ".lmaterial", ".material" },
+        { ".lanim", ".anim" },
+        { ".ltemplate", ".template" },
+        { ".llocomotion", ".locomotion" },
+    };
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> moves;
+    std::error_code ec;
+    for (auto it = std::filesystem::recursive_directory_iterator(p_root / Project::DIR_DATA, std::filesystem::directory_options::skip_permission_denied, ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        const std::string ext = it->path().extension().string();
+        for (const auto& [from, to] : RENAMES) {
+            if (ext == from) moves.emplace_back(it->path(), std::filesystem::path(it->path()).replace_extension(to));
+        }
+    }
+    uint32_t renamed = 0;
+    for (const auto& [from, to] : moves) {
+        std::error_code mec;
+        if (std::filesystem::exists(to, mec)) {
+            log_write("Project: kept '%s', '%s' already exists.", from.string().c_str(), to.filename().string().c_str());
+            continue;
+        }
+        std::filesystem::rename(from, to, mec);
+        if (mec) log_write("Project: couldn't rename '%s' (%s).", from.string().c_str(), mec.message().c_str());
+        else renamed++;
+    }
+    if (renamed) log_write("Project: renamed %u files to the new extensions.", renamed);
+}
+
 Error EditorApplication::open_project(const std::filesystem::path& p_root)
 {
     using enum Error;
 
+    _migrate_extensions(p_root);
     _write_loading_marker(p_root);
     Error err = project_load(p_root);
     if (err != OK) {

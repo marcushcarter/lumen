@@ -40,6 +40,7 @@ bool asset_version_supported(AssetType p_type, uint32_t p_version)
         case AssetType::MATERIAL: return p_version == ASSET_VERSION;
         case AssetType::ANIMATION: return p_version == ASSET_VERSION;
         case AssetType::TERRAIN: return p_version == ASSET_VERSION;
+        case AssetType::TERRAIN_SOURCE: return p_version == ASSET_VERSION;
         case AssetType::LOCOMOTION: return p_version == ASSET_VERSION;
         default: return false;
     }

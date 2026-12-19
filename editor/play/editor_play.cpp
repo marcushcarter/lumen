@@ -151,6 +151,7 @@ void EditorPlay::_clone()
 {
     runtime.unload();
     runtime.load();
+    runtime.guid = authored->guid;
     std::memcpy((void*)&_environment, &authored->environment, sizeof(EnvironmentSettings));
     runtime.environment = authored->environment;
     _shadows = authored->shadows;

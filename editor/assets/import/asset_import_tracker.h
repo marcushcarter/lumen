@@ -53,6 +53,7 @@ struct ImportSession
     std::vector<Output> outputs;
 
     Staged stage(const Project& p_project, const std::filesystem::path& p_asset, Guid p_guid, bool p_content, bool p_notify);
+    std::filesystem::path stage_content(const std::filesystem::path& p_content, Guid p_guid, bool p_notify);
     void unstage(const std::filesystem::path& p_asset);
     void keep_loaded(const std::filesystem::path& p_asset);
     bool staged_exists(const std::filesystem::path& p_asset);

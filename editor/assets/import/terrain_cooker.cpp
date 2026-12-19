@@ -1,6 +1,7 @@
 #include <editor/assets/import/terrain_cooker.h>
 #include <core/assets/asset_common.h>
 #include <core/assets/terrain.h>
+#include <core/terrain/terrain_source.h>
 #include <core/base/jobs.h>
 #include <core/io/file_io.h>
 #include <core/project/project.h>
@@ -190,13 +191,11 @@ Error TerrainCooker::write_cooked(const std::filesystem::path& p_bin, Guid p_gui
 
 }
 
-Error TerrainCooker::_cook(const Job& p_job)
+Error TerrainCooker::_load_image(const std::filesystem::path& p_image, TerrainBase& r_base)
 {
     using enum Error;
-    const ImportStep& step = p_job.step;
-
     FILE* file = nullptr;
-    if (_wfopen_s(&file, p_job.source.wstring().c_str(), L"rb") != 0 || !file) return FAILED;
+    if (_wfopen_s(&file, p_image.wstring().c_str(), L"rb") != 0 || !file) return FAILED;
     const bool sixteen = stbi_is_16_bit_from_file(file) != 0;
     int w = 0, h = 0, channels = 0;
     stbi_us* pixels = stbi_load_from_file_16(file, &w, &h, &channels, 1);
@@ -206,53 +205,120 @@ Error TerrainCooker::_cook(const Job& p_job)
         stbi_image_free(pixels);
         return FAILED;
     }
-    if (!sixteen) log_write("Terrain import: '%s' is 8-bit. Heights will show visible steps; export 16-bit for smooth terrain.", p_job.source.string().c_str());
-    step.report(LOAD_SHARE);
-    if (step.cancelled()) {
-        stbi_image_free(pixels);
-        return CANCELED;
-    }
+    if (!sixteen) log_write("Terrain import: '%s' is 8-bit. Heights will show visible steps; export 16-bit for smooth terrain.", p_image.string().c_str());
+    r_base.width = (uint32_t)w;
+    r_base.height = (uint32_t)h;
+    r_base.bits = sixteen ? 16u : 8u;
+    r_base.samples.assign(pixels, pixels + (size_t)w * h);
+    stbi_image_free(pixels);
+    return OK;
+}
 
+void TerrainCooker::evaluate(const TerrainBase& p_base, std::vector<uint16_t>& r_heights)
+{
+    r_heights = p_base.samples;
+}
+
+Error TerrainCooker::_cook(const Job& p_job)
+{
+    using enum Error;
+    const ImportStep& step = p_job.step;
+
+    TerrainBase base;
+    if (!p_job.image.empty()) {
+        if (_load_image(p_job.image, base) != OK) return FAILED;
+        if (base.save(p_job.staged_base, p_job.scene) != OK) return FAILED;
+    } else if (base.load(p_job.base) != OK) {
+        log_write("Terrain: the scene has no base heightmap to generate from.");
+        return FAILED;
+    }
+    step.report(LOAD_SHARE);
+    if (step.cancelled()) return CANCELED;
+
+    std::vector<uint16_t> heights;
+    evaluate(base, heights);
     uint32_t tiles_x = 0, tiles_y = 0;
     const ImportStep tile_step = step.sub(LOAD_SHARE, TILES_END);
-    const Error err = write_cooked(p_job.content_bin, p_job.guid, pixels, (uint32_t)w, (uint32_t)h, TERRAIN_DEFAULT_SPACING, TERRAIN_DEFAULT_HEIGHT_MIN, TERRAIN_DEFAULT_HEIGHT_MAX, &tile_step, tiles_x, tiles_y);
-    stbi_image_free(pixels);
+    const Error err = write_cooked(p_job.staged_bin, p_job.scene, heights.data(), base.width, base.height, p_job.settings.spacing, p_job.settings.height_min, p_job.settings.height_max, &tile_step, tiles_x, tiles_y);
     if (err != OK) return err;
-
-    Terrain terrain;
-    terrain.guid = p_job.guid;
-    terrain.source = p_job.source.generic_string();
-    terrain.source_width = (uint32_t)w;
-    terrain.source_height = (uint32_t)h;
-    terrain.source_bits = sixteen ? 16u : 8u;
-    terrain.samples_x = (uint32_t)w;
-    terrain.samples_y = (uint32_t)h;
-    terrain.tiles_x = tiles_x;
-    terrain.tiles_y = tiles_y;
-    if (terrain.save(p_job.dst_lterrain) != OK) return FAILED;
-
     step.report(1.0f);
     return OK;
 }
 
-void TerrainCooker::import_async(EditorContext& ctx, const std::filesystem::path& p_src, const std::filesystem::path& p_dst)
+bool TerrainCooker::_start(EditorContext& ctx, Guid p_scene, const std::filesystem::path& p_scene_path, const std::filesystem::path& p_image, const TerrainSettings& p_settings)
 {
-    Job job;
-    job.source = p_src;
-    std::filesystem::path content_bin;
-    if (AssetImportTracker::resolve_import(*ctx.project, AssetType::TERRAIN, p_dst, job.guid, content_bin) != Error::OK) {
-        log_write("Terrain import failed: %s", p_src.string().c_str());
-        return;
+    if (!ctx.project || !ctx.imports || !p_scene.valid()) return false;
+    if (p_settings.height_max <= p_settings.height_min || p_settings.spacing <= 0.0f) {
+        log_write("Terrain: height max must be above height min and spacing above zero.");
+        return false;
     }
-    std::shared_ptr<ImportSession> session = ctx.imports->begin(*ctx.project, p_dst);
-    if (!session) return;
-    const ImportSession::Staged staged = session->stage(*ctx.project, p_dst, job.guid, true, true);
-    job.dst_lterrain = staged.asset;
-    job.content_bin = staged.content_bin;
+    const Project& project = *ctx.project;
+    Job job;
+    job.image = p_image;
+    job.scene = p_scene;
+    job.settings = p_settings;
+    job.base = project.source_path(p_scene);
+    std::error_code ec;
+    if (p_image.empty() && !std::filesystem::exists(job.base, ec)) {
+        log_write("Terrain: import a heightmap before generating.");
+        return false;
+    }
+    std::shared_ptr<ImportSession> session = ctx.imports->begin(project, p_scene_path);
+    if (!session) return false;
+    job.staged_bin = session->stage_content(project.content_path(p_scene), p_scene, true);
+    if (!p_image.empty()) job.staged_base = session->stage_content(job.base, p_scene, false);
     job.step = session->step();
     job_system().run_background_owned([job, session]{
         session->finish(TerrainCooker::_cook(job));
-    }, nullptr, "Terrain Import");
+    }, nullptr, "Terrain Generate");
+    return true;
+}
+
+bool TerrainCooker::import_heightmap(EditorContext& ctx, Guid p_scene, const std::filesystem::path& p_scene_path, const std::filesystem::path& p_image, const TerrainSettings& p_settings)
+{
+    return !p_image.empty() && _start(ctx, p_scene, p_scene_path, p_image, p_settings);
+}
+
+bool TerrainCooker::generate(EditorContext& ctx, Guid p_scene, const std::filesystem::path& p_scene_path, const TerrainSettings& p_settings)
+{
+    return _start(ctx, p_scene, p_scene_path, {}, p_settings);
+}
+
+Error TerrainCooker::migrate_legacy(const Project& p_project, Guid p_legacy, Guid p_scene, TerrainSettings& r_settings)
+{
+    using enum Error;
+    TerrainSource legacy;
+    if (legacy.open(p_legacy, p_project.content_path(p_legacy)) != OK) return FAILED;
+    const TerrainPayloadHeader& h = legacy.header;
+    TerrainBase base;
+    base.width = h.samples_x;
+    base.height = h.samples_y;
+    base.samples.assign((size_t)base.width * base.height, 0);
+    const uint32_t row = terrain_lod_samples(0);
+    std::vector<uint16_t> tile((size_t)row * row);
+    for (uint32_t ty = 0; ty < h.tiles_y; ty++) {
+        for (uint32_t tx = 0; tx < h.tiles_x; tx++) {
+            if (!legacy.read_lod(legacy.tile_index(tx, ty), 0, tile.data())) return FAILED;
+            for (uint32_t j = 0; j <= TERRAIN_TILE_QUADS; j++) {
+                const uint32_t y = ty * TERRAIN_TILE_QUADS + j;
+                if (y >= base.height) break;
+                for (uint32_t i = 0; i <= TERRAIN_TILE_QUADS; i++) {
+                    const uint32_t x = tx * TERRAIN_TILE_QUADS + i;
+                    if (x >= base.width) break;
+                    base.samples[(size_t)y * base.width + x] = tile[(size_t)(j + TERRAIN_APRON) * row + i + TERRAIN_APRON];
+                }
+            }
+        }
+    }
+    legacy.close();
+    r_settings.spacing = h.spacing;
+    r_settings.height_min = h.height_min;
+    r_settings.height_max = h.height_max;
+    if (base.save(p_project.source_path(p_scene), p_scene) != OK) return FAILED;
+    std::vector<uint16_t> heights;
+    evaluate(base, heights);
+    uint32_t tiles_x = 0, tiles_y = 0;
+    return write_cooked(p_project.content_path(p_scene), p_scene, heights.data(), base.width, base.height, r_settings.spacing, r_settings.height_min, r_settings.height_max, nullptr, tiles_x, tiles_y);
 }
 
 }

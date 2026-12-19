@@ -336,7 +336,7 @@ Error TextureCooker::_cook(const Job& p_job)
             { "srgb", fmt.srgb } }},
     };
     std::string text; { std::ostringstream ss; ss << tbl; text = ss.str(); }
-    if (!write_file_atomic(p_job.dst_ltexture, text.data(), text.size())) return FAILED;
+    if (!write_file_atomic(p_job.dst_texture_asset, text.data(), text.size())) return FAILED;
 
     step.report(1.0f);
     return OK;
@@ -355,10 +355,10 @@ uint64_t TextureCooker::cost(const std::filesystem::path& p_src, const CookSetti
     return pw * ph * 4 / 3;
 }
 
-bool TextureCooker::load_settings(const std::filesystem::path& p_ltexture, CookSettings& r_settings, std::filesystem::path& r_source)
+bool TextureCooker::load_settings(const std::filesystem::path& p_texture_asset, CookSettings& r_settings, std::filesystem::path& r_source)
 {
     toml::table tbl;
-    try { tbl = toml::parse_file(p_ltexture.string()); }
+    try { tbl = toml::parse_file(p_texture_asset.string()); }
     catch (const toml::parse_error&) { return false; }
     const toml::node_view<toml::node> rec = tbl["import"];
     const std::string source = rec["source"].value_or(std::string());
@@ -389,7 +389,7 @@ void TextureCooker::import_async(EditorContext& ctx, const std::filesystem::path
     std::shared_ptr<ImportSession> session = ctx.imports->begin(*ctx.project, p_dst);
     if (!session) return;
     const ImportSession::Staged staged = session->stage(*ctx.project, p_dst, job.guid, true, true);
-    job.dst_ltexture = staged.asset;
+    job.dst_texture_asset = staged.asset;
     job.content_bin = staged.content_bin;
     job.step = session->step();
     job_system().run_background_owned([job, session]{

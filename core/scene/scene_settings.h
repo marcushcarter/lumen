@@ -93,7 +93,10 @@ struct PhysicsSettings
 
 struct TerrainSettings
 {
-    Guid terrain;
+    float spacing = 1.0f;
+    float height_min = 0.0f;
+    float height_max = 512.0f;
+    uint32_t revision = 0;
 
     bool operator==(const TerrainSettings&) const = default;
 };

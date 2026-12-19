@@ -31,11 +31,11 @@ void MeshSlotCache::shutdown()
     slot_table.clear();
 }
 
-Error MeshSlotCache::load(const std::filesystem::path& p_lmesh)
+Error MeshSlotCache::load(const std::filesystem::path& p_mesh_asset)
 {
     Guid guid;
     std::vector<Guid> materials;
-    if (!mesh_asset_materials(p_lmesh, guid, materials)) return Error::FAILED;
+    if (!mesh_asset_materials(p_mesh_asset, guid, materials)) return Error::FAILED;
     set(guid, guid, materials);
     return Error::OK;
 }

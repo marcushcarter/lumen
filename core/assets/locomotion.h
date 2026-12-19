@@ -67,7 +67,7 @@ LocoSlot loco_stand_slot(LocoSlot p_slot);
 
 struct LocomotionSet
 {
-    static constexpr const char* EXTENSION = ".llocomotion";
+    static constexpr const char* EXTENSION = ".locomotion";
 
     Guid guid;
     Guid clips[LOCO_SLOT_COUNT] = {};

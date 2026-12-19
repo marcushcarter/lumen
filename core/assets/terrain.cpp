@@ -1,68 +1,55 @@
 #include <core/assets/terrain.h>
 #include <core/assets/asset_common.h>
 #include <core/io/file_io.h>
-#include <toml++/toml.hpp>
-#include <sstream>
+#include <cstring>
+#include <fstream>
 
 namespace hh {
 
-Error Terrain::load(const std::filesystem::path& p_path)
+Error TerrainBase::load(const std::filesystem::path& p_path)
 {
     using enum Error;
-    toml::table tbl;
-    try { tbl = toml::parse_file(p_path.string()); }
-    catch (const toml::parse_error&) { return FAILED; }
-
-    auto asset = tbl["asset"];
-    if (asset_type_from_u32((uint32_t)asset["type"].value_or<int64_t>(0)) != AssetType::TERRAIN) return FAILED;
-
-    *this = Terrain{};
-    guid = Guid::from_string(asset["guid"].value_or(std::string{}));
-
-    auto import = tbl["import"];
-    source = import["source"].value_or(std::string{});
-    source_width = (uint32_t)import["source_width"].value_or<int64_t>(0);
-    source_height = (uint32_t)import["source_height"].value_or<int64_t>(0);
-    source_bits = (uint32_t)import["source_bits"].value_or<int64_t>(0);
-
-    auto terrain = tbl[asset_type_section(AssetType::TERRAIN)];
-    samples_x = (uint32_t)terrain["samples_x"].value_or<int64_t>(0);
-    samples_y = (uint32_t)terrain["samples_y"].value_or<int64_t>(0);
-    tiles_x = (uint32_t)terrain["tiles_x"].value_or<int64_t>(0);
-    tiles_y = (uint32_t)terrain["tiles_y"].value_or<int64_t>(0);
-    spacing = (float)terrain["spacing"].value_or((double)TERRAIN_DEFAULT_SPACING);
-    height_min = (float)terrain["height_min"].value_or((double)TERRAIN_DEFAULT_HEIGHT_MIN);
-    height_max = (float)terrain["height_max"].value_or((double)TERRAIN_DEFAULT_HEIGHT_MAX);
+    std::ifstream in(p_path, std::ios::binary);
+    if (!in) return FAILED;
+    AssetHeader ah{};
+    TerrainBaseHeader bh{};
+    in.read(reinterpret_cast<char*>(&ah), sizeof(ah));
+    in.read(reinterpret_cast<char*>(&bh), sizeof(bh));
+    if (!in || ah.magic != BCON_MAGIC || ah.type != AssetType::TERRAIN_SOURCE || !asset_version_supported(ah.type, ah.version)) return FAILED;
+    if (bh.format_version != TERRAIN_BASE_FORMAT_VERSION || bh.width < 2 || bh.height < 2) return FAILED;
+    const size_t count = (size_t)bh.width * bh.height;
+    if (ah.payload_size != sizeof(bh) + count * sizeof(uint16_t)) return FAILED;
+    std::vector<uint16_t> data(count);
+    in.read(reinterpret_cast<char*>(data.data()), (std::streamsize)(count * sizeof(uint16_t)));
+    if (!in) return FAILED;
+    width = bh.width;
+    height = bh.height;
+    bits = bh.bits;
+    samples = std::move(data);
     return OK;
 }
 
-Error Terrain::save(const std::filesystem::path& p_path) const
+Error TerrainBase::save(const std::filesystem::path& p_path, Guid p_owner) const
 {
     using enum Error;
-    toml::table tbl{
-        { "asset", toml::table{
-            { "version", static_cast<int64_t>(ASSET_VERSION) },
-            { "guid", guid.valid() ? guid.to_string() : std::string{} },
-            { "type", static_cast<int64_t>(AssetType::TERRAIN) } }},
-    };
-    if (!source.empty()) {
-        tbl.insert("import", toml::table{
-            { "source", source },
-            { "source_width", static_cast<int64_t>(source_width) },
-            { "source_height", static_cast<int64_t>(source_height) },
-            { "source_bits", static_cast<int64_t>(source_bits) } });
-    }
-    tbl.insert(std::string(asset_type_section(AssetType::TERRAIN)), toml::table{
-        { "samples_x", static_cast<int64_t>(samples_x) },
-        { "samples_y", static_cast<int64_t>(samples_y) },
-        { "tiles_x", static_cast<int64_t>(tiles_x) },
-        { "tiles_y", static_cast<int64_t>(tiles_y) },
-        { "spacing", static_cast<double>(spacing) },
-        { "height_min", static_cast<double>(height_min) },
-        { "height_max", static_cast<double>(height_max) } });
-    std::ostringstream ss;
-    ss << tbl;
-    return write_file_atomic(p_path, ss.str()) ? OK : FAILED;
+    if (!valid()) return FAILED;
+    const size_t sample_bytes = samples.size() * sizeof(uint16_t);
+    const uint64_t payload = sizeof(TerrainBaseHeader) + (uint64_t)sample_bytes;
+    if (payload > UINT32_MAX) return FAILED;
+    std::vector<uint8_t> bytes(sizeof(AssetHeader) + (size_t)payload);
+    AssetHeader ah{};
+    ah.magic = BCON_MAGIC;
+    ah.version = ASSET_VERSION;
+    ah.guid = p_owner;
+    ah.type = AssetType::TERRAIN_SOURCE;
+    ah.payload_size = (uint32_t)payload;
+    const TerrainBaseHeader bh{ TERRAIN_BASE_FORMAT_VERSION, width, height, bits };
+    std::memcpy(bytes.data(), &ah, sizeof(ah));
+    std::memcpy(bytes.data() + sizeof(ah), &bh, sizeof(bh));
+    std::memcpy(bytes.data() + sizeof(ah) + sizeof(bh), samples.data(), sample_bytes);
+    std::error_code ec;
+    std::filesystem::create_directories(p_path.parent_path(), ec);
+    return write_file_atomic(p_path, bytes.data(), bytes.size()) ? OK : FAILED;
 }
 
 }

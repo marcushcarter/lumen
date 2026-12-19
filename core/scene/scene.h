@@ -59,6 +59,7 @@ struct Scene
     /**** SCENE *****/
     /****************/
 
+    Guid guid;
     Camera default_camera;
     Camera* active_camera = &default_camera;
     EnvironmentSettings environment;

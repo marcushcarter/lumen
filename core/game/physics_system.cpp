@@ -357,14 +357,14 @@ void PhysicsSystem::_update_floor()
 void PhysicsSystem::_sync_terrain(GameSession& r_session)
 {
     const Scene& world = *r_session.world;
-    const Guid terrain_guid = world.terrain.terrain;
+    const Guid terrain_guid = world.guid;
     const std::filesystem::path terrain_path = terrain_guid.valid() && project ? project->content_path(terrain_guid) : std::filesystem::path();
     _anchors.clear();
     _anchors.push_back(r_session.camera.position);
     world.view<TransformComponent, MovementComponent>([&](Entity p_entity, const TransformComponent&, const MovementComponent&) {
         _anchors.push_back(vec3(world.world_matrix(p_entity)[3]));
     });
-    terrain.update(physics, terrain_guid, terrain_path, _anchors);
+    terrain.update(physics, terrain_guid, terrain_path, world.terrain.revision, _anchors);
 }
 
 void PhysicsSystem::update(GameSession& r_session, float p_dt)

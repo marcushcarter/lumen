@@ -542,17 +542,17 @@ bool CollisionCooker::build(const aiScene* p_scene, const CollisionSettings& p_s
     return r_collision.primitive() || !r_collision.indices.empty();
 }
 
-bool CollisionCooker::has_collision(const std::filesystem::path& p_lmesh)
+bool CollisionCooker::has_collision(const std::filesystem::path& p_mesh_asset)
 {
     toml::table tbl;
-    try { tbl = toml::parse_file(p_lmesh.string()); }
+    try { tbl = toml::parse_file(p_mesh_asset.string()); }
     catch (const toml::parse_error&) { return false; }
     return tbl[asset_type_section(AssetType::MESH)]["collision"].value_or(false);
 }
 
 struct CollisionReimport
 {
-    std::filesystem::path lmesh;
+    std::filesystem::path mesh_asset;
     std::filesystem::path source;
     std::filesystem::path staged_record;
     std::filesystem::path mesh_bin;
@@ -564,7 +564,7 @@ struct CollisionReimport
 static Error _write_record(const CollisionReimport& p_job, const std::filesystem::path& p_out)
 {
     toml::table tbl;
-    try { tbl = toml::parse_file(p_job.lmesh.string()); }
+    try { tbl = toml::parse_file(p_job.mesh_asset.string()); }
     catch (const toml::parse_error&) { return Error::FAILED; }
     if (toml::table* rec = tbl["import"].as_table()) {
         rec->erase("generate_collision");
@@ -606,20 +606,20 @@ static Error _reimport_collision(const CollisionReimport& p_job, ImportStep p_st
     return OK;
 }
 
-Error CollisionCooker::write_shapes(EditorContext& ctx, const std::filesystem::path& p_lmesh, const CollisionSettings& p_settings)
+Error CollisionCooker::write_shapes(EditorContext& ctx, const std::filesystem::path& p_mesh_asset, const CollisionSettings& p_settings)
 {
     using enum Error;
-    const AssetInfo info = read_asset_info(p_lmesh);
+    const AssetInfo info = read_asset_info(p_mesh_asset);
     if (!info.valid() || info.type != AssetType::MESH || !ctx.project) return FAILED;
     CollisionReimport job;
     std::filesystem::path source;
-    MeshCooker::load_settings(p_lmesh, job.settings, source);
+    MeshCooker::load_settings(p_mesh_asset, job.settings, source);
     job.settings.collision = p_settings;
     job.settings.collision.type = CollisionType::SHAPES;
-    job.lmesh = p_lmesh;
+    job.mesh_asset = p_mesh_asset;
     job.mesh = info.guid;
     job.mesh_bin = ctx.project->content_path(info.guid);
-    if (!mesh_has_collision_slot(job.mesh_bin) || collision_settings_generated(job.settings.collision)) return reimport(ctx, p_lmesh, job.settings.collision);
+    if (!mesh_has_collision_slot(job.mesh_bin) || collision_settings_generated(job.settings.collision)) return reimport(ctx, p_mesh_asset, job.settings.collision);
 
     Collision collision;
     const bool none = !_build_shapes(job.settings.collision, collision);
@@ -627,18 +627,18 @@ Error CollisionCooker::write_shapes(EditorContext& ctx, const std::filesystem::p
         log_write("CollisionCooker: couldn't write collision into '%s'.", job.mesh_bin.string().c_str());
         return FAILED;
     }
-    return _write_record(job, p_lmesh);
+    return _write_record(job, p_mesh_asset);
 }
 
-Error CollisionCooker::reimport(EditorContext& ctx, const std::filesystem::path& p_lmesh, const CollisionSettings& p_settings)
+Error CollisionCooker::reimport(EditorContext& ctx, const std::filesystem::path& p_mesh_asset, const CollisionSettings& p_settings)
 {
     using enum Error;
-    const AssetInfo info = read_asset_info(p_lmesh);
+    const AssetInfo info = read_asset_info(p_mesh_asset);
     if (!info.valid() || info.type != AssetType::MESH) return FAILED;
 
     CollisionReimport job;
-    if (!MeshCooker::load_settings(p_lmesh, job.settings, job.source)) {
-        log_write("Collision failed: '%s' has no import source.", p_lmesh.filename().string().c_str());
+    if (!MeshCooker::load_settings(p_mesh_asset, job.settings, job.source)) {
+        log_write("Collision failed: '%s' has no import source.", p_mesh_asset.filename().string().c_str());
         return FAILED;
     }
     std::error_code ec;
@@ -647,27 +647,27 @@ Error CollisionCooker::reimport(EditorContext& ctx, const std::filesystem::path&
         return FAILED;
     }
     job.settings.collision = p_settings;
-    job.lmesh = p_lmesh;
+    job.mesh_asset = p_mesh_asset;
     job.mesh = info.guid;
     job.mesh_bin = ctx.project->content_path(info.guid);
 
     if (!mesh_has_collision_slot(job.mesh_bin)) {
         ModelCooker::Settings settings;
         settings.mesh_settings = job.settings;
-        log_write("'%s' was cooked before collision lived in the mesh file, reimporting the mesh to add it.", p_lmesh.filename().string().c_str());
-        return ModelCooker::reimport(ctx, p_lmesh, &settings);
+        log_write("'%s' was cooked before collision lived in the mesh file, reimporting the mesh to add it.", p_mesh_asset.filename().string().c_str());
+        return ModelCooker::reimport(ctx, p_mesh_asset, &settings);
     }
 
-    std::shared_ptr<ImportSession> session = ctx.imports->begin(*ctx.project, p_lmesh);
+    std::shared_ptr<ImportSession> session = ctx.imports->begin(*ctx.project, p_mesh_asset);
     if (!session) return FAILED;
-    const ImportSession::Staged staged = session->stage(*ctx.project, p_lmesh, info.guid, true, true);
-    session->keep_loaded(p_lmesh);
+    const ImportSession::Staged staged = session->stage(*ctx.project, p_mesh_asset, info.guid, true, true);
+    session->keep_loaded(p_mesh_asset);
     job.staged_record = staged.asset;
     job.staged_bin = staged.content_bin;
     job_system().run_background_owned([job, session]{
         session->finish(_reimport_collision(job, session->step()));
     }, nullptr, "Collision Cook");
-    log_write("Building collision for '%s'.", p_lmesh.filename().string().c_str());
+    log_write("Building collision for '%s'.", p_mesh_asset.filename().string().c_str());
     return OK;
 }
 
@@ -1397,10 +1397,10 @@ static vec3 _read_vec3(const toml::node_view<toml::node>& p_node, const vec3& p_
     return v;
 }
 
-bool MeshCooker::load_settings(const std::filesystem::path& p_lmesh, CookSettings& r_settings, std::filesystem::path& r_source)
+bool MeshCooker::load_settings(const std::filesystem::path& p_mesh_asset, CookSettings& r_settings, std::filesystem::path& r_source)
 {
     toml::table tbl;
-    try { tbl = toml::parse_file(p_lmesh.string()); }
+    try { tbl = toml::parse_file(p_mesh_asset.string()); }
     catch (const toml::parse_error&) { return false; }
     const toml::node_view<toml::node> rec = tbl["import"];
     const std::string source = rec["source"].value_or(std::string());
@@ -1520,7 +1520,7 @@ Error MeshCooker::cook_scene(const Job& p_job, const aiScene* p_scene)
     for (Guid m : p_job.materials) slots.push_back(m.valid() ? m.to_string() : std::string{});
     tbl[asset_type_section(AssetType::MESH)].as_table()->insert_or_assign("materials", std::move(slots));
     std::string text; { std::ostringstream ss; ss << tbl; text = ss.str(); }
-    if (!write_file_atomic(p_job.dst_lmesh, text.data(), text.size())) return FAILED;
+    if (!write_file_atomic(p_job.dst_mesh_asset, text.data(), text.size())) return FAILED;
 
     step.report(1.0f);
     return OK;

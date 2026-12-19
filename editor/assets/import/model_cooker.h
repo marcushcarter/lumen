@@ -29,7 +29,7 @@ struct ModelCooker
         std::filesystem::path source;
         std::filesystem::path dst_dir;
         std::filesystem::path anim_dir;
-        std::filesystem::path dst_lmesh;
+        std::filesystem::path dst_mesh_asset;
         Guid mesh_guid;
         Settings settings;
         bool reimport = false;
@@ -44,7 +44,7 @@ struct ModelCooker
     static void fbx_to_meters(const aiScene* p_scene);
 
     static void import_async(EditorContext& ctx, const std::filesystem::path& p_src, const std::filesystem::path& p_dst_dir, const Settings& p_settings = {});
-    static Error reimport(EditorContext& ctx, const std::filesystem::path& p_lmesh, const Settings* p_override = nullptr);
+    static Error reimport(EditorContext& ctx, const std::filesystem::path& p_mesh_asset, const Settings* p_override = nullptr);
 };
 
 }

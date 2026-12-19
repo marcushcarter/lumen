@@ -66,6 +66,7 @@ void Scene::unload()
     ERR_FAIL_COND(_iterating != 0);
     _deferred.clear();
     _by_guid.clear();
+    guid = {};
     environment = {};
     shadows = {};
     physics = {};

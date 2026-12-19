@@ -1,7 +1,6 @@
 #include <editor/assets/content_browser_panel.h>
 #include <core/assets/material.h>
 #include <core/assets/locomotion.h>
-#include <core/assets/terrain.h>
 #include <core/base/jobs.h>
 #include <core/assets/scene.h>
 #include <core/base/strings.h>
@@ -34,6 +33,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
+#include <fstream>
 #include <iterator>
 #include <sstream>
 
@@ -46,11 +47,10 @@ struct NewAssetDesc {
 };
 
 static const NewAssetDesc NEW_ASSETS[] = {
-    { "Scene", "New Scene", ".lscene" },
-    { "Template", "New Template", ".ltemplate" },
-    { "Terrain", "New Terrain", ".lterrain" },
-    { "Material", "New Material", ".lmaterial" },
-    { "Locomotion Set", "New Locomotion Set", ".llocomotion" },
+    { "Scene", "New Scene", ".scene" },
+    { "Template", "New Template", ".template" },
+    { "Material", "New Material", ".material" },
+    { "Locomotion Set", "New Locomotion Set", ".locomotion" },
 };
 static_assert(std::size(NEW_ASSETS) == (size_t)ContentBrowserPanel::NewAsset::COUNT);
 
@@ -65,7 +65,35 @@ static std::filesystem::path _unique_path(const std::filesystem::path& p_parent,
 static bool _duplicable(const std::filesystem::path& p_path)
 {
     const std::filesystem::path ext = p_path.extension();
-    return ext == ".lmaterial" || ext == ".lscene" || ext == ".ltemplate" || ext == ".llocomotion";
+    return ext == ".material" || ext == ".scene" || ext == ".template" || ext == ".locomotion";
+}
+
+static void _copy_content(const std::filesystem::path& p_from, const std::filesystem::path& p_to, Guid p_guid)
+{
+    std::error_code ec;
+    if (!std::filesystem::exists(p_from, ec)) return;
+    std::ifstream in(p_from, std::ios::binary);
+    std::vector<uint8_t> bytes;
+    if (in) bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    if (bytes.size() < sizeof(AssetHeader)) {
+        log_write("Asset Browser: couldn't read '%s'.", p_from.string().c_str());
+        return;
+    }
+    AssetHeader ah{};
+    std::memcpy(&ah, bytes.data(), sizeof(ah));
+    ah.guid = p_guid;
+    std::memcpy(bytes.data(), &ah, sizeof(ah));
+    std::filesystem::create_directories(p_to.parent_path(), ec);
+    if (!write_file_atomic(p_to, bytes.data(), bytes.size())) log_write("Asset Browser: couldn't write '%s'.", p_to.string().c_str());
+}
+
+static void _duplicate_content(const Project& p_project, const std::filesystem::path& p_from, const std::filesystem::path& p_to)
+{
+    const AssetInfo from = read_asset_info(p_from);
+    const AssetInfo to = read_asset_info(p_to);
+    if (!from.valid() || !to.valid() || from.type != AssetType::SCENE) return;
+    _copy_content(p_project.content_path(from.guid), p_project.content_path(to.guid), to.guid);
+    _copy_content(p_project.source_path(from.guid), p_project.source_path(to.guid), to.guid);
 }
 
 static std::filesystem::path _duplicate_asset(const std::filesystem::path& p_path)
@@ -89,28 +117,26 @@ const char* ContentBrowserPanel::icon_for(const std::filesystem::path& p_path, b
 {
     if (p_is_dir) return ICON_FA_FOLDER;
     const std::filesystem::path ext = p_path.extension();
-    if (ext == ".ltexture") return ICON_FA_IMAGE;
-    if (ext == ".lmesh") return MeshDocument::ICON;
-    if (ext == ".lmaterial") return MaterialDocument::ICON;
-    if (ext == ".lanim") return AnimationDocument::ICON;
-    if (ext == ".lscene") return ICON_FA_EARTH_AMERICAS;
-    if (ext == ".lterrain") return ICON_FA_MOUNTAIN_SUN;
-    if (ext == ".ltemplate") return ICON_FA_BOX;
-    if (ext == ".llocomotion") return ICON_FA_PERSON_WALKING;
+    if (ext == ".texture") return ICON_FA_IMAGE;
+    if (ext == ".mesh") return MeshDocument::ICON;
+    if (ext == ".material") return MaterialDocument::ICON;
+    if (ext == ".anim") return AnimationDocument::ICON;
+    if (ext == ".scene") return ICON_FA_EARTH_AMERICAS;
+    if (ext == ".template") return ICON_FA_BOX;
+    if (ext == ".locomotion") return ICON_FA_PERSON_WALKING;
     return ICON_FA_FILE;
 }
 
 std::string ContentBrowserPanel::type_name(std::string p_ext)
 {
     str_lower(p_ext);
-    if (p_ext == ".lmesh") return "Mesh";
-    if (p_ext == ".ltexture") return "Texture";
-    if (p_ext == ".lmaterial") return "Material";
-    if (p_ext == ".lanim") return "Animation";
-    if (p_ext == ".lscene") return "Scene";
-    if (p_ext == ".lterrain") return "Terrain";
-    if (p_ext == ".ltemplate") return "Template";
-    if (p_ext == ".llocomotion") return "Locomotion Set";
+    if (p_ext == ".mesh") return "Mesh";
+    if (p_ext == ".texture") return "Texture";
+    if (p_ext == ".material") return "Material";
+    if (p_ext == ".anim") return "Animation";
+    if (p_ext == ".scene") return "Scene";
+    if (p_ext == ".template") return "Template";
+    if (p_ext == ".locomotion") return "Locomotion Set";
     if (!p_ext.empty() && p_ext[0] == '.') p_ext.erase(0, 1);
     for (char& c : p_ext) c = (char)std::toupper((unsigned char)c);
     return p_ext;
@@ -657,7 +683,8 @@ void ContentBrowserPanel::_duplicate_selection(EditorContext& ctx)
             log_write("Asset Browser: failed to duplicate '%s'.", p.string().c_str());
             continue;
         }
-        if (ctx.renderer && dst.extension() == ".lmaterial") ctx.renderer->materials.load(dst);
+        if (ctx.renderer && dst.extension() == ".material") ctx.renderer->materials.load(dst);
+        if (ctx.project) _duplicate_content(*ctx.project, p, dst);
         created.push_back(dst);
     }
     if (created.empty()) return;
@@ -730,6 +757,10 @@ void ContentBrowserPanel::_delete_content(EditorContext& ctx, const std::filesys
         }
     }
     r_files.push_back(ctx.project->content_path(info.guid));
+    if (info.type == AssetType::SCENE) {
+        r_files.push_back(ctx.project->source_path(info.guid));
+        r_files.push_back(ctx.project->content_path(info.guid, SceneFile::EXTENSION));
+    }
 }
 
 void ContentBrowserPanel::_delete_files(std::vector<std::filesystem::path> p_files)
@@ -764,7 +795,7 @@ void ContentBrowserPanel::_delete_folder(EditorContext& ctx, const std::filesyst
         if (ec) break;
         if (it->is_directory(ec)) continue;
         const std::filesystem::path ext = it->path().extension();
-        if (ext == ".ltexture" || ext == ".lmesh" || ext == ".lmaterial" || ext == ".lanim" || ext == ".lterrain") _delete_content(ctx, it->path(), files);
+        if (ext == ".texture" || ext == ".mesh" || ext == ".material" || ext == ".anim" || ext == SceneFile::EXTENSION) _delete_content(ctx, it->path(), files);
     }
     files.push_back(p_folder);
     _delete_files(std::move(files));
@@ -877,7 +908,6 @@ void ContentBrowserPanel::_create_asset(EditorContext& ctx, NewAsset p_kind)
             tmp.add<TransformComponent>(template_root);
             err = SceneFile::write(path, tmp, file);
         } break;
-        case NewAsset::TERRAIN: { Terrain a; a.guid = Guid::generate(); err = a.save(path); } break;
         case NewAsset::MATERIAL: { Material a; a.guid = Guid::generate(); err = a.save(path); } break;
         case NewAsset::LOCOMOTION: { LocomotionSet a; a.guid = Guid::generate(); err = a.save(path); } break;
         case NewAsset::COUNT: break;

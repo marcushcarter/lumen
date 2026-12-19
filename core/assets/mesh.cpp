@@ -1315,11 +1315,11 @@ bool mesh_write_materials(const std::filesystem::path& p_bin, const std::vector<
     return mesh_replace_section(p_bin, MeshSectionType::MATERIALS, bytes);
 }
 
-bool mesh_asset_materials(const std::filesystem::path& p_lmesh, Guid& r_guid, std::vector<Guid>& r_materials)
+bool mesh_asset_materials(const std::filesystem::path& p_mesh_asset, Guid& r_guid, std::vector<Guid>& r_materials)
 {
     r_materials.clear();
     toml::table tbl;
-    try { tbl = toml::parse_file(p_lmesh.string()); }
+    try { tbl = toml::parse_file(p_mesh_asset.string()); }
     catch (const toml::parse_error&) { return false; }
     if (asset_type_from_u32((uint32_t)tbl["asset"]["type"].value_or<int64_t>(0)) != AssetType::MESH) return false;
     r_guid = Guid::from_string(tbl["asset"]["guid"].value_or(std::string{}));
@@ -1329,10 +1329,10 @@ bool mesh_asset_materials(const std::filesystem::path& p_lmesh, Guid& r_guid, st
     return r_guid.valid();
 }
 
-bool mesh_save_asset_materials(const std::filesystem::path& p_lmesh, const std::vector<Guid>& p_materials)
+bool mesh_save_asset_materials(const std::filesystem::path& p_mesh_asset, const std::vector<Guid>& p_materials)
 {
     toml::table tbl;
-    try { tbl = toml::parse_file(p_lmesh.string()); }
+    try { tbl = toml::parse_file(p_mesh_asset.string()); }
     catch (const toml::parse_error&) { return false; }
     toml::table* mesh = tbl[asset_type_section(AssetType::MESH)].as_table();
     if (!mesh) {
@@ -1344,7 +1344,7 @@ bool mesh_save_asset_materials(const std::filesystem::path& p_lmesh, const std::
     mesh->insert_or_assign("materials", std::move(slots));
     std::ostringstream ss;
     ss << tbl;
-    return write_file_atomic(p_lmesh, ss.str());
+    return write_file_atomic(p_mesh_asset, ss.str());
 }
 
 const char* collision_type_name(CollisionType p_type)

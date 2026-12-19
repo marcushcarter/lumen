@@ -3,12 +3,14 @@
 #include <core/base/error.h>
 #include <filesystem>
 #include <string>
+#include <vector>
 #include <type_traits>
 #include <cstdint>
 
 namespace hh {
 
 static constexpr uint32_t TERRAIN_FORMAT_VERSION = 1;
+static constexpr uint32_t TERRAIN_BASE_FORMAT_VERSION = 1;
 static constexpr uint32_t TERRAIN_TILE_QUADS = 256;
 static constexpr uint32_t TERRAIN_APRON = 1;
 static constexpr uint32_t TERRAIN_LOD_COUNT = 6;
@@ -66,25 +68,26 @@ struct TerrainTileEntry
 static_assert(sizeof(TerrainTileEntry) == 24, "TerrainTileEntry layout changed");
 static_assert(std::is_trivially_copyable_v<TerrainTileEntry>, "must be blittable");
 
-struct Terrain
+struct TerrainBaseHeader
 {
-    Guid guid;
-    std::string source;
-    uint32_t source_width = 0;
-    uint32_t source_height = 0;
-    uint32_t source_bits = 0;
-    uint32_t samples_x = 0;
-    uint32_t samples_y = 0;
-    uint32_t tiles_x = 0;
-    uint32_t tiles_y = 0;
-    float spacing = TERRAIN_DEFAULT_SPACING;
-    float height_min = TERRAIN_DEFAULT_HEIGHT_MIN;
-    float height_max = TERRAIN_DEFAULT_HEIGHT_MAX;
+    uint32_t format_version;
+    uint32_t width;
+    uint32_t height;
+    uint32_t bits;
+};
+static_assert(sizeof(TerrainBaseHeader) == 16, "TerrainBaseHeader layout changed");
+static_assert(std::is_trivially_copyable_v<TerrainBaseHeader>, "must be blittable");
 
+struct TerrainBase
+{
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t bits = 16;
+    std::vector<uint16_t> samples;
+
+    bool valid() const { return width >= 2 && height >= 2 && samples.size() == (size_t)width * height; }
     Error load(const std::filesystem::path& p_path);
-    Error save(const std::filesystem::path& p_path) const;
-
-    bool operator==(const Terrain&) const = default;
+    Error save(const std::filesystem::path& p_path, Guid p_owner) const;
 };
 
 }

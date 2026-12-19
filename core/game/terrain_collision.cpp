@@ -94,11 +94,12 @@ void TerrainCollision::_open(Guid p_terrain, const std::filesystem::path& p_path
     }
 }
 
-void TerrainCollision::update(PhysicsWorld& r_physics, Guid p_terrain, const std::filesystem::path& p_path, const std::vector<vec3>& p_anchors)
+void TerrainCollision::update(PhysicsWorld& r_physics, Guid p_terrain, const std::filesystem::path& p_path, uint32_t p_revision, const std::vector<vec3>& p_anchors)
 {
-    if (p_terrain != guid || p_path != path) {
+    if (p_terrain != guid || p_path != path || p_revision != revision) {
         clear(r_physics);
         _open(p_terrain, p_path);
+        revision = p_revision;
     }
     if (source.valid()) _stream(r_physics, p_anchors);
 }

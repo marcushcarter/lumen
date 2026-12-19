@@ -266,6 +266,26 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
             _name("Height Max");
             ImGui::DragFloat("##terrain_height_max", &world.terrain.height_max, 1.0f, world.terrain.height_min, 10000.0f, "%.1f m");
             _live("%.1f m", live ? live->terrain.height_max : 0.0f);
+            ImGui::BeginDisabled(has_base);
+            _name("Size");
+            static constexpr uint32_t SIZES[] = { 257, 513, 1025, 2049, 4097, 8193, 16385 };
+            char size_label[32];
+            std::snprintf(size_label, sizeof(size_label), "%u x %u", world.terrain.size, world.terrain.size);
+            if (ImGui::BeginCombo("##terrain_size", size_label)) {
+                for (uint32_t s : SIZES) {
+                    char label[32];
+                    std::snprintf(label, sizeof(label), "%u x %u", s, s);
+                    if (ImGui::Selectable(label, s == world.terrain.size)) world.terrain.size = s;
+                }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(has_base ? "The imported heightmap sets the size." : "Samples per side of the flat terrain. Width is (size - 1) x spacing.");
+            _live("%.0f m", live ? (float)(live->terrain.size - 1) * live->terrain.spacing : 0.0f);
+            _name("Base Height");
+            ImGui::DragFloat("##terrain_base_height", &world.terrain.base_height, 1.0f, world.terrain.height_min, world.terrain.height_max, "%.1f m");
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(has_base ? "The imported heightmap sets the heights." : "Height of the flat terrain.");
+            _live("%.1f m", live ? live->terrain.base_height : 0.0f);
+            ImGui::EndDisabled();
             _name("Heightmap");
             ImGui::BeginDisabled(!entry || busy);
             if (ImGui::Button(ICON_FA_FILE_IMPORT "  Import...", ImVec2(-FLT_MIN, 0.0f))) {
@@ -276,10 +296,10 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(entry ? "Replaces the base layer with a grayscale image. Use 16-bit for smooth terrain." : "Save the scene first.");
             _live("%s", busy ? "Generating" : has_base ? "Imported" : "None");
             _name("Maps");
-            ImGui::BeginDisabled(!has_base || busy);
+            ImGui::BeginDisabled(!entry || busy);
             if (ImGui::Button(ICON_FA_ARROWS_ROTATE "  Generate", ImVec2(-FLT_MIN, 0.0f))) TerrainCooker::generate(ctx, world.guid, entry->path, world.terrain);
             ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Rebuilds the runtime terrain from the base layer and the current settings.");
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(!entry ? "Save the scene first." : has_base ? "Rebuilds the runtime terrain from the imported heightmap and the current settings." : "Builds a flat terrain from the size and base height.");
             _live("-");
         }
         _section_end();

@@ -96,6 +96,8 @@ struct TerrainSettings
     float spacing = 1.0f;
     float height_min = 0.0f;
     float height_max = 512.0f;
+    uint32_t size = 1025;
+    float base_height = 0.0f;
     uint32_t revision = 0;
 
     bool operator==(const TerrainSettings&) const = default;

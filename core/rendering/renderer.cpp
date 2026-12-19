@@ -959,6 +959,10 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
     }
     _player_lod_fit(frame);
     _sun_cascade_fit(frame, camera, shadows);
+    if (&r_view == &main_view) {
+        terrain.update(p_world.guid, frame.camera, frame_number, current_frame);
+        terrain.owner = &frame;
+    }
 
     r_view.camera_cut_pending = false;
     r_view.hiz_reset_pending = false;

@@ -8,6 +8,7 @@
 #include <editor/application/editor_context.h>
 #include <stb_image.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <numeric>
@@ -214,6 +215,17 @@ Error TerrainCooker::_load_image(const std::filesystem::path& p_image, TerrainBa
     return OK;
 }
 
+void TerrainCooker::flat_base(const TerrainSettings& p_settings, TerrainBase& r_base)
+{
+    const uint32_t size = std::clamp(p_settings.size, 2u, MAX_SIZE);
+    const float range = p_settings.height_max - p_settings.height_min;
+    const float t = range > 0.0f ? std::clamp((p_settings.base_height - p_settings.height_min) / range, 0.0f, 1.0f) : 0.0f;
+    r_base.width = size;
+    r_base.height = size;
+    r_base.bits = 16;
+    r_base.samples.assign((size_t)size * size, (uint16_t)std::lround(t * 65535.0f));
+}
+
 void TerrainCooker::evaluate(const TerrainBase& p_base, std::vector<uint16_t>& r_heights)
 {
     r_heights = p_base.samples;
@@ -228,8 +240,10 @@ Error TerrainCooker::_cook(const Job& p_job)
     if (!p_job.image.empty()) {
         if (_load_image(p_job.image, base) != OK) return FAILED;
         if (base.save(p_job.staged_base, p_job.scene) != OK) return FAILED;
+    } else if (p_job.flat) {
+        flat_base(p_job.settings, base);
     } else if (base.load(p_job.base) != OK) {
-        log_write("Terrain: the scene has no base heightmap to generate from.");
+        log_write("Terrain: couldn't read the base heightmap '%s'.", p_job.base.string().c_str());
         return FAILED;
     }
     step.report(LOAD_SHARE);
@@ -259,10 +273,7 @@ bool TerrainCooker::_start(EditorContext& ctx, Guid p_scene, const std::filesyst
     job.settings = p_settings;
     job.base = project.source_path(p_scene);
     std::error_code ec;
-    if (p_image.empty() && !std::filesystem::exists(job.base, ec)) {
-        log_write("Terrain: import a heightmap before generating.");
-        return false;
-    }
+    job.flat = p_image.empty() && !std::filesystem::exists(job.base, ec);
     std::shared_ptr<ImportSession> session = ctx.imports->begin(project, p_scene_path);
     if (!session) return false;
     job.staged_bin = session->stage_content(project.content_path(p_scene), p_scene, true);

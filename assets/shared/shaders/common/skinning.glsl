@@ -9,27 +9,11 @@
 
 const uint SKIN_CURR = 0u;
 const uint SKIN_PREV = 3u;
-const uint SKIN_CACHE_NONE = 0xFFFFFFFFu;
 
 struct SkinRows {
     vec4 r0;
     vec4 r1;
     vec4 r2;
-};
-
-layout(buffer_reference, scalar) buffer SkinRefBuffer { uint data[]; };
-layout(buffer_reference, scalar) buffer SkinPositionBuffer { uvec2 data[]; };
-layout(buffer_reference, scalar) buffer SkinNormalBuffer { uint data[]; };
-
-layout(buffer_reference, scalar, buffer_reference_align = 16) buffer SkinCacheBuffer {
-    uint count;
-    uint capacity;
-    uint _pad0;
-    uint _pad1;
-    SkinRefBuffer refs;
-    SkinPositionBuffer positions;
-    SkinPositionBuffer prev_positions;
-    SkinNormalBuffer normals;
 };
 
 SkinRows skin_blend_from(JointBuffer p_joint_rows, uint p_joint_base, uvec4 p_joints, vec4 p_weights, uint p_frame) {
@@ -52,7 +36,7 @@ SkinRows skin_blend(CameraBuffer p_camera, uint p_joint_base, uvec4 p_joints, ve
     return skin_blend_from(b, p_joint_base, p_joints, p_weights, p_frame);
 }
 
-SkinRows skin_vertex_rows(CameraBuffer p_camera, GeometryBuffer p_geometry, ClusterStreams p_streams, uint p_local, uint p_joint_base, uint p_frame) {
+SkinRows skin_vertex_rows(CameraBuffer p_camera, GeometryBuffer p_geometry, MeshletStreams p_streams, uint p_local, uint p_joint_base, uint p_frame) {
     uvec4 joints;
     vec4 weights;
     stream_skin(p_geometry, p_streams, p_local, joints, weights);
@@ -66,10 +50,6 @@ vec3 skin_point(SkinRows p_s, vec3 p_p) {
 
 vec3 skin_direction(SkinRows p_s, vec3 p_d) {
     return vec3(dot(p_s.r0.xyz, p_d), dot(p_s.r1.xyz, p_d), dot(p_s.r2.xyz, p_d));
-}
-
-uint skin_cache_base(SkinCacheBuffer p_cache, uint p_ref_index) {
-    return all(equal(uvec2(p_cache), uvec2(0u))) ? SKIN_CACHE_NONE : p_cache.refs.data[p_ref_index];
 }
 
 const float SKIN_QUANT_MARGIN = 0.01;
@@ -95,12 +75,58 @@ vec3 skin_decode_position(SkinQuant p_q, uvec2 p_w) {
     return p_q.lo + q * (p_q.extent / SKIN_QUANT_MAX);
 }
 
-vec3 skin_cache_position(SkinCacheBuffer p_cache, SkinQuant p_q, uint p_index) {
-    return skin_decode_position(p_q, p_cache.positions.data[p_index]);
+struct SkinRead {
+    uint curr;
+    uint prev;
+    SkinQuant curr_quant;
+    SkinQuant prev_quant;
+};
+
+bool skin_cache_valid(SkinCacheBuffer p_cache) {
+    return !all(equal(uvec2(p_cache), uvec2(0u)));
 }
 
-vec3 skin_cache_prev_position(SkinCacheBuffer p_cache, SkinQuant p_q, uint p_index) {
-    return skin_decode_position(p_q, p_cache.prev_positions.data[p_index]);
+SkinState skin_state(SkinCacheBuffer p_cache, uint p_slot, bool p_prev) {
+    return p_cache.states.data[p_slot * 2u + (p_prev ? p_cache.parity ^ 1u : p_cache.parity)];
+}
+
+uint skin_cached_lod(SkinCacheBuffer p_cache, SkinInstance p_skin) {
+    if (!skin_cache_valid(p_cache) || p_skin.slot == SKIN_SLOT_NONE) return SKIN_SLOT_NONE;
+    const SkinState s = skin_state(p_cache, p_skin.slot, false);
+    return s.frame == p_cache.frame ? s.lod : SKIN_SLOT_NONE;
+}
+
+bool skin_cache_lookup(SkinCacheBuffer p_cache, SkinInstance p_skin, Meshlet p_meshlet, out SkinRead r_read) {
+    if (!skin_cache_valid(p_cache) || p_skin.slot == SKIN_SLOT_NONE) return false;
+    const SkinState curr = skin_state(p_cache, p_skin.slot, false);
+    if (curr.frame != p_cache.frame || curr.lod != p_meshlet.lod) return false;
+    const SkinState prev = skin_state(p_cache, p_skin.slot, true);
+    const uint index = p_skin.vertex_base + p_meshlet.vertex_offset;
+    r_read.curr = p_cache.parity * p_cache.vertex_capacity + index;
+    r_read.prev = (p_cache.parity ^ 1u) * p_cache.vertex_capacity + index;
+    r_read.curr_quant = SkinQuant(curr.lo, curr.extent);
+    r_read.prev_quant = SkinQuant(prev.lo, prev.extent);
+    return true;
+}
+
+vec3 skin_cache_position(SkinCacheBuffer p_cache, SkinRead p_read, uint p_local) {
+    return skin_decode_position(p_read.curr_quant, p_cache.positions.data[p_read.curr + p_local]);
+}
+
+vec3 skin_cache_prev_position(SkinCacheBuffer p_cache, SkinRead p_read, uint p_local) {
+    return skin_decode_position(p_read.prev_quant, p_cache.positions.data[p_read.prev + p_local]);
+}
+
+vec3 skin_cache_normal(SkinCacheBuffer p_cache, SkinRead p_read, uint p_local) {
+    return oct_decode_unnormalized(unpackSnorm2x16(p_cache.normals.data[p_read.curr - p_cache.parity * p_cache.vertex_capacity + p_local]));
+}
+
+vec3 skin_local_position(CameraBuffer p_camera, GeometryBuffer p_geometry, uint p_skin_id, uint p_meshlet, MeshletStreams p_streams, uint p_local, vec3 p_bind, bool p_view) {
+    const SkinInstance skin = p_camera.skins.data[p_skin_id];
+    SkinCacheBuffer cache = p_camera.skin_cache;
+    SkinRead read;
+    if ((p_view || !skin_view_split(skin)) && skin_cache_lookup(cache, skin, p_geometry.meshlets.data[p_meshlet], read)) return skin_cache_position(cache, read, p_local);
+    return skin_point(skin_vertex_rows(p_camera, p_geometry, p_streams, p_local, p_view ? skin_view_base(skin) : skin.joint_base, SKIN_CURR), p_bind);
 }
 
 #endif

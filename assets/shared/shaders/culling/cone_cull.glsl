@@ -10,27 +10,27 @@
 const float CONE_UNIFORM_SCALE_TOLERANCE = 1e-3;
 const float CONE_CUTOFF_MARGIN = 1.0 / 127.0;
 
-struct ClusterCone {
+struct MeshletCone {
     vec3 axis;
     float cutoff;
     vec3 center;
     float radius;
 };
 
-bool cluster_cone(CameraBuffer p_camera, GeometryBuffer p_geometry, Instance p_instance, mat4 p_model, uint p_cluster, out ClusterCone r_cone) {
-    r_cone = ClusterCone(vec3(0.0), 0.0, vec3(0.0), 0.0);
-    const uint cone = p_geometry.cluster_cones.data[p_cluster];
+bool meshlet_cone(CameraBuffer p_camera, GeometryBuffer p_geometry, Instance p_instance, mat4 p_model, uint p_meshlet, out MeshletCone r_cone) {
+    r_cone = MeshletCone(vec3(0.0), 0.0, vec3(0.0), 0.0);
+    const uint cone = p_geometry.meshlet_cones.data[p_meshlet];
     const int cutoff_q = int(cone) >> 24;
     if (cutoff_q >= 127) return false;
-    const uint slot = p_geometry.cluster_slots.data[p_cluster];
-    if (slot == CLUSTER_SLOT_MIXED) return false;
+    const uint slot = p_geometry.meshlet_slots.data[p_meshlet];
+    if (slot == MESHLET_SLOT_MIXED) return false;
     if ((slot_bin(geometry_slot_entry(p_geometry, p_instance.slot_base, slot)) & RASTER_BIN_TWO_SIDED) != 0u) return false;
 
     mat4 model = p_model;
     if (p_instance.skin_id != SKIN_NONE) {
-        if (!skinned_cluster_rigid(p_geometry, p_cluster)) return false;
+        if (!skinned_meshlet_rigid(p_geometry, p_meshlet)) return false;
         const SkinInstance skin = p_camera.skins.data[p_instance.skin_id];
-        const uint joint = skinned_cluster_joint_range(p_geometry, p_cluster).x;
+        const uint joint = skinned_meshlet_joint_range(p_geometry, p_meshlet).x;
         if (joint >= skin_joints(skin)) return false;
         model = p_model * skinned_joint_matrix(p_camera, skin.joint_base, joint, 0u);
     }
@@ -46,7 +46,7 @@ bool cluster_cone(CameraBuffer p_camera, GeometryBuffer p_geometry, Instance p_i
     if (dot(cross(c0, c1), c2) <= 0.0) return false;
 
     const vec3 axis_q = vec3(float(int(cone << 24u) >> 24), float(int(cone << 16u) >> 24), float(int(cone << 8u) >> 24));
-    const vec4 sphere = p_geometry.clusters.data[p_cluster].cull_sphere;
+    const vec4 sphere = p_geometry.meshlets.data[p_meshlet].cull_sphere;
     r_cone.axis = normalize(mat3(model) * axis_q);
     r_cone.cutoff = float(cutoff_q) / 127.0 + CONE_CUTOFF_MARGIN;
     r_cone.center = (model * vec4(sphere.xyz, 1.0)).xyz;
@@ -54,9 +54,9 @@ bool cluster_cone(CameraBuffer p_camera, GeometryBuffer p_geometry, Instance p_i
     return true;
 }
 
-bool cluster_backfacing(CameraBuffer p_camera, GeometryBuffer p_geometry, Instance p_instance, mat4 p_model, uint p_cluster) {
-    ClusterCone c;
-    if (!cluster_cone(p_camera, p_geometry, p_instance, p_model, p_cluster, c)) return false;
+bool meshlet_backfacing(CameraBuffer p_camera, GeometryBuffer p_geometry, Instance p_instance, mat4 p_model, uint p_meshlet) {
+    MeshletCone c;
+    if (!meshlet_cone(p_camera, p_geometry, p_instance, p_model, p_meshlet, c)) return false;
     const vec3 d = c.center - p_camera.position.xyz;
     return dot(d, c.axis) >= c.cutoff * length(d) + c.radius;
 }

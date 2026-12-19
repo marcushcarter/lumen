@@ -18,10 +18,10 @@ layout(set = 0, binding = 0) uniform utexture2D u_textures_uint[];
 layout(set = 0, binding = 0) uniform texture2D u_textures[];
 layout(set = 0, binding = 1, rgba16f) uniform image2D u_storage_rgba16f[];
 
-layout(buffer_reference, scalar) readonly buffer ClusterRefsBuffer { uint count; uint _pad; uvec2 data[]; };
+layout(buffer_reference, scalar) readonly buffer MeshletRefsBuffer { uint count; uint _pad; uvec2 data[]; };
 
 layout(push_constant, scalar) uniform Push {
-    ClusterRefsBuffer cluster_refs;
+    MeshletRefsBuffer meshlet_refs;
     InstanceBuffer instances;
     SelectionWordsBuffer mask;
     vec4 color;
@@ -47,7 +47,7 @@ uint entity_at(ivec2 p_vis_pixel) {
     if (texelFetch(u_textures[nonuniformEXT(pc.depth_index)], p_vis_pixel, 0).r == 0.0) return 0u;
     const uint v = texelFetch(u_textures_uint[nonuniformEXT(pc.vis_index)], p_vis_pixel, 0).r;
     if (vis_is_empty(v) || vis_is_terrain(v)) return 0u;
-    return pc.instances.data[pc.cluster_refs.data[vis_cluster_ref(v)].x].entity_id + 1u;
+    return pc.instances.data[pc.meshlet_refs.data[vis_meshlet_ref(v)].x].entity_id + 1u;
 }
 
 const uint MASK_HIDDEN = 1u;

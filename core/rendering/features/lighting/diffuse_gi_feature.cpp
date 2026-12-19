@@ -61,22 +61,22 @@ static std::vector<uint32_t> _blue_noise_ranks(uint32_t p_seed)
         placed++;
     }
     for (int guard = 0; guard < N * N; guard++) {
-        const int cluster = tightest();
-        bits[cluster] = 0;
-        splat(cluster, -1.0f);
+        const int meshlet = tightest();
+        bits[meshlet] = 0;
+        splat(meshlet, -1.0f);
         const int hole = largest_void();
         bits[hole] = 1;
         splat(hole, 1.0f);
-        if (hole == cluster) break;
+        if (hole == meshlet) break;
     }
     const std::vector<uint8_t> proto_bits = bits;
     const std::vector<float> proto_energy = energy;
     std::vector<uint32_t> rank(N * N, 0);
     for (int r = initial - 1; r >= 0; r--) {
-        const int cluster = tightest();
-        bits[cluster] = 0;
-        splat(cluster, -1.0f);
-        rank[cluster] = uint32_t(r);
+        const int meshlet = tightest();
+        bits[meshlet] = 0;
+        splat(meshlet, -1.0f);
+        rank[meshlet] = uint32_t(r);
     }
     bits = proto_bits;
     energy = proto_energy;

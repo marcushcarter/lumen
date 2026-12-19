@@ -48,10 +48,10 @@ void DebugViewFeature::_overdraw_raster_setup(RenderGraph::Builder& b, uint32_t 
     b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
     b.read_buffer("Instances", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
     b.read_buffer("Transforms", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-    b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    b.read_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
     b.read_buffer("CompactIndices", VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
     b.read_buffer("CompactDrawArgs", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-    b.read_buffer(phase == 0 ? "VisibleClusters" : "VisibleClusters2", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    b.read_buffer(phase == 0 ? "VisibleMeshlets" : "VisibleMeshlets2", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 }
 
 void DebugViewFeature::_overdraw_raster_execute(RenderGraph::CommandList& cl, uint32_t phase)
@@ -64,12 +64,11 @@ void DebugViewFeature::_overdraw_raster_execute(RenderGraph::CommandList& cl, ui
         VkDeviceAddress geometry_addr;
         VkDeviceAddress instances_addr;
         VkDeviceAddress transforms_addr;
-        VkDeviceAddress cluster_refs_addr;
+        VkDeviceAddress meshlet_refs_addr;
         VkDeviceAddress visible_addr;
         VkDeviceAddress prims_addr;
         VkDeviceAddress args_addr;
         VkDeviceAddress materials_addr;
-        VkDeviceAddress skin_cache_addr;
         uint32_t phase;
         uint32_t bin;
         uint32_t sampler_index;
@@ -79,8 +78,8 @@ void DebugViewFeature::_overdraw_raster_execute(RenderGraph::CommandList& cl, ui
     pc.geometry_addr = cl.graph->buffer("Geometry")->device_address;
     pc.instances_addr = cl.graph->buffer("Instances")->device_address;
     pc.transforms_addr = cl.graph->buffer("Transforms")->device_address;
-    pc.cluster_refs_addr = cl.graph->buffer("ClusterRefs")->device_address;
-    pc.visible_addr = cl.graph->buffer(phase == 0 ? "VisibleClusters" : "VisibleClusters2")->device_address;
+    pc.meshlet_refs_addr = cl.graph->buffer("MeshletRefs")->device_address;
+    pc.visible_addr = cl.graph->buffer(phase == 0 ? "VisibleMeshlets" : "VisibleMeshlets2")->device_address;
     pc.args_addr = args->device_address;
     pc.phase = phase;
 
@@ -125,7 +124,7 @@ void DebugViewFeature::_create_viewport_resolve_pass()
 
         if (d.inputs & DebugViewInputs::VISBUF) {
             b.read_image("G_Visibility", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-            b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+            b.read_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
             b.read_buffer("Instances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         }
 
@@ -170,7 +169,7 @@ void DebugViewFeature::_create_viewport_resolve_pass()
 
         struct Push {
             VkDeviceAddress camera_addr;
-            VkDeviceAddress cluster_refs_addr;
+            VkDeviceAddress meshlet_refs_addr;
             VkDeviceAddress instances_addr;
             VkDeviceAddress geometry_addr;
             VkDeviceAddress transforms_addr;
@@ -199,7 +198,7 @@ void DebugViewFeature::_create_viewport_resolve_pass()
         }
         if (d.inputs & DebugViewInputs::VISBUF) {
             if (auto* s = cl.graph->image("G_Visibility")) pc.vis_index = s->bindless_sampled; else pc.op = INVALID_OP;
-            if (auto* r = cl.graph->buffer("ClusterRefs")) pc.cluster_refs_addr = r->device_address; else pc.op = INVALID_OP;
+            if (auto* r = cl.graph->buffer("MeshletRefs")) pc.meshlet_refs_addr = r->device_address; else pc.op = INVALID_OP;
             if (auto* r = cl.graph->buffer("Instances")) pc.instances_addr = r->device_address; else pc.op = INVALID_OP;
         }
         if (d.inputs & DebugViewInputs::GEOMETRY) {

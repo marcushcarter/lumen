@@ -5,7 +5,6 @@
 
 const float LOD_THRESHOLD_PX = 1.0;
 const float LOD_PREFETCH_PX = 0.8;
-const uint CLUSTER_GROUP_NONE = 0xffffffffu;
 
 float lod_sphere_error_px(vec4 s, float err, mat4 model, float scale, vec3 cam, float ppu) {
     vec3 c = (model * vec4(s.xyz, 1.0)).xyz;
@@ -13,43 +12,38 @@ float lod_sphere_error_px(vec4 s, float err, mat4 model, float scale, vec3 cam, 
     return err * scale * ppu / d;
 }
 
-float lod_group_error_px(GeometryBuffer geo, uint gi, mat4 model, float scale, vec3 cam, float ppu) {
-    ClusterGroup g = geo.groups.data[gi];
-    return lod_sphere_error_px(g.sphere, g.error, model, scale, cam, ppu);
+float lod_error_px(MeshLod p_lod, Mesh p_mesh, mat4 p_model, float p_scale, vec3 p_cam, float p_ppu, float p_density) {
+    return p_density > 0.0 ? p_lod.error * p_density : lod_sphere_error_px(p_mesh.bounds_sphere, p_lod.error, p_model, p_scale, p_cam, p_ppu);
 }
 
-float lod_self_error_px(GeometryBuffer geo, Cluster c, mat4 model, float scale, vec3 cam, float ppu) {
-    return c.self_group == CLUSTER_GROUP_NONE ? 0.0 : lod_group_error_px(geo, c.self_group, model, scale, cam, ppu);
+uint lod_pick(GeometryBuffer p_geo, Mesh p_mesh, mat4 p_model, float p_scale, vec3 p_cam, float p_ppu, float p_density, float p_threshold) {
+    uint pick = 0u;
+    for (uint l = 1u; l < p_mesh.lod_count; l++) {
+        const MeshLod lod = p_geo.lods.data[p_mesh.lod_base + l];
+        if (lod_error_px(lod, p_mesh, p_model, p_scale, p_cam, p_ppu, p_density) > p_threshold) break;
+        pick = l;
+    }
+    return pick;
 }
 
-float lod_parent_error_px(GeometryBuffer geo, Cluster c, mat4 model, float scale, vec3 cam, float ppu) {
-    return c.parent_group == CLUSTER_GROUP_NONE ? 3.402823e38 : lod_group_error_px(geo, c.parent_group, model, scale, cam, ppu);
+uint lod_pick_density(GeometryBuffer p_geo, Mesh p_mesh, float p_density, float p_threshold) {
+    return lod_pick(p_geo, p_mesh, mat4(1.0), 1.0, vec3(0.0), 0.0, max(p_density, 1e-20), p_threshold);
 }
 
-float lod_group_error_density(GeometryBuffer geo, uint gi, float density) {
-    return gi == CLUSTER_GROUP_NONE ? 0.0 : geo.groups.data[gi].error * density;
+bool lod_resident(GeometryBuffer p_geo, Mesh p_mesh, uint p_lod) {
+    const MeshLod lod = p_geo.lods.data[p_mesh.lod_base + p_lod];
+    for (uint p = 0u; p < lod.page_count; p++) {
+        if (p_geo.page_resident.data[p_mesh.page_base + lod.page_first + p] == PAGE_ABSENT) return false;
+    }
+    return true;
 }
 
-uint lod_cluster_level(GeometryBuffer geo, uint cluster_id) {
-    Cluster c = geo.clusters.data[cluster_id];
-    return c.self_group == CLUSTER_GROUP_NONE ? 0u : geo.groups.data[c.self_group].level;
-}
-
-bool lod_group_refined(GeometryBuffer geo, uint gi) {
-    return gi == CLUSTER_GROUP_NONE || geo.group_refined.data[gi] != 0u;
-}
-
-bool lod_selected(GeometryBuffer geo, Cluster c, mat4 model, float scale, vec3 cam, float ppu) {
-    bool parent_wants = lod_parent_error_px(geo, c, model, scale, cam, ppu) > LOD_THRESHOLD_PX && lod_group_refined(geo, c.parent_group);
-    bool self_enough = lod_self_error_px(geo, c, model, scale, cam, ppu) <= LOD_THRESHOLD_PX || !lod_group_refined(geo, c.self_group);
-    return parent_wants && self_enough;
-}
-
-bool lod_selected_density(GeometryBuffer geo, Cluster c, float density) {
-    const float parent = c.parent_group == CLUSTER_GROUP_NONE ? 3.402823e38 : lod_group_error_density(geo, c.parent_group, density);
-    const bool parent_wants = parent > LOD_THRESHOLD_PX && lod_group_refined(geo, c.parent_group);
-    const bool self_enough = lod_group_error_density(geo, c.self_group, density) <= LOD_THRESHOLD_PX || !lod_group_refined(geo, c.self_group);
-    return parent_wants && self_enough;
+uint lod_drawable(GeometryBuffer p_geo, Mesh p_mesh, uint p_want) {
+    if ((p_mesh.flags & MESH_FLAG_STREAMED) == 0u) return p_want;
+    for (uint l = p_want; l + 1u < p_mesh.lod_count; l++) {
+        if (lod_resident(p_geo, p_mesh, l)) return l;
+    }
+    return p_mesh.lod_count - 1u;
 }
 
 #endif

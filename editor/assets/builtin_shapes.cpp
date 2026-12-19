@@ -346,7 +346,6 @@ static bool _cook(BuiltinMesh p_kind, const ShapeMesh& p_shape, const std::files
     job.dst_lmesh = p_lmesh;
     job.content_bin = p_bin;
     job.guid = builtin_mesh(p_kind);
-    job.settings.load_skeleton = false;
     if (builtin_hull(p_kind)) {
         job.settings.collision.type = CollisionType::HULL;
         Collision collision;

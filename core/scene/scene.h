@@ -86,7 +86,13 @@ struct Scene
 
     static EntityId _to_id(Entity p_entity) { return Traits::construct(p_entity.index, p_entity.generation); }
     static Entity _from_id(EntityId p_id) { return { (uint32_t)Traits::to_entity(p_id), (uint32_t)Traits::to_version(p_id) }; }
-    bool _is_static(Entity p_entity) const { return registry.all_of<StaticTag>(_to_id(p_entity)); }
+    bool _is_static(Entity p_entity) const {
+        const EntityId id = _to_id(p_entity);
+        const MeshInstanceComponent* m = registry.try_get<MeshInstanceComponent>(id);
+        if (m && m->is_static) return true;
+        const CollisionComponent* c = registry.try_get<CollisionComponent>(id);
+        return c && c->motion == PhysicsMotion::STATIC;
+    }
     Entity create();
     Entity create_persistent(Guid p_guid);
     void destroy(Entity p_entity);

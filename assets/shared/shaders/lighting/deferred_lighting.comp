@@ -178,7 +178,7 @@ void main() {
         const vec2 ndc = (vec2(p) + 0.5) * (2.0 / vec2(pc.width, pc.height)) - 1.0;
         const vec4 h = pc.camera.inv_view_proj * vec4(ndc, 1.0, 1.0);
         const vec3 dir = normalize(h.xyz / h.w - pc.camera.position.xyz);
-        const vec3 sky = sky_background(pc.direct_light, dir) * pc.camera.pre_exposure;
+        const vec3 sky = sky_radiance(pc.direct_light, dir) * pc.camera.pre_exposure;
         imageStore(u_storage_rgba16f[pc.out_slot], p, vec4(min(sky, vec3(HDR_MAX)), 1.0));
         return;
     }

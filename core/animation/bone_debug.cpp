@@ -50,8 +50,8 @@ uint32_t debug_instance_color(uint64_t p_seed)
 
 void debug_draw_entity_bones(DebugDraw& r_draw, const Scene& p_world, const Renderer& p_renderer, Entity p_entity)
 {
-    if (p_world.has<StaticTag>(p_entity)) return;
-    const MeshComponent* model_c = p_world.try_get<MeshComponent>(p_entity);
+    const MeshInstanceComponent* model_c = p_world.try_get<MeshInstanceComponent>(p_entity);
+    if (model_c && model_c->is_static) return;
     const PoseComponent* pose = p_world.try_get<PoseComponent>(p_entity);
     if (!model_c || !pose || pose->skin.empty()) return;
     uint32_t mesh_index, slot_base;

@@ -12,11 +12,11 @@ layout(local_size_x = 1) in;
 layout(set = 0, binding = 0) uniform utexture2D u_textures_uint[];
 layout(set = 0, binding = 0) uniform texture2D u_textures[];
 
-layout(buffer_reference, scalar) readonly buffer ClusterRefsBuffer { uint count; uint _pad; uvec2 data[]; };
+layout(buffer_reference, scalar) readonly buffer MeshletRefsBuffer { uint count; uint _pad; uvec2 data[]; };
 layout(buffer_reference, scalar) writeonly buffer PickResultBuffer { uint entity; float depth; };
 
 layout(push_constant) uniform Push {
-    ClusterRefsBuffer cluster_refs;
+    MeshletRefsBuffer meshlet_refs;
     InstanceBuffer instances;
     PickResultBuffer result;
     uint vis_index;
@@ -34,7 +34,7 @@ void main() {
     if (depth != 0.0) {
         uint v = texelFetch(u_textures_uint[nonuniformEXT(pc.vis_index)], coord, 0).x;
         if (!vis_is_terrain(v)) {
-            uvec2 ref = pc.cluster_refs.data[vis_cluster_ref(v)];
+            uvec2 ref = pc.meshlet_refs.data[vis_meshlet_ref(v)];
             entity = pc.instances.data[ref.x].entity_id;
         }
     }

@@ -8,26 +8,33 @@
 
 #include "common/material.glsl"
 
-struct Cluster {
+struct Meshlet {
     uint index_base;
     uint index_count;
     vec4 cull_sphere;
-    uint self_group;
-    uint parent_group;
+    uint lod;
+    uint vertex_offset;
 };
 
-struct ClusterGroup {
-    vec4 sphere;
+struct MeshLod {
+    uint meshlet_first;
+    uint meshlet_count;
+    uint page_first;
+    uint page_count;
     float error;
-    uint level;
+    uint tri_count;
+    uint flags;
+    uint vertex_count;
 };
+
+const uint LOD_FLAG_PROXY = 1u;
 
 struct Mesh {
-    uint cluster_base;
-    uint cluster_count;
+    uint meshlet_base;
+    uint meshlet_count;
     uint slot_count;
-    uint node_base;
-    uint node_count;
+    uint lod_base;
+    uint lod_count;
     uint page_base;
     uint page_count;
     uint flags;
@@ -39,21 +46,10 @@ struct Mesh {
 
 const uint SDF_NONE = 0xFFFFFFFFu;
 
-struct Node {
-    vec4 cull_sphere;
-    vec4 lod_sphere;
-    float max_parent_error;
-    uint first;
-    uint count;
-    uint page;
-};
-
-const uint NODE_INNER = 0xFFFFFFFFu;
-
-layout(buffer_reference, scalar) readonly buffer NodeBuffer { Node data[]; };
+layout(buffer_reference, scalar) readonly buffer MeshLodBuffer { MeshLod data[]; };
+layout(buffer_reference, scalar) readonly buffer PageMeshletsBuffer { uvec2 data[]; };
 layout(buffer_reference, scalar) readonly buffer PageResidentBuffer { uint data[]; };
 layout(buffer_reference, scalar) buffer PageStampBuffer { uint data[]; };
-layout(buffer_reference, scalar) readonly buffer GroupRefinedBuffer { uint data[]; };
 layout(buffer_reference, scalar) buffer StreamRequestBuffer { uint count; uint _pad; uvec2 data[]; };
 
 const uint MESH_FLAG_STREAMED = 1u;
@@ -64,9 +60,8 @@ const uint PAGE_PERMANENT = 2u;
 const uint STREAM_REQUEST_RESIDENT_BIT = 0x80000000u;
 layout(buffer_reference, scalar) readonly buffer TriSlotBuffer { uint data[]; };
 layout(buffer_reference, scalar) readonly buffer SlotTableBuffer { uint data[]; };
-layout(buffer_reference, scalar) readonly buffer ClusterBuffer { Cluster data[]; };
-layout(buffer_reference, scalar) readonly buffer ClusterGroupBuffer { ClusterGroup data[]; };
-struct ClusterStreams {
+layout(buffer_reference, scalar) readonly buffer MeshletBuffer { Meshlet data[]; };
+struct MeshletStreams {
     uint position;
     uint attrib;
     uint skin;
@@ -80,11 +75,11 @@ struct ClusterStreams {
 layout(buffer_reference, scalar) readonly buffer MeshBuffer { Mesh data[]; };
 layout(buffer_reference, scalar) readonly buffer UintBuffer { uint data[]; };
 layout(buffer_reference, scalar) buffer StreamBuffer { uint data[]; };
-layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer ClusterStreamsBuffer { ClusterStreams data[]; };
-layout(buffer_reference, scalar) readonly buffer ClusterBoundsBuffer { uvec3 data[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer MeshletStreamsBuffer { MeshletStreams data[]; };
+layout(buffer_reference, scalar) readonly buffer MeshletBoundsBuffer { uvec3 data[]; };
 
 const uint LOCAL_TRI_SLOT_OVERFLOW = 255u;
-const uint CLUSTER_SLOT_MIXED = 0xFFFFFFFFu;
+const uint MESHLET_SLOT_MIXED = 0xFFFFFFFFu;
 
 const uint SLOT_BIN_SHIFT = 29u;
 const uint SLOT_MATERIAL_MASK = (1u << SLOT_BIN_SHIFT) - 1u;
@@ -92,30 +87,29 @@ const uint SLOT_MATERIAL_MASK = (1u << SLOT_BIN_SHIFT) - 1u;
 layout(buffer_reference, scalar) readonly buffer GeometryBuffer {
     TriSlotBuffer tri_slots;
     SlotTableBuffer slot_table;
-    ClusterBuffer clusters;
-    ClusterGroupBuffer groups;
+    MeshletBuffer meshlets;
+    MeshLodBuffer lods;
     StreamBuffer skin;
     MeshBuffer meshes;
-    ClusterStreamsBuffer cluster_streams;
+    MeshletStreamsBuffer meshlet_streams;
     UintBuffer local_triangles;
     StreamBuffer positions;
     StreamBuffer attributes;
     MaterialBuffer materials;
-    UintBuffer cluster_slots;
-    ClusterBoundsBuffer cluster_bounds;
-    UintBuffer cluster_cones;
-    NodeBuffer nodes;
+    UintBuffer meshlet_slots;
+    MeshletBoundsBuffer meshlet_bounds;
+    UintBuffer meshlet_cones;
+    PageMeshletsBuffer page_meshlets;
     PageResidentBuffer page_resident;
     PageStampBuffer page_stamp;
-    GroupRefinedBuffer group_refined;
     StreamRequestBuffer stream_requests;
     uint stream_frame;
     uint stream_request_capacity;
     UintBuffer sdfs;
 };
 
-void cluster_box(GeometryBuffer p_geometry, Mesh p_mesh, uint p_cluster, out vec3 r_min, out vec3 r_extent) {
-    const uvec3 q = p_geometry.cluster_bounds.data[p_cluster];
+void meshlet_box(GeometryBuffer p_geometry, Mesh p_mesh, uint p_meshlet, out vec3 r_min, out vec3 r_extent) {
+    const uvec3 q = p_geometry.meshlet_bounds.data[p_meshlet];
     const vec3 lo = vec3(q.x & 0xFFFFu, q.x >> 16u, q.y & 0xFFFFu) / 65535.0;
     const vec3 hi = vec3(q.y >> 16u, q.z & 0xFFFFu, q.z >> 16u) / 65535.0;
     r_min = p_mesh.pos_min + lo * p_mesh.pos_extent;
@@ -169,15 +163,15 @@ uint window_bits(uvec3 p_window, uint p_offset, uint p_count) {
     return bitfieldExtract(v, 0, int(p_count));
 }
 
-ClusterStreams cluster_streams(GeometryBuffer p_geometry, uint p_cluster) {
-    return p_geometry.cluster_streams.data[p_cluster];
+MeshletStreams meshlet_streams(GeometryBuffer p_geometry, uint p_meshlet) {
+    return p_geometry.meshlet_streams.data[p_meshlet];
 }
 
-uint cluster_vertex_count(ClusterStreams p_streams) {
+uint meshlet_vertex_count(MeshletStreams p_streams) {
     return p_streams.pos_lo_z_count >> 16u;
 }
 
-vec3 stream_position_from(StreamBuffer p_positions, ClusterStreams p_streams, uint p_local, vec3 p_pos_min, vec3 p_pos_extent) {
+vec3 stream_position_from(StreamBuffer p_positions, MeshletStreams p_streams, uint p_local, vec3 p_pos_min, vec3 p_pos_extent) {
     const uint bx = p_streams.bits & 31u;
     const uint by = (p_streams.bits >> 5u) & 31u;
     const uint bz = (p_streams.bits >> 10u) & 31u;
@@ -189,18 +183,18 @@ vec3 stream_position_from(StreamBuffer p_positions, ClusterStreams p_streams, ui
     return p_pos_min + vec3(q) * STREAM_GRID_SCALE * p_pos_extent;
 }
 
-vec3 stream_position(GeometryBuffer p_geometry, ClusterStreams p_streams, uint p_local, vec3 p_pos_min, vec3 p_pos_extent) {
+vec3 stream_position(GeometryBuffer p_geometry, MeshletStreams p_streams, uint p_local, vec3 p_pos_min, vec3 p_pos_extent) {
     StreamBuffer b = p_geometry.positions;
     return stream_position_from(b, p_streams, p_local, p_pos_min, p_pos_extent);
 }
 
-uint stream_attribute_bit(ClusterStreams p_streams, uint p_local) {
+uint stream_attribute_bit(MeshletStreams p_streams, uint p_local) {
     const uint bu = (p_streams.bits >> 15u) & 31u;
     const uint bv = (p_streams.bits >> 20u) & 31u;
     return p_local * (2u * STREAM_NORMAL_BITS + bu + bv);
 }
 
-vec2 stream_normal_oct_from(StreamBuffer p_attributes, ClusterStreams p_streams, uint p_local) {
+vec2 stream_normal_oct_from(StreamBuffer p_attributes, MeshletStreams p_streams, uint p_local) {
     const uint bit = stream_attribute_bit(p_streams, p_local);
     const uint o = bit & 31u;
     const uint word = p_streams.attrib + (bit >> 5u);
@@ -211,12 +205,12 @@ vec2 stream_normal_oct_from(StreamBuffer p_attributes, ClusterStreams p_streams,
     return vec2(nx, ny) * STREAM_NORMAL_SCALE - 1.0;
 }
 
-vec2 stream_normal_oct(GeometryBuffer p_geometry, ClusterStreams p_streams, uint p_local) {
+vec2 stream_normal_oct(GeometryBuffer p_geometry, MeshletStreams p_streams, uint p_local) {
     StreamBuffer b = p_geometry.attributes;
     return stream_normal_oct_from(b, p_streams, p_local);
 }
 
-vec2 stream_uv(GeometryBuffer p_geometry, ClusterStreams p_streams, uint p_local, vec2 p_uv_min, vec2 p_uv_extent) {
+vec2 stream_uv(GeometryBuffer p_geometry, MeshletStreams p_streams, uint p_local, vec2 p_uv_min, vec2 p_uv_extent) {
     const uint bu = (p_streams.bits >> 15u) & 31u;
     const uint bv = (p_streams.bits >> 20u) & 31u;
     const uint bit = stream_attribute_bit(p_streams, p_local) + 2u * STREAM_NORMAL_BITS;
@@ -226,7 +220,7 @@ vec2 stream_uv(GeometryBuffer p_geometry, ClusterStreams p_streams, uint p_local
     return p_uv_min + vec2(q) * STREAM_GRID_SCALE * p_uv_extent;
 }
 
-void stream_skin_from(StreamBuffer p_skin, ClusterStreams p_streams, uint p_local, out uvec4 r_joints, out vec4 r_weights) {
+void stream_skin_from(StreamBuffer p_skin, MeshletStreams p_streams, uint p_local, out uvec4 r_joints, out vec4 r_weights) {
     const uint influences = p_streams.skin_format & 7u;
     const uint joint_bits = (p_streams.skin_format >> 3u) & 15u;
     const uint joint_lo = (p_streams.skin_format >> 8u) & 0xFFu;
@@ -250,7 +244,7 @@ void stream_skin_from(StreamBuffer p_skin, ClusterStreams p_streams, uint p_loca
     r_weights[influences - 1u] = float(rest) / 255.0;
 }
 
-void stream_skin(GeometryBuffer p_geometry, ClusterStreams p_streams, uint p_local, out uvec4 r_joints, out vec4 r_weights) {
+void stream_skin(GeometryBuffer p_geometry, MeshletStreams p_streams, uint p_local, out uvec4 r_joints, out vec4 r_weights) {
     StreamBuffer b = p_geometry.skin;
     stream_skin_from(b, p_streams, p_local, r_joints, r_weights);
 }

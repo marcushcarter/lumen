@@ -16,10 +16,12 @@ void serialize(Archive& a, TransformComponent& r_c)
     a.field("scale", r_c.scale);
 }
 
-void serialize(Archive& a, MeshComponent& r_c)
+void serialize(Archive& a, MeshInstanceComponent& r_c)
 {
     a.field("mesh", r_c.mesh);
     a.field("tint", r_c.tint);
+    a.field("static", r_c.is_static);
+    a.field("terrain_mesh", r_c.terrain_mesh);
 }
 
 void serialize(Archive& a, MovementComponent& r_c)

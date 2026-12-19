@@ -1438,10 +1438,10 @@ void LocomotionSystem::update(GameSession& r_session, float p_dt)
 
     _work.clear();
     std::vector<Entity> entities;
-    world.view<MeshComponent, CharacterComponent>(Exclude<DisabledTag>{}, [&](Entity p_entity, const MeshComponent&, const CharacterComponent&) { entities.push_back(p_entity); });
+    world.view<MeshInstanceComponent, CharacterComponent>(Exclude<DisabledTag>{}, [&](Entity p_entity, const MeshInstanceComponent&, const CharacterComponent&) { entities.push_back(p_entity); });
 
     for (Entity e : entities) {
-        const MeshComponent& mesh = *world.try_get<MeshComponent>(e);
+        const MeshInstanceComponent& mesh = *world.try_get<MeshInstanceComponent>(e);
         const CharacterComponent& character = *world.try_get<CharacterComponent>(e);
         const MeshRig* rig = renderer->geometry.rig(renderer->mesh_slots.mesh_index(mesh.mesh));
         if (!rig) continue;

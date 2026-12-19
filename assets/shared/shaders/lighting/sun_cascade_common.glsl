@@ -35,7 +35,7 @@ layout(buffer_reference, scalar) buffer SunCascadeListBuffer {
     SunCascadeDraw draws[4];
     SunCascadeSpillDraw spill_draws[4];
     uvec3 compact_dispatch;
-    uint cluster_count;
+    uint meshlet_count;
     uint capacity;
     uint tri_count[4];
     uint spill_count[4];

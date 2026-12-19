@@ -11,15 +11,15 @@
 
 layout(local_size_x = 64) in;
 
-layout(buffer_reference, scalar) readonly buffer ClusterRefsBuffer { uint count; uint _pad; uvec2 data[]; };
-layout(buffer_reference, scalar) readonly buffer VisibleClusterBuffer { uint count; uint data[]; };
+layout(buffer_reference, scalar) readonly buffer MeshletRefsBuffer { uint count; uint _pad; uvec2 data[]; };
+layout(buffer_reference, scalar) readonly buffer VisibleMeshletBuffer { uint count; uint data[]; };
 layout(buffer_reference, scalar) writeonly buffer HiZArgsBuffer { uvec3 build; };
 
 layout(push_constant) uniform Push {
     GeometryBuffer geometry;
     InstanceBuffer instances;
-    ClusterRefsBuffer cluster_refs;
-    VisibleClusterBuffer visible;
+    MeshletRefsBuffer meshlet_refs;
+    VisibleMeshletBuffer visible;
     CompactIndexBuffer indices;
     CompactPrimBuffer prims;
     CompactMaterialBuffer materials;
@@ -106,15 +106,15 @@ void main() {
         uint bin = BIN_MIXED;
         if (slot < visible_count) {
             const uint ref_idx = pc.visible.data[slot];
-            const uvec2 ref = pc.cluster_refs.data[ref_idx];
+            const uvec2 ref = pc.meshlet_refs.data[ref_idx];
             const uint slot_base = pc.instances.data[ref.x].slot_base;
-            const uint cluster_slot = pc.geometry.cluster_slots.data[ref.y];
-            n = pc.geometry.clusters.data[ref.y].index_count / 3u;
+            const uint meshlet_slot = pc.geometry.meshlet_slots.data[ref.y];
+            n = pc.geometry.meshlets.data[ref.y].index_count / 3u;
             s_ref[lid] = ref_idx;
-            s_first[lid] = pc.geometry.clusters.data[ref.y].index_base / 3u;
+            s_first[lid] = pc.geometry.meshlets.data[ref.y].index_base / 3u;
             s_slot_base[lid] = slot_base;
-            if (cluster_slot != CLUSTER_SLOT_MIXED) {
-                const uint entry = geometry_slot_entry(pc.geometry, slot_base, cluster_slot);
+            if (meshlet_slot != MESHLET_SLOT_MIXED) {
+                const uint entry = geometry_slot_entry(pc.geometry, slot_base, meshlet_slot);
                 bin = slot_bin(entry);
                 s_entry[lid] = entry;
                 s_bin_count[lid * RASTER_BIN_COUNT + bin] = n;
@@ -182,7 +182,7 @@ void main() {
                 if (spill_j != 0u) continue;
                 const uint out_first = pc.region_base[bin_j] + s_phase_base[bin_j] + s_base[bin_j] + s_bin_offset[j * RASTER_BIN_COUNT + bin_j];
                 const uint entry = s_entry[j];
-                for (uint t = lid; t < cnt; t += GROUP_SIZE) write_tri(out_first + t, vbase, pc.geometry.local_triangles.data[first + t], vis_encode_cluster(s_ref[j], t), bin_j, entry);
+                for (uint t = lid; t < cnt; t += GROUP_SIZE) write_tri(out_first + t, vbase, pc.geometry.local_triangles.data[first + t], vis_encode_meshlet(s_ref[j], t), bin_j, entry);
             } else {
                 const uint slot_base = s_slot_base[j];
                 for (uint t = lid; t < cnt; t += GROUP_SIZE) {
@@ -191,7 +191,7 @@ void main() {
                     const uint b = slot_bin(entry);
                     if (((spill_j >> b) & 1u) != 0u) continue;
                     const uint r = atomicAdd(s_cursor[j * RASTER_BIN_COUNT + b], 1u);
-                    write_tri(pc.region_base[b] + s_phase_base[b] + s_base[b] + s_bin_offset[j * RASTER_BIN_COUNT + b] + r, vbase, lt, vis_encode_cluster(s_ref[j], t), b, entry);
+                    write_tri(pc.region_base[b] + s_phase_base[b] + s_base[b] + s_bin_offset[j * RASTER_BIN_COUNT + b] + r, vbase, lt, vis_encode_meshlet(s_ref[j], t), b, entry);
                 }
             }
         }

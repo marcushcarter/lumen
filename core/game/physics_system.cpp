@@ -55,7 +55,7 @@ void PhysicsSystem::decompose(const mat4& p_world, vec3& r_position, quat& r_rot
 Guid PhysicsSystem::_model_mesh(const Scene& p_world, Entity p_entity) const
 {
     if (!renderer) return {};
-    const MeshComponent* model = p_world.try_get<MeshComponent>(p_entity);
+    const MeshInstanceComponent* model = p_world.try_get<MeshInstanceComponent>(p_entity);
     if (!model) return {};
     const uint32_t mesh_index = renderer->mesh_slots.mesh_index(model->mesh);
     return renderer->geometry.get(mesh_index) ? renderer->geometry.mesh_guids[mesh_index] : Guid{};
@@ -147,7 +147,9 @@ void PhysicsSystem::_sync(Scene& r_world, float p_dt)
     items.clear();
     const auto gather = [&](Entity p_entity, const TransformComponent&, const CollisionComponent& p_collision) { items.push_back({ p_entity, p_collision }); };
     if (full) r_world.view<TransformComponent, CollisionComponent>(Exclude<DisabledTag>{}, gather);
-    else r_world.view<TransformComponent, CollisionComponent>(Exclude<StaticTag, DisabledTag>{}, gather);
+    else r_world.view<TransformComponent, CollisionComponent>(Exclude<DisabledTag>{}, [&](Entity p_entity, const TransformComponent& p_xf, const CollisionComponent& p_collision) {
+        if (p_collision.motion != PhysicsMotion::STATIC) gather(p_entity, p_xf, p_collision);
+    });
 
     bool static_failed = false;
     if (full) _statics.clear();
@@ -155,7 +157,7 @@ void PhysicsSystem::_sync(Scene& r_world, float p_dt)
         const uint64_t k = key(item.entity);
         const mat4 matrix = r_world.world_matrix(item.entity);
         const uint64_t hash = settings_hash(item.collision, _model_mesh(r_world, item.entity));
-        if (full && r_world.has<StaticTag>(item.entity)) {
+        if (full && item.collision.motion == PhysicsMotion::STATIC) {
             StaticItem s{ item.entity, item.collision, matrix, hash };
             if (!_bounds(r_world, item.entity, item.collision, matrix, s.center, s.radius)) static_failed = true;
             _statics.push_back(s);
@@ -234,7 +236,7 @@ bool PhysicsSystem::_bounds(const Scene& p_world, Entity p_entity, const Collisi
         return true;
     }
     if (!renderer) return true;
-    const MeshComponent* model = p_world.try_get<MeshComponent>(p_entity);
+    const MeshInstanceComponent* model = p_world.try_get<MeshInstanceComponent>(p_entity);
     if (!model) return true;
     const Mesh* mesh = renderer->geometry.get(renderer->mesh_slots.mesh_index(model->mesh));
     if (!mesh) return false;

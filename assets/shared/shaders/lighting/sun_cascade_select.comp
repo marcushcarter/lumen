@@ -7,6 +7,7 @@
 #include "common/camera.glsl"
 #include "common/instances.glsl"
 #include "common/lod.glsl"
+#include "common/skinning.glsl"
 #include "common/compact_draw.glsl"
 #include "culling/cone_cull.glsl"
 #include "lighting/sun_cascade_common.glsl"
@@ -75,12 +76,12 @@ bool culled(mat4 p_vp, vec4 p_params, vec3 p_center, float p_radius, bool p_insi
     return (!p_inside && volume_test(p_center, p_radius) == VOLUME_OUTSIDE) || no_receivers(p_vp, p_params, p_center, p_radius);
 }
 
-bool sun_backfacing(Instance p_inst, mat4 p_model, uint p_cluster, vec3 p_dir) {
-    const uint cluster_slot = pc.geometry.cluster_slots.data[p_cluster];
-    if (cluster_slot == CLUSTER_SLOT_MIXED) return false;
-    if ((slot_bin(geometry_slot_entry(pc.geometry, p_inst.slot_base, cluster_slot)) & RASTER_BIN_MASKED) != 0u) return false;
-    ClusterCone cone;
-    if (!cluster_cone(pc.camera, pc.geometry, p_inst, p_model, p_cluster, cone)) return false;
+bool sun_backfacing(Instance p_inst, mat4 p_model, uint p_meshlet, vec3 p_dir) {
+    const uint meshlet_slot = pc.geometry.meshlet_slots.data[p_meshlet];
+    if (meshlet_slot == MESHLET_SLOT_MIXED) return false;
+    if ((slot_bin(geometry_slot_entry(pc.geometry, p_inst.slot_base, meshlet_slot)) & RASTER_BIN_MASKED) != 0u) return false;
+    MeshletCone cone;
+    if (!meshlet_cone(pc.camera, pc.geometry, p_inst, p_model, p_meshlet, cone)) return false;
     return dot(p_dir, cone.axis) >= cone.cutoff;
 }
 
@@ -90,17 +91,23 @@ void main() {
     const uvec2 item = pc.work.data[item_index];
     const Instance inst = pc.instances.data[item.x];
     const Mesh mesh = pc.geometry.meshes.data[inst.mesh_id];
-    const uint n = item.y + gl_LocalInvocationID.x;
-    if (n >= mesh.node_count) return;
-    const Node node = pc.geometry.nodes.data[mesh.node_base + n];
-    if (node.page == NODE_INNER) return;
-
+    if (mesh.lod_count == 0u) return;
     const mat4 model = pc.transforms.data[inst.transform_id].curr_mtx;
     const float scale = transform_max_scale(model);
     const float density = pc.density * scale;
-    const float error_px = node.max_parent_error * density;
-    const float threshold = (mesh.flags & MESH_FLAG_STREAMED) != 0u ? LOD_PREFETCH_PX : LOD_THRESHOLD_PX;
-    if (error_px <= threshold) return;
+    const uint want = lod_pick_density(pc.geometry, mesh, density, LOD_THRESHOLD_PX);
+    uint lod_index = lod_drawable(pc.geometry, mesh, want);
+    // Reuse the main view's skinned LOD where its vertices are ours (not a first-person view-split skin).
+    if (inst.skin_id != SKIN_NONE) {
+        const SkinInstance skin = pc.camera.skins.data[inst.skin_id];
+        SkinCacheBuffer skin_cache = pc.camera.skin_cache;
+        const uint skinned_lod = skin_view_split(skin) ? SKIN_SLOT_NONE : skin_cached_lod(skin_cache, skin);
+        if (skinned_lod != SKIN_SLOT_NONE) lod_index = skinned_lod;
+    }
+    const MeshLod lod = pc.geometry.lods.data[mesh.lod_base + lod_index];
+    const uint n = item.y + gl_LocalInvocationID.x;
+    if (n >= lod.page_count) return;
+    const float error_px = max(lod.error * density, LOD_THRESHOLD_PX);
 
     const mat4 vp = pc.light.cascade_view_proj[pc.cascade];
     const vec4 params = pc.light.cascade_params[pc.cascade];
@@ -108,14 +115,14 @@ void main() {
     const bool skinned = inst.skin_id != SKIN_NONE;
     bool inside = skinned;
     if (!skinned) {
-        const vec3 node_center = (model * vec4(node.cull_sphere.xyz, 1.0)).xyz;
-        const float node_radius = node.cull_sphere.w * scale;
-        const uint volume = volume_test(node_center, node_radius);
-        if (volume == VOLUME_OUTSIDE || no_receivers(vp, params, node_center, node_radius)) return;
+        const vec3 mesh_center = (model * vec4(mesh.bounds_sphere.xyz, 1.0)).xyz;
+        const float mesh_radius = mesh.bounds_sphere.w * scale;
+        const uint volume = volume_test(mesh_center, mesh_radius);
+        if (volume == VOLUME_OUTSIDE || no_receivers(vp, params, mesh_center, mesh_radius)) return;
         inside = volume == VOLUME_INSIDE;
     }
 
-    const uint page = mesh.page_base + node.page;
+    const uint page = mesh.page_base + lod.page_first + n;
     const uint residency = pc.geometry.page_resident.data[page];
     const uint frame = pc.geometry.stream_frame;
     if (residency != PAGE_PERMANENT && pc.geometry.page_stamp.data[page] != frame && atomicExchange(pc.geometry.page_stamp.data[page], frame) != frame) {
@@ -126,15 +133,14 @@ void main() {
         }
     }
     if (residency == PAGE_ABSENT) return;
-    if (error_px <= LOD_THRESHOLD_PX) return;
 
-    for (uint k = 0u; k < node.count; k++) {
-        const uint id = node.first + k;
-        const Cluster c = pc.geometry.clusters.data[id];
-        if (!lod_selected_density(pc.geometry, c, density)) continue;
+    const uvec2 page_meshlets = pc.geometry.page_meshlets.data[page];
+    for (uint k = 0u; k < page_meshlets.y; k++) {
+        const uint id = page_meshlets.x + k;
+        const Meshlet c = pc.geometry.meshlets.data[id];
         if (!skinned && culled(vp, params, (model * vec4(c.cull_sphere.xyz, 1.0)).xyz, c.cull_sphere.w * scale, inside)) continue;
         if (sun_backfacing(inst, model, id, dir)) continue;
-        const uint slot = atomicAdd(pc.list.cluster_count, 1u);
+        const uint slot = atomicAdd(pc.list.meshlet_count, 1u);
         if (slot < pc.list.capacity) pc.list.entries[slot] = uvec2(item.x, id);
     }
 }

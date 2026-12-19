@@ -19,6 +19,7 @@ layout(buffer_reference, scalar) readonly buffer CameraBuffer {
     vec4 jitter;
     SkinInstanceBuffer skins;
     JointBuffer joints;
+    SkinCacheBuffer skin_cache;
 };
 
 bool frustum_cull_sphere(CameraBuffer p_camera, vec3 p_center, float p_radius) {

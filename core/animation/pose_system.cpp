@@ -42,13 +42,15 @@ void PoseSystem::update(Scene& r_world, const Renderer& p_renderer)
     }
 
     std::vector<Entity> posed;
-    r_world.view<MeshComponent>(Exclude<StaticTag, PoseComponent, DisabledTag>{}, [&](Entity p_entity, const MeshComponent& p_model) {
+    r_world.view<MeshInstanceComponent>(Exclude<PoseComponent, DisabledTag>{}, [&](Entity p_entity, const MeshInstanceComponent& p_model) {
+        if (p_model.is_static) return;
         if (p_renderer.geometry.rig(p_renderer.mesh_slots.mesh_index(p_model.mesh))) posed.push_back(p_entity);
     });
     for (Entity e : posed) r_world.add<PoseComponent>(e);
 
     _work.clear();
-    r_world.view<MeshComponent, PoseComponent>(Exclude<StaticTag, DisabledTag>{}, [&](Entity, const MeshComponent& p_model, PoseComponent& r_pose) {
+    r_world.view<MeshInstanceComponent, PoseComponent>(Exclude<DisabledTag>{}, [&](Entity, const MeshInstanceComponent& p_model, PoseComponent& r_pose) {
+        if (p_model.is_static) return;
         const uint32_t mesh_index = p_renderer.mesh_slots.mesh_index(p_model.mesh);
         Work& w = _work.emplace_back();
         w.pose = &r_pose;

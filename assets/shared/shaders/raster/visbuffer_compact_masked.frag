@@ -8,12 +8,11 @@ layout(push_constant) uniform Push {
     GeometryBuffer geometry;
     InstanceBuffer instances;
     TransformBuffer transforms;
-    ClusterRefsBuffer cluster_refs;
-    VisibleClusterBuffer visible;
+    MeshletRefsBuffer meshlet_refs;
+    VisibleMeshletBuffer visible;
     CompactPrimBuffer prims;
     CompactDrawArgs args;
     CompactMaterialBuffer materials;
-    SkinCacheBuffer skin_cache;
     uint phase;
     uint bin;
     uint sampler_index;

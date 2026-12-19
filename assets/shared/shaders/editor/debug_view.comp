@@ -22,11 +22,11 @@ layout(set = 0, binding = 0) uniform utexture2D u_textures_uint[];
 layout(set = 0, binding = 0) uniform texture2D u_textures[];
 layout(set = 0, binding = 1, rgba16f) uniform image2D u_storage_rgba16f[];
 
-layout(buffer_reference, scalar) readonly buffer ClusterRefsBuffer { uint count; uint _pad; uvec2 data[]; };
+layout(buffer_reference, scalar) readonly buffer MeshletRefsBuffer { uint count; uint _pad; uvec2 data[]; };
 
 layout(push_constant) uniform Push {
     CameraBuffer camera;
-    ClusterRefsBuffer cluster_refs;
+    MeshletRefsBuffer meshlet_refs;
     InstanceBuffer instances;
     GeometryBuffer geometry;
     TransformBuffer transforms;
@@ -46,7 +46,7 @@ bool sample_vis(ivec2 coord, out uvec2 v, out uvec2 ref) {
     if (d == 0.0) return false;
     const uint raw = texelFetch(u_textures_uint[nonuniformEXT(pc.vis_index)], coord, 0).x;
     if (vis_is_empty(raw) || vis_is_terrain(raw)) return false;
-    ref = pc.cluster_refs.data[vis_cluster_ref(raw)];
+    ref = pc.meshlet_refs.data[vis_meshlet_ref(raw)];
     v = uvec2(raw, vis_triangle(raw));
     return true;
 }
@@ -119,7 +119,7 @@ void main() {
 
     if (pc.op == OP_COPY) {
         color = texelFetch(u_textures[nonuniformEXT(pc.src_index)], coord, 0).rgb;
-    } else if (pc.op == OP_CLUSTERS) {
+    } else if (pc.op == OP_MESHLETS) {
         uvec2 v, ref;
         color = texelFetch(u_textures[nonuniformEXT(pc.depth_index)], coord, 0).r != 0.0 ? OTHER_GEOMETRY : vec3(0);
         if (sample_vis(coord, v, ref)) color = hash_color(hash2(pc.instances.data[ref.x].mesh_id, ref.y));
@@ -133,30 +133,45 @@ void main() {
                     color = hash_color(hash2(hash2(tp.origin_x, tp.origin_z), (tp.packed & 0xFFu) * 256u + vis_triangle(raw)));
                 }
             } else {
-                const uvec2 ref = pc.cluster_refs.data[vis_cluster_ref(raw)];
+                const uvec2 ref = pc.meshlet_refs.data[vis_meshlet_ref(raw)];
                 color = hash_color(hash2(ref.y, vis_triangle(raw)));
             }
         }
-    } else if (pc.op == OP_CLUSTER_STREAMING) {
+    } else if (pc.op == OP_MESHLET_STREAMING) {
         uint raw;
         color = vec3(0);
         if (sample_raw(coord, raw)) {
             color = OTHER_GEOMETRY;
             if (!vis_is_terrain(raw)) {
-                const uvec2 ref = pc.cluster_refs.data[vis_cluster_ref(raw)];
+                const uvec2 ref = pc.meshlet_refs.data[vis_meshlet_ref(raw)];
                 const Instance inst = pc.instances.data[ref.x];
                 const Mesh mesh = pc.geometry.meshes.data[inst.mesh_id];
-                const Cluster c = pc.geometry.clusters.data[ref.y];
+                const Meshlet c = pc.geometry.meshlets.data[ref.y];
                 const float shade = 0.8 + 0.2 * float(hash2(inst.mesh_id, ref.y) & 255u) / 255.0;
                 if ((mesh.flags & MESH_FLAG_STREAMED) == 0u) {
                     color = srgb_to_linear(STREAM_STATIC) * shade;
                 } else {
                     const mat4 model = pc.transforms.data[inst.transform_id].curr_mtx;
-                    const float err = (inst.flags & INSTANCE_FLAG_PLAYER) != 0u ? 2.0 * LOD_THRESHOLD_PX : lod_self_error_px(pc.geometry, c, model, transform_max_scale(model), pc.camera.position.xyz, pc.px_per_unit);
-                    const bool starved = err > LOD_THRESHOLD_PX && !lod_group_refined(pc.geometry, c.self_group);
-                    const float t = clamp(log2(err / LOD_THRESHOLD_PX) / STREAM_STARVED_OCTAVES, 0.0, 1.0);
+                    const uint need = (inst.flags & INSTANCE_FLAG_PLAYER) != 0u ? c.lod : lod_pick(pc.geometry, mesh, model, transform_max_scale(model), pc.camera.position.xyz, pc.px_per_unit, 0.0, LOD_THRESHOLD_PX);
+                    const bool starved = c.lod > need;
+                    const float t = clamp(float(c.lod - min(need, c.lod)) / STREAM_STARVED_OCTAVES, 0.0, 1.0);
                     color = srgb_to_linear(starved ? mix(STREAM_WAIT, STREAM_STARVED, t) : STREAM_OK) * shade;
                 }
+            }
+        }
+    } else if (pc.op == OP_MESH_LOD) {
+        uint raw;
+        color = vec3(0);
+        if (sample_raw(coord, raw)) {
+            color = OTHER_GEOMETRY;
+            if (!vis_is_terrain(raw)) {
+                const uvec2 ref = pc.meshlet_refs.data[vis_meshlet_ref(raw)];
+                const Instance inst = pc.instances.data[ref.x];
+                const Mesh mesh = pc.geometry.meshes.data[inst.mesh_id];
+                const Meshlet c = pc.geometry.meshlets.data[ref.y];
+                const bool proxy = (pc.geometry.lods.data[mesh.lod_base + c.lod].flags & LOD_FLAG_PROXY) != 0u;
+                const float shade = 0.8 + 0.2 * float(hash2(inst.mesh_id, ref.y) & 255u) / 255.0;
+                color = (proxy ? vec3(1.0, 0.0, 1.0) : level_color(c.lod)) * shade;
             }
         }
     } else if (pc.op == OP_TERRAIN_STREAMING || pc.op == OP_TERRAIN_LOD) {

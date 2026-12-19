@@ -35,21 +35,21 @@ void PickFeature::_create_pick_pass()
     pick_pass.setup = [](RenderGraph::Builder& b) {
         b.read_image("G_Visibility", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         b.read_image("G_Depth", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Instances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.write_buffer("PickResult", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     pick_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto* vis = cl.graph->image("G_Visibility");
         auto* depth = cl.graph->image("G_Depth");
-        auto* refs = cl.graph->buffer("ClusterRefs");
+        auto* refs = cl.graph->buffer("MeshletRefs");
         auto* instances = cl.graph->buffer("Instances");
         auto* out = cl.graph->buffer("PickResult");
         if (!vis || !depth || !refs || !instances || !out) return;
         if (vis->extent.width == 0 || vis->extent.height == 0) return;
 
         struct Push {
-            VkDeviceAddress cluster_refs_addr;
+            VkDeviceAddress meshlet_refs_addr;
             VkDeviceAddress instances_addr;
             VkDeviceAddress result_addr;
             uint32_t vis_index;
@@ -57,7 +57,7 @@ void PickFeature::_create_pick_pass()
             uint32_t x;
             uint32_t y;
         } pc{};
-        pc.cluster_refs_addr = refs->device_address;
+        pc.meshlet_refs_addr = refs->device_address;
         pc.instances_addr = instances->device_address;
         pc.result_addr = out->device_address;
         pc.vis_index = vis->bindless_sampled;
@@ -124,7 +124,7 @@ void PickFeature::build(RenderGraph& g)
     }
 
     if (!pending) return;
-    if (!g.image_resource("G_Visibility") || !g.buffer_resource("ClusterRefs")) return;
+    if (!g.image_resource("G_Visibility") || !g.buffer_resource("MeshletRefs")) return;
     pending = false;
     pass_u = pending_u;
     pass_v = pending_v;

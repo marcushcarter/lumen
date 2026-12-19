@@ -15,25 +15,19 @@ namespace hh {
 
 using namespace glm;
 
-enum class MeshDagLevel : uint8_t { FLAT, CLUSTERED, CLUSTERED_DAG };
-
-const char* mesh_dag_level_name(MeshDagLevel p_level);
-MeshDagLevel mesh_dag_level_from_name(const std::string& p_name, MeshDagLevel p_fallback);
-
 enum class MeshFlags : uint32_t { NONE = 0, SKINNED = 1u << 0, WIDE_SLOTS = 1u << 1 };
 HH_ENUM_FLAGS(MeshFlags)
 
-static constexpr uint32_t CLUSTER_GROUP_NONE = 0xffffffffu;
-static constexpr uint32_t MESH_VERSION = 16;
+static constexpr uint32_t MESH_VERSION = 17;
+static constexpr uint32_t MESH_LOD_COUNT = 5;
+static constexpr uint32_t MESH_MAX_LODS = MESH_LOD_COUNT + 1;
+static constexpr uint32_t MESH_LOD_FLAG_PROXY = 1u << 0;
 
-static constexpr uint32_t MESH_CLUSTER_MAX_TRIS = 256;
-static constexpr uint32_t MESH_CLUSTER_MAX_VERTS = 256;
+static constexpr uint32_t MESH_MESHLET_MAX_TRIS = 256;
+static constexpr uint32_t MESH_MESHLET_MAX_VERTS = 256;
 static constexpr uint32_t MESH_LOCAL_SLOT_OVERFLOW = 255;
-static constexpr uint32_t MESH_CLUSTER_SLOT_MIXED = 0xFFFFFFFFu;
+static constexpr uint32_t MESH_MESHLET_SLOT_MIXED = 0xFFFFFFFFu;
 static constexpr uint32_t MESH_PAGE_BYTES = 64u * 1024;
-static constexpr uint32_t MESH_PART_MAX_CLUSTERS = 32;
-static constexpr uint32_t MESH_NODE_FANOUT = 16;
-static constexpr uint32_t MESH_NODE_INNER = 0xFFFFFFFFu;
 
 struct Vertex
 {
@@ -56,13 +50,13 @@ struct VertexAttributes
 
 static_assert(sizeof(VertexPosition) == 8 && sizeof(VertexAttributes) == 8, "vertex streams must stay 8 B (one aligned 64-bit GPU load)");
 
-struct ClusterVertex
+struct MeshletVertex
 {
     VertexPosition position;
     VertexAttributes attributes;
 };
 
-static_assert(sizeof(ClusterVertex) == 16, "ClusterVertex must match the GPU cluster vertex stride");
+static_assert(sizeof(MeshletVertex) == 16, "MeshletVertex must match the GPU meshlet vertex stride");
 
 static constexpr uint32_t MESH_MAX_JOINTS = 256;
 
@@ -72,20 +66,41 @@ struct SkinVertex
     u8vec4 weights;
 };
 
-struct Cluster
+struct Meshlet
 {
     uint32_t index_base;
     uint32_t index_count;
     vec4 cull_sphere;
-    uint32_t self_group;
-    uint32_t parent_group;
+    uint32_t lod;
+    uint32_t vertex_offset;
 };
 
-struct ClusterGroup
+struct MeshLod
 {
-    vec4 sphere;
+    uint32_t meshlet_first;
+    uint32_t meshlet_count;
+    uint32_t page_first;
+    uint32_t page_count;
     float error;
-    uint32_t level;
+    uint32_t tri_count;
+    uint32_t flags;
+    uint32_t vertex_count;
+};
+
+static_assert(sizeof(MeshLod) == 32, "MeshLod must match the GPU MeshLod layout");
+
+struct MeshData;
+struct MeshPage;
+struct MeshMeshlet;
+uint32_t mesh_lod_vertex_offset(const MeshData& p_data, const MeshPage& p_page, const MeshMeshlet& p_meshlet);
+std::vector<MeshLod> mesh_gpu_lods(const MeshData& p_data);
+
+struct MeshSourceLod
+{
+    uint32_t meshlet_first = 0;
+    uint32_t meshlet_count = 0;
+    float error = 0.0f;
+    uint32_t flags = 0;
 };
 
 struct MeshPayloadHeader
@@ -94,17 +109,14 @@ struct MeshPayloadHeader
     uint32_t slot_count;
     uint32_t source_vertex_count;
     uint32_t lod0_tri_count;
-    uint32_t cluster_count;
+    uint32_t meshlet_count;
     uint32_t tri_count;
     uint32_t vertex_count;
-    uint32_t group_count;
-    uint32_t node_count;
+    uint32_t lod_count;
     uint32_t page_count;
     uint32_t root_page_count;
-    uint32_t level_count;
     uint32_t section_count;
-    uint32_t group_child_page_count;
-    uint32_t _pad[2];
+    uint32_t _pad[5];
     vec3 pos_min, pos_extent;
     vec2 uv_min, uv_extent;
     vec4 bounds_sphere;
@@ -113,11 +125,11 @@ struct MeshPayloadHeader
 static_assert(sizeof(MeshPayloadHeader) == 120, "MeshPayloadHeader layout changed");
 static_assert(std::is_trivially_copyable_v<MeshPayloadHeader>, "must be blittable");
 
-struct MeshCluster
+struct MeshMeshlet
 {
     vec4 cull_sphere;
-    uint32_t self_group;
-    uint32_t parent_group;
+    uint32_t lod;
+    uint32_t _pad;
     uint32_t tri_offset;
     uint32_t vertex_offset;
     uint32_t tri_count;
@@ -126,14 +138,14 @@ struct MeshCluster
     uint32_t bounds[3];
 };
 
-static_assert(sizeof(MeshCluster) == 56, "MeshCluster layout changed");
+static_assert(sizeof(MeshMeshlet) == 56, "MeshMeshlet layout changed");
 
 struct MeshPage
 {
     uint64_t offset;
     uint32_t size;
-    uint32_t cluster_first;
-    uint32_t cluster_count;
+    uint32_t meshlet_first;
+    uint32_t meshlet_count;
     uint32_t tri_first;
     uint32_t tri_count;
     uint32_t vertex_first;
@@ -144,18 +156,6 @@ struct MeshPage
 };
 
 static_assert(sizeof(MeshPage) == 48, "MeshPage layout changed");
-
-struct MeshNode
-{
-    vec4 cull_sphere;
-    vec4 lod_sphere;
-    float max_parent_error;
-    uint32_t first;
-    uint32_t count;
-    uint32_t page;
-};
-
-static_assert(sizeof(MeshNode) == 48, "MeshNode layout changed");
 
 enum class MeshSectionType : uint32_t { RASTER_RESIDENT = 1, RASTER_PAGES = 2, COLLISION = 5, JOINT_BOXES = 6, SKELETON = 8, MATERIALS = 9, SDF = 11 };
 
@@ -223,8 +223,8 @@ struct MeshSource
     std::vector<SkinVertex> skin;
     std::vector<uint32_t> indices;
     std::vector<uint32_t> tri_slots;
-    std::vector<Cluster> clusters;
-    std::vector<ClusterGroup> groups;
+    std::vector<Meshlet> meshlets;
+    std::vector<MeshSourceLod> lods;
     uint32_t slot_count = 0;
     vec3 pos_min = vec3(0.0f), pos_extent = vec3(0.0f);
     vec2 uv_min = vec2(0.0f), uv_extent = vec2(0.0f);
@@ -237,14 +237,11 @@ struct MeshData
     MeshPayloadHeader header{};
     MeshRig rig;
     std::vector<MeshSection> sections;
-    std::vector<ClusterGroup> groups;
-    std::vector<MeshNode> nodes;
+    std::vector<MeshLod> lods;
     std::vector<MeshPage> pages;
-    std::vector<MeshCluster> clusters;
-    std::vector<uint32_t> group_child_first;
-    std::vector<uint32_t> group_child_pages;
+    std::vector<MeshMeshlet> meshlets;
     std::vector<uint32_t> local_tris;
-    std::vector<ClusterVertex> vertices;
+    std::vector<MeshletVertex> vertices;
     std::vector<SkinVertex> skin;
     std::vector<uint32_t> tri_slots;
     std::vector<uint8_t> skeleton;
@@ -260,7 +257,7 @@ struct MeshData
 struct MeshPageData
 {
     std::vector<uint32_t> tris;
-    std::vector<ClusterVertex> vertices;
+    std::vector<MeshletVertex> vertices;
     std::vector<SkinVertex> skin;
     std::vector<uint32_t> tri_slots;
 };
@@ -270,7 +267,7 @@ static constexpr uint32_t MESH_WEIGHT_BITS = 8;
 static constexpr uint32_t MESH_STREAM_PAD_WORDS = 2;
 static constexpr uint32_t MESH_CONE_NONE = 0x7F000000u;
 
-struct MeshClusterStreams
+struct MeshMeshletStreams
 {
     uint32_t position;
     uint32_t attribute;
@@ -282,14 +279,14 @@ struct MeshClusterStreams
     uint32_t skin_format;
 };
 
-static_assert(sizeof(MeshClusterStreams) == 32, "MeshClusterStreams must match the GPU ClusterStreams layout");
+static_assert(sizeof(MeshMeshletStreams) == 32, "MeshMeshletStreams must match the GPU MeshletStreams layout");
 
 struct MeshPackedPage
 {
     std::vector<uint32_t> positions;
     std::vector<uint32_t> attributes;
     std::vector<uint32_t> skin;
-    std::vector<MeshClusterStreams> clusters;
+    std::vector<MeshMeshletStreams> meshlets;
     std::vector<uint32_t> cones;
 };
 
@@ -299,9 +296,9 @@ struct MeshStats
     uint32_t vertices = 0;
     uint32_t triangles = 0;
     uint32_t slots = 0;
-    uint32_t clusters = 0;
-    uint64_t cluster_vertices = 0;
-    uint64_t cluster_triangles = 0;
+    uint32_t meshlets = 0;
+    uint64_t meshlet_vertices = 0;
+    uint64_t meshlet_triangles = 0;
     uint32_t lods = 0;
     uint32_t joints = 0;
     vec3 size = vec3(0.0f);

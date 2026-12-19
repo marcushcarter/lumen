@@ -38,6 +38,8 @@
 #include <core/base/error.h>
 #include <cstdio>
 #include <unordered_set>
+#include <cctype>
+#include <string_view>
 
 namespace hh {
 
@@ -53,8 +55,20 @@ static bool _material_excluded(const aiMaterial* p_mat)
     return p_mat->GetTextureCount(aiTextureType_OPACITY) > 0;
 }
 
+bool mesh_node_is_proxy(const char* p_name)
+{
+    std::string n = p_name ? p_name : "";
+    for (char& c : n) c = (char)std::tolower((unsigned char)c);
+    size_t end = n.size();
+    while (end > 0 && std::isdigit((unsigned char)n[end - 1])) end--;
+    if (end < n.size() && end > 0 && n[end - 1] == '.') n.resize(end - 1);
+    static constexpr std::string_view SUFFIX = "_proxy";
+    return n.size() >= SUFFIX.size() && std::string_view(n).substr(n.size() - SUFFIX.size()) == SUFFIX;
+}
+
 static void _gather(const aiScene* p_scene, const aiNode* p_node, const aiMatrix4x4& p_parent, const std::vector<bool>& p_excluded, std::vector<vec3>& r_positions, std::vector<uint32_t>& r_indices)
 {
+    if (mesh_node_is_proxy(p_node->mName.C_Str())) return;
     const aiMatrix4x4 world = p_parent * p_node->mTransformation;
     const bool mirrored = aiMatrix3x3(world).Determinant() < 0.0f;
 
@@ -179,11 +193,21 @@ static void _cull_islands(const std::vector<vec3>& p_positions, std::vector<uint
 
 static void _simplify(std::vector<vec3>& r_positions, std::vector<uint32_t>& r_indices, float p_error)
 {
-    if (p_error <= 0.0f || r_indices.empty()) return;
+    if (r_indices.empty()) return;
     std::vector<uint32_t> out(r_indices.size());
     float result_error = 0.0f;
-    const size_t count = meshopt_simplify(out.data(), r_indices.data(), r_indices.size(), &r_positions[0].x, r_positions.size(), sizeof(vec3), 0, p_error, meshopt_SimplifyErrorAbsolute, &result_error);
+    size_t count = r_indices.size();
+    if (p_error > 0.0f) count = meshopt_simplify(out.data(), r_indices.data(), r_indices.size(), &r_positions[0].x, r_positions.size(), sizeof(vec3), 0, p_error, meshopt_SimplifyErrorAbsolute, &result_error);
+    else out = r_indices;
     out.resize(count);
+    if (out.size() / 3 > CollisionCooker::MAX_MESH_TRIS) {
+        std::vector<uint32_t> capped(out.size());
+        const size_t n = meshopt_simplify(capped.data(), out.data(), out.size(), &r_positions[0].x, r_positions.size(), sizeof(vec3), (size_t)CollisionCooker::MAX_MESH_TRIS * 3, FLT_MAX, meshopt_SimplifyErrorAbsolute, &result_error);
+        if (n >= 3) {
+            capped.resize(n);
+            out = std::move(capped);
+        }
+    }
     r_indices = std::move(out);
     _drop_degenerate(r_positions, r_indices);
     _compact(r_positions, r_indices);
@@ -982,8 +1006,8 @@ struct GatheredMesh
     std::vector<SkinVertex> skin_vertices;
     std::vector<std::string> joints;
     std::vector<mat4> inverse_binds;
-    std::vector<Cluster> clusters;
-    std::vector<ClusterGroup> groups;
+    std::vector<Meshlet> meshlets;
+    std::vector<MeshSourceLod> lods;
     vec3 pos_min, pos_extent;
     vec2 uv_min, uv_extent;
     vec4 bounds_sphere;
@@ -1009,9 +1033,11 @@ static mat4 _to_glm(const aiMatrix4x4& m)
     return mat4(m.a1, m.b1, m.c1, m.d1, m.a2, m.b2, m.c2, m.d2, m.a3, m.b3, m.c3, m.d3, m.a4, m.b4, m.c4, m.d4);
 }
 
-void _gather_node(const aiScene* p_scene, const aiNode* p_node, const aiMatrix4x4& p_parent, const std::vector<uint32_t>& p_slot_of, std::vector<SrcVert>& r_verts, std::vector<uint32_t>& r_indices, std::vector<SkinVertex>& r_skin, std::vector<uint32_t>& r_vert_slots, GatheredMesh& r_src)
+void _gather_node(const aiScene* p_scene, const aiNode* p_node, const aiMatrix4x4& p_parent, const std::vector<uint32_t>& p_slot_of, std::vector<SrcVert>& r_verts, std::vector<uint32_t>& r_render, std::vector<SkinVertex>& r_skin, std::vector<uint32_t>& r_vert_slots, std::vector<uint32_t>& r_proxy, bool p_in_proxy, GatheredMesh& r_src)
 {
     const aiMatrix4x4 world = p_parent * p_node->mTransformation;
+    const bool in_proxy = p_in_proxy || mesh_node_is_proxy(p_node->mName.C_Str());
+    std::vector<uint32_t>& r_indices = in_proxy ? r_proxy : r_render;
 
     const aiMatrix3x3 lin(world);
     const float det = lin.Determinant();
@@ -1094,7 +1120,7 @@ void _gather_node(const aiScene* p_scene, const aiNode* p_node, const aiMatrix4x
     }
 
     for (uint32_t c = 0; c < p_node->mNumChildren; c++)
-        _gather_node(p_scene, p_node->mChildren[c], world, p_slot_of, r_verts, r_indices, r_skin, r_vert_slots, r_src);
+        _gather_node(p_scene, p_node->mChildren[c], world, p_slot_of, r_verts, r_render, r_skin, r_vert_slots, r_proxy, in_proxy, r_src);
 }
 
 static bool _near(const mat4& p_a, const mat4& p_b, float p_eps)
@@ -1129,14 +1155,14 @@ static void _fix_bind_space(const aiScene* p_scene, GatheredMesh& r_src)
     log_write("MeshCooker: bind pose was in a different space than the skeleton, rebased onto the rest pose.");
 }
 
-bool _gather_scene(const aiScene* p_scene, std::vector<SrcVert>& r_verts, std::vector<uint32_t>& r_indices, std::vector<SkinVertex>& r_skin, GatheredMesh& r_src)
+bool _gather_scene(const aiScene* p_scene, std::vector<SrcVert>& r_verts, std::vector<uint32_t>& r_indices, std::vector<SkinVertex>& r_skin, std::vector<uint32_t>& r_proxy, GatheredMesh& r_src)
 {
     const std::vector<uint32_t> slots = MeshCooker::material_slots(p_scene);
     std::vector<uint32_t> slot_of(p_scene->mNumMaterials, 0u);
     for (uint32_t s = 0; s < (uint32_t)slots.size(); ++s) slot_of[slots[s]] = s;
     r_src.slot_count = std::max(1u, (uint32_t)slots.size());
 
-    _gather_node(p_scene, p_scene->mRootNode, aiMatrix4x4(), slot_of, r_verts, r_indices, r_skin, r_src.vertex_slots, r_src);
+    _gather_node(p_scene, p_scene->mRootNode, aiMatrix4x4(), slot_of, r_verts, r_indices, r_skin, r_src.vertex_slots, r_proxy, false, r_src);
     if (r_src.joints.size() > MESH_MAX_JOINTS) {
         log_write("MeshCooker: %zu bones is over the limit of %u, importing without skinning.", r_src.joints.size(), MESH_MAX_JOINTS);
         r_skin.clear();
@@ -1183,19 +1209,19 @@ void _pack_vertices(std::vector<SrcVert>& r_verts, GatheredMesh& r_src)
     r_src.bounds_sphere = vec4((pmin + pmax) * 0.5f, length(pextent) * 0.5f);
 }
 
-std::pair<uint32_t, uint32_t> _build_meshlets(const std::vector<SrcVert>& p_verts, const std::vector<uint32_t>& p_idx, uint32_t p_self_group, const MeshCooker::CookSettings& p_settings, std::vector<uint32_t>& r_flat, GatheredMesh& r_src)
+std::pair<uint32_t, uint32_t> _build_meshlets(const std::vector<SrcVert>& p_verts, const std::vector<uint32_t>& p_idx, uint32_t p_lod, std::vector<uint32_t>& r_flat, GatheredMesh& r_src)
 {
     const float cone_weight = 0.0f;
-    const uint32_t max_tris = std::min(p_settings.max_tris, 256u);
+    const uint32_t max_tris = MeshCooker::MESHLET_TRIS;
 
-    const size_t max_meshlets = meshopt_buildMeshletsBound(p_idx.size(), p_settings.max_verts, max_tris);
+    const size_t max_meshlets = meshopt_buildMeshletsBound(p_idx.size(), MeshCooker::MESHLET_VERTS, max_tris);
     std::vector<meshopt_Meshlet> meshlets(max_meshlets);
-    std::vector<unsigned int> mv(max_meshlets * p_settings.max_verts);
+    std::vector<unsigned int> mv(max_meshlets * MeshCooker::MESHLET_VERTS);
     std::vector<unsigned char> mt(max_meshlets * max_tris * 3);
 
-    const size_t count = meshopt_buildMeshlets(meshlets.data(), mv.data(), mt.data(), p_idx.data(), p_idx.size(), &p_verts[0].p.x, p_verts.size(), sizeof(SrcVert), p_settings.max_verts, max_tris, cone_weight);
+    const size_t count = meshopt_buildMeshlets(meshlets.data(), mv.data(), mt.data(), p_idx.data(), p_idx.size(), &p_verts[0].p.x, p_verts.size(), sizeof(SrcVert), MeshCooker::MESHLET_VERTS, max_tris, cone_weight);
 
-    const uint32_t begin = (uint32_t)r_src.clusters.size();
+    const uint32_t begin = (uint32_t)r_src.meshlets.size();
     for (size_t mi = 0; mi < count; mi++) {
         const meshopt_Meshlet& ml = meshlets[mi];
         meshopt_optimizeMeshlet(&mv[ml.vertex_offset], &mt[ml.triangle_offset], ml.triangle_count, ml.vertex_count);
@@ -1209,9 +1235,9 @@ std::pair<uint32_t, uint32_t> _build_meshlets(const std::vector<SrcVert>& p_vert
         const uint32_t index_count = ml.triangle_count * 3u;
 
         const vec4 cull_sphere = vec4(b.center[0], b.center[1], b.center[2], b.radius);
-        r_src.clusters.push_back(Cluster{ index_base, index_count, cull_sphere, p_self_group, CLUSTER_GROUP_NONE });
+        r_src.meshlets.push_back(Meshlet{ index_base, index_count, cull_sphere, p_lod, 0u });
     }
-    return { begin, (uint32_t)r_src.clusters.size() };
+    return { begin, (uint32_t)r_src.meshlets.size() };
 }
 
 void _finalize(GatheredMesh& r_src)
@@ -1232,7 +1258,6 @@ void _finalize(GatheredMesh& r_src)
 
 static void _apply_import_transform(const MeshCooker::CookSettings& p_settings, std::vector<SrcVert>& r_verts, std::vector<SkinVertex>& r_skin, GatheredMesh& r_src)
 {
-    if (!p_settings.load_skeleton) r_skin.clear();
     if (r_skin.empty()) {
         r_src.joints.clear();
         r_src.inverse_binds.clear();
@@ -1252,162 +1277,84 @@ static void _apply_import_transform(const MeshCooker::CookSettings& p_settings, 
     }
 }
 
-bool _load_single_cluster(const aiScene* p_scene, const MeshCooker::CookSettings& p_settings, const ImportStep& p_step, GatheredMesh& r_src)
-{
-    std::vector<SrcVert> verts; std::vector<uint32_t> indices; std::vector<SkinVertex> skin;
-    if (!_gather_scene(p_scene, verts, indices, skin, r_src)) return false;
-
-    _apply_import_transform(p_settings, verts, skin, r_src);
-
-    _pack_vertices(verts, r_src);
-    p_step.report(MeshCooker::GATHER_SHARE);
-    r_src.indices = std::move(indices);
-    if (!skin.empty()) r_src.skin_vertices = std::move(skin);
-
-    const vec4 sphere = r_src.bounds_sphere;
-    r_src.clusters.push_back(Cluster{ 0u, (uint32_t)r_src.indices.size(), sphere, CLUSTER_GROUP_NONE, CLUSTER_GROUP_NONE });
-
-    _finalize(r_src);
-    return true;
-}
-
-bool _load_clustered(const aiScene* p_scene, const MeshCooker::CookSettings& p_settings, const ImportStep& p_step, GatheredMesh& r_src)
-{
-    std::vector<SrcVert> verts; std::vector<uint32_t> indices; std::vector<SkinVertex> skin;
-    if (!_gather_scene(p_scene, verts, indices, skin, r_src)) return false;
-
-    _apply_import_transform(p_settings, verts, skin, r_src);
-
-    _pack_vertices(verts, r_src);
-    p_step.report(MeshCooker::GATHER_SHARE);
-    if (!skin.empty()) r_src.skin_vertices = std::move(skin);
-
-    meshopt_optimizeVertexCache(indices.data(), indices.data(), indices.size(), verts.size());
-
-    std::vector<uint32_t> flat;
-    flat.reserve(indices.size());
-    const std::pair<uint32_t, uint32_t> built = _build_meshlets(verts, indices, CLUSTER_GROUP_NONE, p_settings, flat, r_src);
-    if (built.first == built.second) return false;
-
-    r_src.indices = std::move(flat);
-    _finalize(r_src);
-    return true;
-}
-
-static constexpr float DAG_LEVEL0_SHARE = 0.15f;
+static constexpr float LOD_RATIOS[MESH_LOD_COUNT] = { 1.0f, 0.5f, 0.25f, 0.125f, 0.0625f };
+static constexpr float LOD_STALL_RATIO = 1.5f;
+static constexpr float PROXY_ERROR_SCALE = 4.0f;
+static constexpr float PROXY_MIN_ERROR_RADIUS = 0.01f;
+static constexpr uint32_t LOD_MIN_TRIS = 16;
 static constexpr float SIMPLIFY_NORMAL_WEIGHT = 0.5f;
 static constexpr float SIMPLIFY_UV_WEIGHT = 0.25f;
 static constexpr float SIMPLIFY_ATTRIBUTE_WEIGHTS[] = { SIMPLIFY_NORMAL_WEIGHT, SIMPLIFY_NORMAL_WEIGHT, SIMPLIFY_NORMAL_WEIGHT, SIMPLIFY_UV_WEIGHT, SIMPLIFY_UV_WEIGHT };
 static constexpr size_t SIMPLIFY_ATTRIBUTE_COUNT = std::size(SIMPLIFY_ATTRIBUTE_WEIGHTS);
 static_assert(offsetof(SrcVert, uv) == offsetof(SrcVert, n) + sizeof(vec3), "normal and uv must be contiguous floats");
 
-bool _load_clustered_dag(const aiScene* p_scene, const MeshCooker::CookSettings& p_settings, const ImportStep& p_step, GatheredMesh& r_src)
+static float _simplify_lod(const std::vector<SrcVert>& p_verts, const std::vector<uint32_t>& p_lod0, float p_ratio, float p_scale, std::vector<uint32_t>& r_out)
 {
-    std::vector<SrcVert> verts; std::vector<uint32_t> indices; std::vector<SkinVertex> skin;
-    if (!_gather_scene(p_scene, verts, indices, skin, r_src)) return false;
+    const size_t target = std::min(std::max<size_t>((size_t)((double)(p_lod0.size() / 3) * p_ratio), LOD_MIN_TRIS) * 3, p_lod0.size());
+    r_out.resize(p_lod0.size());
+    float error = 0.0f;
+    size_t n = meshopt_simplifyWithAttributes(r_out.data(), p_lod0.data(), p_lod0.size(), &p_verts[0].p.x, p_verts.size(), sizeof(SrcVert), &p_verts[0].n.x, sizeof(SrcVert),
+        SIMPLIFY_ATTRIBUTE_WEIGHTS, SIMPLIFY_ATTRIBUTE_COUNT, nullptr, target, FLT_MAX, meshopt_SimplifyLockBorder | meshopt_SimplifyErrorAbsolute, &error);
+    if ((float)n > (float)target * LOD_STALL_RATIO) {
+        float sloppy = 0.0f;
+        n = meshopt_simplifySloppy(r_out.data(), p_lod0.data(), p_lod0.size(), &p_verts[0].p.x, p_verts.size(), sizeof(SrcVert), nullptr, target, FLT_MAX, &sloppy);
+        error = std::max(error, sloppy * p_scale);
+    }
+    r_out.resize(n);
+    if (n > 0) meshopt_optimizeVertexCache(r_out.data(), r_out.data(), r_out.size(), p_verts.size());
+    return error;
+}
+
+static void _add_lod(const std::vector<SrcVert>& p_verts, const std::vector<uint32_t>& p_idx, float p_error, uint32_t p_flags, std::vector<uint32_t>& r_flat, GatheredMesh& r_src)
+{
+    const uint32_t lod = (uint32_t)r_src.lods.size();
+    const std::pair<uint32_t, uint32_t> built = _build_meshlets(p_verts, p_idx, lod, r_flat, r_src);
+    if (built.first == built.second) return;
+    r_src.lods.push_back(MeshSourceLod{ built.first, built.second - built.first, p_error, p_flags });
+}
+
+bool _load_lods(const aiScene* p_scene, const MeshCooker::CookSettings& p_settings, const ImportStep& p_step, GatheredMesh& r_src)
+{
+    std::vector<SrcVert> verts; std::vector<uint32_t> indices; std::vector<SkinVertex> skin; std::vector<uint32_t> proxy;
+    if (!_gather_scene(p_scene, verts, indices, skin, proxy, r_src)) return false;
 
     _apply_import_transform(p_settings, verts, skin, r_src);
-
     _pack_vertices(verts, r_src);
     p_step.report(MeshCooker::GATHER_SHARE);
-    if (!skin.empty()) r_src.skin_vertices = std::move(skin);
+    if (!skin.empty()) {
+        r_src.skin_vertices = std::move(skin);
+        if (!proxy.empty()) log_write("MeshCooker: skinned meshes don't use a proxy, ignoring the *_proxy objects.");
+        proxy.clear();
+    }
 
     meshopt_optimizeVertexCache(indices.data(), indices.data(), indices.size(), verts.size());
-
-    std::vector<uint32_t> remap(verts.size());
-    meshopt_generatePositionRemap(remap.data(), &verts[0].p.x, verts.size(), sizeof(SrcVert));
+    const float scale = meshopt_simplifyScale(&verts[0].p.x, verts.size(), sizeof(SrcVert));
+    const ImportStep lod_step = p_step.sub(MeshCooker::GATHER_SHARE, MeshCooker::BUILD_END);
 
     std::vector<uint32_t> flat;
     flat.reserve(indices.size() * 2);
+    _add_lod(verts, indices, 0.0f, 0u, flat, r_src);
+    if (r_src.lods.empty()) return false;
 
-    std::pair<uint32_t, uint32_t> lvl0 = _build_meshlets(verts, indices, CLUSTER_GROUP_NONE, p_settings, flat, r_src);
-    std::vector<uint32_t> cur;
-    for (uint32_t c = lvl0.first; c < lvl0.second; c++) cur.push_back(c);
+    float last_error = 0.0f;
+    size_t last_count = indices.size();
+    std::vector<uint32_t> simplified;
+    for (uint32_t l = 1; l < MESH_LOD_COUNT; l++) {
+        if (p_step.cancelled()) return false;
+        lod_step.report((float)l / (float)MESH_LOD_COUNT);
+        float error = _simplify_lod(verts, indices, LOD_RATIOS[l], scale, simplified);
+        if (simplified.size() < 3 || (float)simplified.size() > (float)last_count * 0.9f) break;
+        error = std::max(error, last_error);
+        _add_lod(verts, simplified, error, 0u, flat, r_src);
+        last_error = error;
+        last_count = simplified.size();
+    }
 
-    const ImportStep dag_step = p_step.sub(MeshCooker::GATHER_SHARE, MeshCooker::BUILD_END);
-    const float lod0_clusters = (float)std::max<size_t>(cur.size(), 1);
-    dag_step.report(DAG_LEVEL0_SHARE);
-
-    for (uint32_t L = 1; L < p_settings.max_levels && cur.size() > 1; L++) {
-        const size_t cluster_count = cur.size();
-
-        std::vector<uint32_t> part_idx;
-        std::vector<uint32_t> part_counts(cluster_count);
-        for (size_t i = 0; i < cluster_count; i++) {
-            const Cluster& cl = r_src.clusters[cur[i]];
-            part_counts[i] = cl.index_count;
-            part_idx.insert(part_idx.end(), flat.begin() + cl.index_base, flat.begin() + cl.index_base + cl.index_count);
-        }
-
-        std::vector<uint32_t> part(cluster_count);
-        const size_t group_count = meshopt_partitionClusters(part.data(), part_idx.data(), part_idx.size(), part_counts.data(), cluster_count, &verts[0].p.x, verts.size(), sizeof(SrcVert), p_settings.group_size);
-        if (group_count == 0) break;
-
-        std::vector<int> owner(verts.size(), -1);
-        std::vector<unsigned char> lock(verts.size(), 0);
-        for (size_t i = 0; i < cluster_count; i++) {
-            const Cluster& cl = r_src.clusters[cur[i]];
-            const int g = (int)part[i];
-            for (uint32_t k = 0; k < cl.index_count; k++) {
-                const uint32_t v = remap[flat[cl.index_base + k]];
-                if (owner[v] == -1) owner[v] = g;
-                else if (owner[v] != g) lock[v] = 1;
-            }
-        }
-        for (size_t v = 0; v < verts.size(); v++) lock[v] = lock[remap[v]];
-
-        std::vector<uint32_t> next;
-        bool any_progress = false;
-
-        const float level_from = 1.0f - (float)cluster_count / lod0_clusters;
-        const float level_to = 1.0f - (float)cluster_count * 0.5f / lod0_clusters;
-        for (size_t g = 0; g < group_count; g++) {
-            if (p_step.cancelled()) return false;
-            dag_step.report(DAG_LEVEL0_SHARE + (1.0f - DAG_LEVEL0_SHARE) * (level_from + (level_to - level_from) * (float)g / (float)group_count));
-            std::vector<uint32_t> members;
-            std::vector<uint32_t> gidx;
-            std::vector<vec4> child_spheres;
-            float child_err = 0.0f;
-
-            for (size_t i = 0; i < cluster_count; i++) {
-                if (part[i] != g) continue;
-                const uint32_t ci = cur[i];
-                const Cluster& cl = r_src.clusters[ci];
-                members.push_back(ci);
-                gidx.insert(gidx.end(), flat.begin() + cl.index_base, flat.begin() + cl.index_base + cl.index_count);
-                const vec4 ss = (cl.self_group == CLUSTER_GROUP_NONE) ? cl.cull_sphere : r_src.groups[cl.self_group].sphere;
-                const float se = (cl.self_group == CLUSTER_GROUP_NONE) ? 0.0f : r_src.groups[cl.self_group].error;
-                child_spheres.push_back(ss);
-                child_err = glm::max(child_err, se);
-            }
-            if (members.empty()) continue;
-
-            const size_t target = ((gidx.size() / 3) / 2) * 3;
-            std::vector<uint32_t> simp(gidx.size());
-            float simp_err = 0.0f;
-            size_t n = 0;
-            if (target >= 3)
-                n = meshopt_simplifyWithAttributes(simp.data(), gidx.data(), gidx.size(), &verts[0].p.x, verts.size(), sizeof(SrcVert), &verts[0].n.x, sizeof(SrcVert), SIMPLIFY_ATTRIBUTE_WEIGHTS, SIMPLIFY_ATTRIBUTE_COUNT, lock.data(), target, FLT_MAX, meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute, &simp_err);
-
-            if (n < 3 || n >= gidx.size()) {
-                for (uint32_t ci : members) next.push_back(ci);
-                continue;
-            }
-            simp.resize(n);
-
-            const meshopt_Bounds gb = meshopt_computeSphereBounds(&child_spheres[0].x, child_spheres.size(), sizeof(vec4), &child_spheres[0].w, sizeof(vec4));
-            const uint32_t gid = (uint32_t)r_src.groups.size();
-            r_src.groups.push_back(ClusterGroup{ vec4(gb.center[0], gb.center[1], gb.center[2], gb.radius), child_err + simp_err, L });
-
-            for (uint32_t ci : members) r_src.clusters[ci].parent_group = gid;
-
-            std::pair<uint32_t, uint32_t> ng = _build_meshlets(verts, simp, gid, p_settings, flat, r_src);
-            for (uint32_t c = ng.first; c < ng.second; c++) next.push_back(c);
-            any_progress = true;
-        }
-
-        if (!any_progress) break;
-        cur = std::move(next);
+    if (!proxy.empty()) {
+        meshopt_optimizeVertexCache(proxy.data(), proxy.data(), proxy.size(), verts.size());
+        const float proxy_error = std::max(last_error * PROXY_ERROR_SCALE, r_src.bounds_sphere.w * PROXY_MIN_ERROR_RADIUS);
+        _add_lod(verts, proxy, proxy_error, MESH_LOD_FLAG_PROXY, flat, r_src);
+        log_write("MeshCooker: using %zu proxy triangles past LOD%u.", proxy.size() / 3, MESH_LOD_COUNT - 1);
     }
 
     r_src.indices = std::move(flat);
@@ -1463,14 +1410,8 @@ bool MeshCooker::load_settings(const std::filesystem::path& p_lmesh, CookSetting
     r_settings.translation = _read_vec3(rec["translation"], r_settings.translation);
     r_settings.rotation = _read_vec3(rec["rotation"], r_settings.rotation);
     r_settings.scale = (float)rec["scale"].value_or((double)r_settings.scale);
-    r_settings.load_skeleton = rec["load_skeleton"].value_or(r_settings.load_skeleton);
     r_settings.generate_materials = rec["generate_materials"].value_or(r_settings.generate_materials);
     if (const toml::table* import = rec.as_table()) collision_settings_read(*import, r_settings.collision);
-    r_settings.dag_level = mesh_dag_level_from_name(rec["dag_level"].value_or(std::string()), r_settings.dag_level);
-    r_settings.max_verts = (uint32_t)rec["max_verts"].value_or((int64_t)r_settings.max_verts);
-    r_settings.max_tris = (uint32_t)rec["max_tris"].value_or((int64_t)r_settings.max_tris);
-    r_settings.group_size = (uint32_t)rec["group_size"].value_or((int64_t)r_settings.group_size);
-    r_settings.max_levels = (uint32_t)rec["max_levels"].value_or((int64_t)r_settings.max_levels);
     return true;
 }
 
@@ -1486,12 +1427,7 @@ Error MeshCooker::cook_scene(const Job& p_job, const aiScene* p_scene)
     }
 
     GatheredMesh src;
-    bool ok = false;
-    switch (p_job.settings.dag_level) {
-        case MeshDagLevel::FLAT: ok = _load_single_cluster(scene, p_job.settings, step, src); break;
-        case MeshDagLevel::CLUSTERED: ok = _load_clustered(scene, p_job.settings, step, src); break;
-        case MeshDagLevel::CLUSTERED_DAG: ok = _load_clustered_dag(scene, p_job.settings, step, src); break;
-    }
+    const bool ok = _load_lods(scene, p_job.settings, step, src);
     if (step.cancelled()) return CANCELED;
     if (!ok) { log_write("MeshCooker: %s produced no geometry", p_job.source.string().c_str()); return FAILED; }
 
@@ -1508,8 +1444,8 @@ Error MeshCooker::cook_scene(const Job& p_job, const aiScene* p_scene)
             if (i < src.vertex_slots.size()) slots[i] = src.vertex_slots[i];
         }
         std::vector<uint32_t> indices;
-        for (const Cluster& c : src.clusters) {
-            if (c.self_group != CLUSTER_GROUP_NONE) continue;
+        for (const Meshlet& c : src.meshlets) {
+            if (c.lod != 0) continue;
             indices.insert(indices.end(), src.indices.begin() + c.index_base, src.indices.begin() + c.index_base + c.index_count);
         }
         SdfCooker::Stats stats;
@@ -1530,8 +1466,8 @@ Error MeshCooker::cook_scene(const Job& p_job, const aiScene* p_scene)
     out.skin = std::move(src.skin_vertices);
     out.indices = std::move(src.indices);
     out.tri_slots = std::move(src.tri_slots);
-    out.clusters = std::move(src.clusters);
-    out.groups = std::move(src.groups);
+    out.meshlets = std::move(src.meshlets);
+    out.lods = std::move(src.lods);
     out.slot_count = src.slot_count;
     out.pos_min = src.pos_min;
     out.pos_extent = src.pos_extent;
@@ -1574,13 +1510,7 @@ Error MeshCooker::cook_scene(const Job& p_job, const aiScene* p_scene)
             { "translation", toml::array{ p_job.settings.translation.x, p_job.settings.translation.y, p_job.settings.translation.z } },
             { "rotation", toml::array{ p_job.settings.rotation.x, p_job.settings.rotation.y, p_job.settings.rotation.z } },
             { "scale", static_cast<double>(p_job.settings.scale) },
-            { "load_skeleton", p_job.settings.load_skeleton },
-            { "generate_materials", p_job.settings.generate_materials },
-            { "dag_level", mesh_dag_level_name(p_job.settings.dag_level) },
-            { "max_verts", static_cast<int64_t>(p_job.settings.max_verts) },
-            { "max_tris", static_cast<int64_t>(p_job.settings.max_tris) },
-            { "group_size", static_cast<int64_t>(p_job.settings.group_size) },
-            { "max_levels", static_cast<int64_t>(p_job.settings.max_levels) } }},
+            { "generate_materials", p_job.settings.generate_materials } }},
         { std::string(asset_type_section(AssetType::MESH)), toml::table{
             { "skinned", skinned } }},
     };

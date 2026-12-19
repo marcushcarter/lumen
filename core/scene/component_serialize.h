@@ -7,7 +7,7 @@ namespace hh {
 
 void serialize(Archive& a, NameComponent& r_c);
 void serialize(Archive& a, TransformComponent& r_c);
-void serialize(Archive& a, MeshComponent& r_c);
+void serialize(Archive& a, MeshInstanceComponent& r_c);
 void serialize(Archive& a, CollisionComponent& r_c);
 void serialize(Archive& a, MovementComponent& r_c);
 void serialize(Archive& a, CameraComponent& r_c);

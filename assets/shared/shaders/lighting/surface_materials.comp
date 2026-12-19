@@ -31,20 +31,9 @@ void main() {
     if (i >= pc.count) return;
     const Material m = pc.geometry.materials.data[i];
     vec3 base = srgb_to_linear(unpackUnorm4x8(m.color).rgb);
-    float roughness = material_roughness(m);
-    float metallic = material_metallic(m);
+    const float roughness = 0.5;
+    const float metallic = 0.0;
     vec3 emissive = vec3(0.0);
-    if (material_has(m, MATERIAL_FLAG_EMISSIVE)) emissive = srgb_to_linear(unpackUnorm4x8(m.emissive_color).rgb) * m.emissive_intensity;
-    if (material_has(m, MATERIAL_FLAG_UV)) {
-        if (m.base_tex != TEXTURE_NONE) base *= average(m.base_tex).rgb;
-        if (m.roughness_tex != TEXTURE_NONE) roughness *= average(m.roughness_tex)[material_roughness_channel(m)];
-        if (m.metallic_tex != TEXTURE_NONE) metallic *= average(m.metallic_tex)[material_metallic_channel(m)];
-        if (m.emissive_tex != TEXTURE_NONE) emissive *= average(m.emissive_tex).rgb;
-    }
-    if (material_model(m) == MODEL_UNLIT) {
-        emissive += base;
-        base = vec3(0.0);
-    }
     emissive = min(emissive, vec3(HALF_MAX));
     pc.out_materials.data[i] = uvec4(packHalf2x16(base.rg), packHalf2x16(vec2(base.b, roughness)), packHalf2x16(emissive.rg), packHalf2x16(vec2(emissive.b, metallic)));
 }

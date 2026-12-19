@@ -42,7 +42,7 @@ static void _draw_triangles(DebugDraw& r_draw, const mat4& p_transform, const Co
 static const CollisionMeshCache::Entry* _model_collision(const Scene& p_scene, Entity p_entity, const EntityDebugSource& p_source)
 {
     if (!p_source.meshes || !p_source.project) return nullptr;
-    const MeshComponent* m = p_scene.try_get<MeshComponent>(p_entity);
+    const MeshInstanceComponent* m = p_scene.try_get<MeshInstanceComponent>(p_entity);
     const uint32_t mesh_index = m ? p_source.renderer.mesh_slots.mesh_index(m->mesh) : UINT32_MAX;
     if (!p_source.renderer.geometry.get(mesh_index)) return nullptr;
     const Guid mesh = p_source.renderer.geometry.mesh_guids[mesh_index];

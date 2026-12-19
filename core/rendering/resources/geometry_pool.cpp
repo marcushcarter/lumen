@@ -33,21 +33,20 @@ Error GeometryPool::initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_fra
     frame_count = p_frame_count ? p_frame_count : 1;
 
     _arena_setup(ArenaKind::TRI_SLOTS, sizeof(uint32_t), 1u << 20, MAX_TRIS, 0, "geo_tri_slots");
-    _arena_setup(ArenaKind::CLUSTERS, sizeof(Cluster), 64u << 10, MAX_CLUSTERS, 0, "geo_clusters");
-    _arena_setup(ArenaKind::GROUPS, sizeof(ClusterGroup), 16u << 10, MAX_GROUPS, 0, "geo_groups");
+    _arena_setup(ArenaKind::MESHLETS, sizeof(Meshlet), 64u << 10, MAX_MESHLETS, 0, "geo_meshlets");
+    _arena_setup(ArenaKind::LODS, sizeof(MeshLod), 4u << 10, MAX_LODS, 0, "geo_lods");
     _arena_setup(ArenaKind::SKIN, sizeof(uint32_t), 64u << 10, MAX_SKIN_WORDS, 0, "geo_skin");
     _arena_setup(ArenaKind::MESHES, sizeof(Mesh), 1u << 10, MAX_MESHES, 0, "geo_meshes");
-    _arena_setup(ArenaKind::CLUSTER_STREAMS, sizeof(MeshClusterStreams), 64u << 10, MAX_CLUSTERS, 0, "geo_cluster_streams");
+    _arena_setup(ArenaKind::MESHLET_STREAMS, sizeof(MeshMeshletStreams), 64u << 10, MAX_MESHLETS, 0, "geo_meshlet_streams");
     _arena_setup(ArenaKind::LOCAL_TRIANGLES, sizeof(uint32_t), 1u << 20, MAX_TRIS, 0, "geo_local_triangles");
     _arena_setup(ArenaKind::POSITIONS, sizeof(uint32_t), 1u << 20, MAX_POSITION_WORDS, 0, "geo_positions");
     _arena_setup(ArenaKind::ATTRIBUTES, sizeof(uint32_t), 1u << 20, MAX_ATTRIBUTE_WORDS, 0, "geo_attributes");
-    _arena_setup(ArenaKind::CLUSTER_SLOTS, sizeof(uint32_t), 64u << 10, MAX_CLUSTERS, 0, "geo_cluster_slots");
-    _arena_setup(ArenaKind::CLUSTER_BOUNDS, 3 * sizeof(uint32_t), 64u << 10, MAX_CLUSTERS, 0, "geo_cluster_bounds");
-    _arena_setup(ArenaKind::CLUSTER_CONES, sizeof(uint32_t), 64u << 10, MAX_CLUSTERS, 0, "geo_cluster_cones");
-    _arena_setup(ArenaKind::NODES, sizeof(MeshNode), 64u << 10, MAX_NODES, 0, "geo_nodes");
+    _arena_setup(ArenaKind::MESHLET_SLOTS, sizeof(uint32_t), 64u << 10, MAX_MESHLETS, 0, "geo_meshlet_slots");
+    _arena_setup(ArenaKind::MESHLET_BOUNDS, 3 * sizeof(uint32_t), 64u << 10, MAX_MESHLETS, 0, "geo_meshlet_bounds");
+    _arena_setup(ArenaKind::MESHLET_CONES, sizeof(uint32_t), 64u << 10, MAX_MESHLETS, 0, "geo_meshlet_cones");
+    _arena_setup(ArenaKind::PAGE_MESHLETS, 2 * sizeof(uint32_t), 16u << 10, MAX_PAGES, 0, "geo_page_meshlets");
     _arena_setup(ArenaKind::PAGE_RESIDENT, sizeof(uint32_t), 16u << 10, MAX_PAGES, 0, "geo_page_resident");
     _arena_setup(ArenaKind::PAGE_STAMP, sizeof(uint32_t), 16u << 10, MAX_PAGES, 0, "geo_page_stamp");
-    _arena_setup(ArenaKind::GROUP_REFINED, sizeof(uint32_t), 16u << 10, MAX_GROUPS, 0, "geo_group_refined");
     _arena_setup(ArenaKind::SDF, sizeof(uint32_t), 1u << 18, MAX_SDF_WORDS, 0, "geo_sdfs");
 
     address_buffers.resize(frame_count);
@@ -161,22 +160,21 @@ void GeometryPool::begin_frame(uint64_t p_frame_number, uint32_t p_slot, VkDevic
     GeometryAddresses a{};
     a.tri_slots = _arena(ArenaKind::TRI_SLOTS).buffer.device_address;
     a.slot_table = p_slot_table;
-    a.clusters = _arena(ArenaKind::CLUSTERS).buffer.device_address;
-    a.groups = _arena(ArenaKind::GROUPS).buffer.device_address;
+    a.meshlets = _arena(ArenaKind::MESHLETS).buffer.device_address;
+    a.lods = _arena(ArenaKind::LODS).buffer.device_address;
     a.skin = _arena(ArenaKind::SKIN).buffer.device_address;
     a.meshes = _arena(ArenaKind::MESHES).buffer.device_address;
-    a.cluster_streams = _arena(ArenaKind::CLUSTER_STREAMS).buffer.device_address;
+    a.meshlet_streams = _arena(ArenaKind::MESHLET_STREAMS).buffer.device_address;
     a.local_triangles = _arena(ArenaKind::LOCAL_TRIANGLES).buffer.device_address;
     a.positions = _arena(ArenaKind::POSITIONS).buffer.device_address;
     a.attributes = _arena(ArenaKind::ATTRIBUTES).buffer.device_address;
     a.materials = p_materials;
-    a.cluster_slots = _arena(ArenaKind::CLUSTER_SLOTS).buffer.device_address;
-    a.cluster_bounds = _arena(ArenaKind::CLUSTER_BOUNDS).buffer.device_address;
-    a.cluster_cones = _arena(ArenaKind::CLUSTER_CONES).buffer.device_address;
-    a.nodes = _arena(ArenaKind::NODES).buffer.device_address;
+    a.meshlet_slots = _arena(ArenaKind::MESHLET_SLOTS).buffer.device_address;
+    a.meshlet_bounds = _arena(ArenaKind::MESHLET_BOUNDS).buffer.device_address;
+    a.meshlet_cones = _arena(ArenaKind::MESHLET_CONES).buffer.device_address;
+    a.page_meshlets = _arena(ArenaKind::PAGE_MESHLETS).buffer.device_address;
     a.page_resident = _arena(ArenaKind::PAGE_RESIDENT).buffer.device_address;
     a.page_stamp = _arena(ArenaKind::PAGE_STAMP).buffer.device_address;
-    a.group_refined = _arena(ArenaKind::GROUP_REFINED).buffer.device_address;
     a.stream_requests = stream_requests.device_address;
     a.stream_frame = (uint32_t)(frame_number + 1);
     a.stream_request_capacity = STREAM_REQUEST_CAPACITY;
@@ -186,7 +184,7 @@ void GeometryPool::begin_frame(uint64_t p_frame_number, uint32_t p_slot, VkDevic
     dd->buffer_update(b, &a, sizeof(a));
     dd->buffer_flush(b, 0, sizeof(a));
 
-    cluster_extent = cluster_alloc.extent();
+    meshlet_extent = meshlet_alloc.extent();
 }
 
 void GeometryPool::record_begin(VkCommandBuffer p_cmd)
@@ -377,12 +375,12 @@ uint32_t GeometryPool::_allocate(RangeAllocator& r_alloc, ArenaKind p_kind, uint
     if (capacity == 0) return RangeAllocator::INVALID;
 
     const uint32_t live = r_alloc.extent();
-    if (p_kind == ArenaKind::CLUSTERS && _arena_grow(ArenaKind::CLUSTER_STREAMS, capacity, live) != Error::OK) return RangeAllocator::INVALID;
-    if (p_kind == ArenaKind::CLUSTERS && _arena_grow(ArenaKind::CLUSTER_SLOTS, capacity, live) != Error::OK) return RangeAllocator::INVALID;
-    if (p_kind == ArenaKind::CLUSTERS && _arena_grow(ArenaKind::CLUSTER_BOUNDS, capacity, live) != Error::OK) return RangeAllocator::INVALID;
-    if (p_kind == ArenaKind::CLUSTERS && _arena_grow(ArenaKind::CLUSTER_CONES, capacity, live) != Error::OK) return RangeAllocator::INVALID;
-    if (p_kind == ArenaKind::GROUPS && _arena_grow(ArenaKind::GROUP_REFINED, capacity, live) != Error::OK) return RangeAllocator::INVALID;
+    if (p_kind == ArenaKind::MESHLETS && _arena_grow(ArenaKind::MESHLET_STREAMS, capacity, live) != Error::OK) return RangeAllocator::INVALID;
+    if (p_kind == ArenaKind::MESHLETS && _arena_grow(ArenaKind::MESHLET_SLOTS, capacity, live) != Error::OK) return RangeAllocator::INVALID;
+    if (p_kind == ArenaKind::MESHLETS && _arena_grow(ArenaKind::MESHLET_BOUNDS, capacity, live) != Error::OK) return RangeAllocator::INVALID;
+    if (p_kind == ArenaKind::MESHLETS && _arena_grow(ArenaKind::MESHLET_CONES, capacity, live) != Error::OK) return RangeAllocator::INVALID;
     if (p_kind == ArenaKind::PAGE_RESIDENT && _arena_grow(ArenaKind::PAGE_STAMP, capacity, live) != Error::OK) return RangeAllocator::INVALID;
+    if (p_kind == ArenaKind::PAGE_RESIDENT && _arena_grow(ArenaKind::PAGE_MESHLETS, capacity, live) != Error::OK) return RangeAllocator::INVALID;
     if (_arena_grow(p_kind, capacity, live) != Error::OK) return RangeAllocator::INVALID;
 
     r_alloc.grow(capacity);
@@ -394,10 +392,9 @@ void GeometryPool::_release(const MeshRanges& p_r)
     position_alloc.free(p_r.position, p_r.position_count);
     attribute_alloc.free(p_r.attribute, p_r.attribute_count);
     tri_alloc.free(p_r.tri, p_r.tri_count);
-    cluster_alloc.free(p_r.cluster, p_r.cluster_count);
-    group_alloc.free(p_r.group, p_r.group_count);
+    meshlet_alloc.free(p_r.meshlet, p_r.meshlet_count);
+    lod_alloc.free(p_r.lod, p_r.lod_count);
     skin_alloc.free(p_r.skin, p_r.skin_count);
-    node_alloc.free(p_r.node, p_r.node_count);
     page_alloc.free(p_r.page, p_r.page_count);
     sdf_alloc.free(p_r.sdf, p_r.sdf_count);
 }
@@ -423,7 +420,7 @@ void GeometryPool::_collect(uint64_t p_frame_number)
         tri_alloc.free(_retired_pages[i].tri, _retired_pages[i].tri_count);
         position_alloc.free(_retired_pages[i].position, _retired_pages[i].position_count);
         attribute_alloc.free(_retired_pages[i].attribute, _retired_pages[i].attribute_count);
-        cluster_alloc.free(_retired_pages[i].cluster, _retired_pages[i].cluster_count);
+        meshlet_alloc.free(_retired_pages[i].meshlet, _retired_pages[i].meshlet_count);
         skin_alloc.free(_retired_pages[i].skin, _retired_pages[i].skin_count);
         _retired_pages[i] = _retired_pages.back();
         _retired_pages.pop_back();
@@ -497,15 +494,13 @@ void GeometryPool::clear()
     position_alloc.reset(_arena(ArenaKind::POSITIONS).capacity);
     attribute_alloc.reset(_arena(ArenaKind::ATTRIBUTES).capacity);
     tri_alloc.reset(_arena(ArenaKind::LOCAL_TRIANGLES).capacity);
-    cluster_alloc.reset(_arena(ArenaKind::CLUSTERS).capacity);
-    group_alloc.reset(_arena(ArenaKind::GROUPS).capacity);
+    meshlet_alloc.reset(_arena(ArenaKind::MESHLETS).capacity);
+    lod_alloc.reset(_arena(ArenaKind::LODS).capacity);
     skin_alloc.reset(_arena(ArenaKind::SKIN).capacity);
-    node_alloc.reset(_arena(ArenaKind::NODES).capacity);
     page_alloc.reset(_arena(ArenaKind::PAGE_RESIDENT).capacity);
     sdf_alloc.reset(_arena(ArenaKind::SDF).capacity);
-    cluster_extent = 0;
-    max_cluster_tris = 0;
-    max_node_depth = 0;
+    meshlet_extent = 0;
+    max_meshlet_tris = 0;
 }
 
 uint32_t GeometryPool::_claim_id()
@@ -545,26 +540,9 @@ uint32_t GeometryPool::_commit_id(uint32_t p_id, Guid p_guid, const Mesh& p_mesh
     return p_id;
 }
 
-bool GeometryPool::_hierarchy_depth(std::vector<MeshNode>& r_nodes, const MeshRanges& p_ranges, uint32_t& r_depth) const
-{
-    std::vector<uint32_t> depth(r_nodes.size(), 1u);
-    r_depth = 1;
-    for (uint32_t i = 0; i < (uint32_t)r_nodes.size(); i++) {
-        MeshNode& n = r_nodes[i];
-        if (n.page == MESH_NODE_INNER) {
-            for (uint32_t k = n.first; k < n.first + n.count; k++) depth[k] = depth[i] + 1;
-            n.first += p_ranges.node;
-        } else {
-            n.first += p_ranges.cluster;
-        }
-        r_depth = std::max(r_depth, depth[i]);
-    }
-    return r_depth <= MAX_NODE_DEPTH;
-}
-
 uint64_t GeometryPool::_page_gpu_bytes(const MeshPage& p_page, bool p_wide, bool p_skinned)
 {
-    return (uint64_t)p_page.tri_count * sizeof(uint32_t) * (p_wide ? 2u : 1u) + (uint64_t)p_page.vertex_count * (PAGE_VERTEX_BYTES + (p_skinned ? PAGE_SKIN_BYTES : 0u)) + (uint64_t)p_page.cluster_count * (sizeof(Cluster) + sizeof(MeshClusterStreams));
+    return (uint64_t)p_page.tri_count * sizeof(uint32_t) * (p_wide ? 2u : 1u) + (uint64_t)p_page.vertex_count * (PAGE_VERTEX_BYTES + (p_skinned ? PAGE_SKIN_BYTES : 0u)) + (uint64_t)p_page.meshlet_count * (sizeof(Meshlet) + sizeof(MeshMeshletStreams));
 }
 
 std::vector<GeometryPool::JointBox> GeometryPool::_joint_boxes(const std::vector<MeshJointBox>& p_boxes)
@@ -609,17 +587,17 @@ uint32_t GeometryPool::_load_resident(Guid p_guid, const std::string& p_name, Me
     const bool skinned = r_data.skinned();
 
     std::vector<uint32_t> positions, attributes, skin;
-    std::vector<MeshClusterStreams> cluster_streams(h.cluster_count);
-    std::vector<uint32_t> cluster_cones(h.cluster_count, MESH_CONE_NONE);
+    std::vector<MeshMeshletStreams> meshlet_streams(h.meshlet_count);
+    std::vector<uint32_t> meshlet_cones(h.meshlet_count, MESH_CONE_NONE);
     {
         MeshPageData slice;
         MeshPackedPage packed;
         for (uint32_t p = 0; p < h.page_count; p++) {
             mesh_page_slice(r_data, p, slice);
             mesh_pack_page(r_data, p, slice, packed);
-            _rebase_streams(packed.clusters, (uint32_t)positions.size(), (uint32_t)attributes.size(), (uint32_t)skin.size());
-            std::copy(packed.clusters.begin(), packed.clusters.end(), cluster_streams.begin() + r_data.pages[p].cluster_first);
-            std::copy(packed.cones.begin(), packed.cones.end(), cluster_cones.begin() + r_data.pages[p].cluster_first);
+            _rebase_streams(packed.meshlets, (uint32_t)positions.size(), (uint32_t)attributes.size(), (uint32_t)skin.size());
+            std::copy(packed.meshlets.begin(), packed.meshlets.end(), meshlet_streams.begin() + r_data.pages[p].meshlet_first);
+            std::copy(packed.cones.begin(), packed.cones.end(), meshlet_cones.begin() + r_data.pages[p].meshlet_first);
             positions.insert(positions.end(), packed.positions.begin(), packed.positions.end());
             attributes.insert(attributes.end(), packed.attributes.begin(), packed.attributes.end());
             skin.insert(skin.end(), packed.skin.begin(), packed.skin.end());
@@ -630,10 +608,9 @@ uint32_t GeometryPool::_load_resident(Guid p_guid, const std::string& p_name, Me
     r.position_count = (uint32_t)positions.size();
     r.attribute_count = (uint32_t)attributes.size();
     r.tri_count = h.tri_count;
-    r.cluster_count = h.cluster_count;
-    r.group_count = h.group_count;
+    r.meshlet_count = h.meshlet_count;
+    r.lod_count = h.lod_count;
     r.skin_count = skinned ? (uint32_t)skin.size() : 0u;
-    r.node_count = h.node_count;
     r.page_count = h.page_count;
     r.sdf_count = (uint32_t)r_data.sdf.size();
 
@@ -647,51 +624,46 @@ uint32_t GeometryPool::_load_resident(Guid p_guid, const std::string& p_name, Me
         reserve(r.position, position_alloc, ArenaKind::POSITIONS, r.position_count) &&
         reserve(r.attribute, attribute_alloc, ArenaKind::ATTRIBUTES, r.attribute_count) &&
         reserve(r.tri, tri_alloc, ArenaKind::LOCAL_TRIANGLES, r.tri_count) &&
-        reserve(r.cluster, cluster_alloc, ArenaKind::CLUSTERS, r.cluster_count) &&
-        reserve(r.group, group_alloc, ArenaKind::GROUPS, r.group_count) &&
+        reserve(r.meshlet, meshlet_alloc, ArenaKind::MESHLETS, r.meshlet_count) &&
+        reserve(r.lod, lod_alloc, ArenaKind::LODS, r.lod_count) &&
         reserve(r.skin, skin_alloc, ArenaKind::SKIN, r.skin_count) &&
-        reserve(r.node, node_alloc, ArenaKind::NODES, r.node_count) &&
         reserve(r.page, page_alloc, ArenaKind::PAGE_RESIDENT, r.page_count);
     if (!reserved || (!r_data.tri_slots.empty() && !_ensure_tri_slots(r.tri + r.tri_count))) {
         _release(r);
         return fail("geometry arenas exhausted");
     }
-    _rebase_streams(cluster_streams, r.position_count ? r.position : 0u, r.attribute_count ? r.attribute : 0u, r.skin_count ? r.skin : 0u);
+    _rebase_streams(meshlet_streams, r.position_count ? r.position : 0u, r.attribute_count ? r.attribute : 0u, r.skin_count ? r.skin : 0u);
 
-    auto rebase_group = [&](uint32_t p_group) { return p_group == CLUSTER_GROUP_NONE ? CLUSTER_GROUP_NONE : p_group + r.group; };
-    std::vector<Cluster> clusters(h.cluster_count);
-    std::vector<uint32_t> cluster_slots(h.cluster_count);
-    std::vector<uint32_t> cluster_bounds((size_t)h.cluster_count * 3);
+    std::vector<Meshlet> meshlets(h.meshlet_count);
+    std::vector<uint32_t> meshlet_slots(h.meshlet_count);
+    std::vector<uint32_t> meshlet_bounds((size_t)h.meshlet_count * 3);
     uint32_t mesh_max_tris = 0;
     for (const MeshPage& page : r_data.pages) {
-        for (uint32_t ci = page.cluster_first; ci < page.cluster_first + page.cluster_count; ci++) {
-            const MeshCluster& c = r_data.clusters[ci];
-            clusters[ci] = Cluster{ (r.tri + page.tri_first + c.tri_offset) * 3u, c.tri_count * 3u, c.cull_sphere, rebase_group(c.self_group), rebase_group(c.parent_group) };
-            cluster_slots[ci] = c.slot;
-            std::memcpy(&cluster_bounds[(size_t)ci * 3], c.bounds, sizeof(c.bounds));
+        for (uint32_t ci = page.meshlet_first; ci < page.meshlet_first + page.meshlet_count; ci++) {
+            const MeshMeshlet& c = r_data.meshlets[ci];
+            meshlets[ci] = Meshlet{ (r.tri + page.tri_first + c.tri_offset) * 3u, c.tri_count * 3u, c.cull_sphere, c.lod, mesh_lod_vertex_offset(r_data, page, c) };
+            meshlet_slots[ci] = c.slot;
+            std::memcpy(&meshlet_bounds[(size_t)ci * 3], c.bounds, sizeof(c.bounds));
             mesh_max_tris = std::max(mesh_max_tris, c.tri_count);
         }
-    }
-
-    std::vector<MeshNode> nodes = r_data.nodes;
-    uint32_t mesh_depth = 1;
-    if (!_hierarchy_depth(nodes, r, mesh_depth)) {
-        _release(r);
-        return fail("cluster hierarchy is deeper than the traversal supports");
     }
 
     std::vector<JointBox> joint_boxes = _joint_boxes(skinned && r_data.joint_boxes.empty() ? mesh_build_joint_boxes(r_data) : r_data.joint_boxes);
 
     const std::vector<uint32_t> page_resident(h.page_count, PAGE_PERMANENT);
     const std::vector<uint32_t> page_stamp(h.page_count, 0u);
-    const std::vector<uint32_t> group_refined(h.group_count, 1u);
+    std::vector<uint32_t> page_meshlets((size_t)h.page_count * 2);
+    for (uint32_t p = 0; p < h.page_count; p++) {
+        page_meshlets[(size_t)p * 2] = r.meshlet + r_data.pages[p].meshlet_first;
+        page_meshlets[(size_t)p * 2 + 1] = r_data.pages[p].meshlet_count;
+    }
 
     Mesh m{};
-    m.cluster_base = r.cluster_count ? r.cluster : 0;
-    m.cluster_count = h.cluster_count;
+    m.meshlet_base = r.meshlet_count ? r.meshlet : 0;
+    m.meshlet_count = h.meshlet_count;
     m.slot_count = h.slot_count;
-    m.node_base = r.node_count ? r.node : 0;
-    m.node_count = h.node_count;
+    m.lod_base = r.lod_count ? r.lod : 0;
+    m.lod_count = h.lod_count;
     m.page_base = r.page_count ? r.page : 0;
     m.page_count = h.page_count;
     m.pos_min = h.pos_min;
@@ -710,15 +682,16 @@ uint32_t GeometryPool::_load_resident(Guid p_guid, const std::string& p_name, Me
     add(ArenaKind::ATTRIBUTES, r.attribute, attributes.data(), attributes.size() * sizeof(uint32_t));
     add(ArenaKind::LOCAL_TRIANGLES, r.tri, r_data.local_tris.data(), r_data.local_tris.size() * sizeof(uint32_t));
     add(ArenaKind::TRI_SLOTS, r.tri, r_data.tri_slots.data(), r_data.tri_slots.size() * sizeof(uint32_t));
-    add(ArenaKind::CLUSTERS, r.cluster, clusters.data(), clusters.size() * sizeof(Cluster));
-    add(ArenaKind::CLUSTER_STREAMS, r.cluster, cluster_streams.data(), cluster_streams.size() * sizeof(MeshClusterStreams));
-    add(ArenaKind::CLUSTER_CONES, r.cluster, cluster_cones.data(), cluster_cones.size() * sizeof(uint32_t));
-    add(ArenaKind::CLUSTER_SLOTS, r.cluster, cluster_slots.data(), cluster_slots.size() * sizeof(uint32_t));
-    add(ArenaKind::CLUSTER_BOUNDS, r.cluster, cluster_bounds.data(), cluster_bounds.size() * sizeof(uint32_t));
-    add(ArenaKind::GROUPS, r.group, r_data.groups.data(), r_data.groups.size() * sizeof(ClusterGroup));
-    add(ArenaKind::GROUP_REFINED, r.group, group_refined.data(), group_refined.size() * sizeof(uint32_t));
+    add(ArenaKind::MESHLETS, r.meshlet, meshlets.data(), meshlets.size() * sizeof(Meshlet));
+    add(ArenaKind::MESHLET_STREAMS, r.meshlet, meshlet_streams.data(), meshlet_streams.size() * sizeof(MeshMeshletStreams));
+    add(ArenaKind::MESHLET_CONES, r.meshlet, meshlet_cones.data(), meshlet_cones.size() * sizeof(uint32_t));
+    add(ArenaKind::MESHLET_SLOTS, r.meshlet, meshlet_slots.data(), meshlet_slots.size() * sizeof(uint32_t));
+    add(ArenaKind::MESHLET_BOUNDS, r.meshlet, meshlet_bounds.data(), meshlet_bounds.size() * sizeof(uint32_t));
+    const std::vector<MeshLod> gpu_lods = mesh_gpu_lods(r_data);
+    r.skin_vertices = skinned && !gpu_lods.empty() ? gpu_lods[0].vertex_count : 0u;
+    add(ArenaKind::LODS, r.lod, gpu_lods.data(), gpu_lods.size() * sizeof(MeshLod));
     if (r.skin_count) add(ArenaKind::SKIN, r.skin, skin.data(), skin.size() * sizeof(uint32_t));
-    add(ArenaKind::NODES, r.node, nodes.data(), nodes.size() * sizeof(MeshNode));
+    add(ArenaKind::PAGE_MESHLETS, r.page, page_meshlets.data(), page_meshlets.size() * sizeof(uint32_t));
     add(ArenaKind::PAGE_RESIDENT, r.page, page_resident.data(), page_resident.size() * sizeof(uint32_t));
     add(ArenaKind::PAGE_STAMP, r.page, page_stamp.data(), page_stamp.size() * sizeof(uint32_t));
     add(ArenaKind::MESHES, p_id, &m, sizeof(Mesh));
@@ -730,10 +703,9 @@ uint32_t GeometryPool::_load_resident(Guid p_guid, const std::string& p_name, Me
 
     _commit_id(p_id, p_guid, m, r, std::move(joint_boxes), std::move(r_data.rig));
     streams[p_id] = StreamMesh{};
-    max_cluster_tris = std::max(max_cluster_tris, mesh_max_tris);
-    max_node_depth = std::max(max_node_depth, mesh_depth);
+    max_meshlet_tris = std::max(max_meshlet_tris, mesh_max_tris);
 
-    log_write("GeometryPool: loaded %s resident tris=%u clusters=%u groups=%u nodes=%u depth=%u vertex_bytes=%u skin_bytes=%u id=%u", p_name.c_str(), h.tri_count, h.cluster_count, h.group_count, h.node_count, mesh_depth, (uint32_t)((positions.size() + attributes.size()) * sizeof(uint32_t)), (uint32_t)(skin.size() * sizeof(uint32_t)), p_id);
+    log_write("GeometryPool: loaded %s resident tris=%u meshlets=%u lods=%u vertex_bytes=%u skin_bytes=%u id=%u", p_name.c_str(), h.tri_count, h.meshlet_count, h.lod_count, (uint32_t)((positions.size() + attributes.size()) * sizeof(uint32_t)), (uint32_t)(skin.size() * sizeof(uint32_t)), p_id);
     return p_id;
 }
 
@@ -746,8 +718,7 @@ uint32_t GeometryPool::_load_streamed(Guid p_guid, const std::filesystem::path& 
     const bool skinned = r_tables.skinned();
 
     MeshRanges r;
-    r.group_count = h.group_count;
-    r.node_count = h.node_count;
+    r.lod_count = h.lod_count;
     r.page_count = h.page_count;
     r.sdf_count = (uint32_t)r_tables.sdf.size();
 
@@ -758,50 +729,17 @@ uint32_t GeometryPool::_load_streamed(Guid p_guid, const std::filesystem::path& 
     };
     const bool reserved =
         reserve(r.sdf, sdf_alloc, ArenaKind::SDF, r.sdf_count) &&
-        reserve(r.group, group_alloc, ArenaKind::GROUPS, r.group_count) &&
-        reserve(r.node, node_alloc, ArenaKind::NODES, r.node_count) &&
+        reserve(r.lod, lod_alloc, ArenaKind::LODS, r.lod_count) &&
         reserve(r.page, page_alloc, ArenaKind::PAGE_RESIDENT, r.page_count);
     if (!reserved) {
         _release(r);
         return fail("geometry arenas exhausted");
     }
 
-    std::vector<MeshNode> nodes = r_tables.nodes;
-    uint32_t mesh_depth = 1;
-    if (!_hierarchy_depth(nodes, r, mesh_depth)) {
-        _release(r);
-        return fail("cluster hierarchy is deeper than the traversal supports");
-    }
-
     StreamMesh s;
     s.streamed = true;
     s.generation = ++_stream_generation;
     s.pages.resize(h.page_count);
-    s.group_missing.resize(h.group_count);
-    std::vector<uint32_t> per_page(h.page_count + 1, 0u);
-    for (uint32_t g = 0; g < h.group_count; g++) {
-        s.group_missing[g] = r_tables.group_child_first[g + 1] - r_tables.group_child_first[g];
-        for (uint32_t k = r_tables.group_child_first[g]; k < r_tables.group_child_first[g + 1]; k++) per_page[r_tables.group_child_pages[k] + 1]++;
-    }
-    for (uint32_t p = 0; p < h.page_count; p++) per_page[p + 1] += per_page[p];
-    s.page_groups_first = per_page;
-    s.page_groups.resize(per_page[h.page_count]);
-    for (uint32_t g = 0; g < h.group_count; g++) {
-        for (uint32_t k = r_tables.group_child_first[g]; k < r_tables.group_child_first[g + 1]; k++) s.page_groups[per_page[r_tables.group_child_pages[k]]++] = g;
-    }
-    s.page_leaves_first.assign(h.page_count + 1, 0u);
-    for (const MeshNode& n : r_tables.nodes) {
-        if (n.page != MESH_NODE_INNER) s.page_leaves_first[n.page + 1]++;
-    }
-    for (uint32_t p = 0; p < h.page_count; p++) s.page_leaves_first[p + 1] += s.page_leaves_first[p];
-    s.page_leaves.resize(s.page_leaves_first[h.page_count]);
-    {
-        std::vector<uint32_t> cursor(s.page_leaves_first.begin(), s.page_leaves_first.end() - 1);
-        for (uint32_t i = 0; i < h.node_count; i++) {
-            const MeshNode& n = r_tables.nodes[i];
-            if (n.page != MESH_NODE_INNER) s.page_leaves[cursor[n.page]++] = i;
-        }
-    }
 
     std::vector<MeshPageData> root_data(h.root_page_count);
     std::vector<MeshPackedPage> root_packed(h.root_page_count);
@@ -830,42 +768,38 @@ uint32_t GeometryPool::_load_streamed(Guid p_guid, const std::filesystem::path& 
             }
             sp.state = PageState::RESIDENT;
             sp.last_used = frame_number;
-            for (uint32_t k = s.page_groups_first[p]; k < s.page_groups_first[p + 1]; k++) s.group_missing[s.page_groups[k]]--;
             s.resident_pages++;
             _stream_resident_bytes += _page_gpu_bytes(info, wide, skinned);
         }
     }
 
     uint32_t mesh_max_tris = 0;
-    for (const MeshCluster& c : r_tables.clusters) mesh_max_tris = std::max(mesh_max_tris, c.tri_count);
+    for (const MeshMeshlet& c : r_tables.meshlets) mesh_max_tris = std::max(mesh_max_tris, c.tri_count);
 
-    std::vector<std::vector<Cluster>> root_clusters(h.root_page_count);
+    std::vector<std::vector<Meshlet>> root_meshlets(h.root_page_count);
     std::vector<std::vector<uint32_t>> root_cslots(h.root_page_count), root_bounds(h.root_page_count);
     for (uint32_t p = 0; p < h.root_page_count; p++) {
         const StreamPage& sp = s.pages[p];
-        _page_clusters(r_tables, p, sp.tri, r.group, root_clusters[p], root_cslots[p], root_bounds[p]);
-        _rebase_streams(root_packed[p].clusters, sp.position, sp.attribute, sp.skin);
+        _page_meshlets(r_tables, p, sp.tri, root_meshlets[p], root_cslots[p], root_bounds[p]);
+        _rebase_streams(root_packed[p].meshlets, sp.position, sp.attribute, sp.skin);
     }
 
-    for (uint32_t i = 0; i < h.node_count; i++) {
-        const MeshNode& src = r_tables.nodes[i];
-        if (src.page == MESH_NODE_INNER) continue;
-        const StreamPage& sp = s.pages[src.page];
-        nodes[i].first = sp.state == PageState::RESIDENT ? sp.cluster + (src.first - r_tables.pages[src.page].cluster_first) : 0u;
+    std::vector<uint32_t> page_meshlets((size_t)h.page_count * 2, 0u);
+    for (uint32_t p = 0; p < h.page_count; p++) {
+        page_meshlets[(size_t)p * 2] = s.pages[p].state == PageState::RESIDENT ? s.pages[p].meshlet : 0u;
+        page_meshlets[(size_t)p * 2 + 1] = r_tables.pages[p].meshlet_count;
     }
 
     std::vector<uint32_t> page_resident(h.page_count, PAGE_ABSENT);
     for (uint32_t p = 0; p < h.root_page_count; p++) page_resident[p] = PAGE_PERMANENT;
     const std::vector<uint32_t> page_stamp(h.page_count, 0u);
-    std::vector<uint32_t> group_refined(h.group_count);
-    for (uint32_t g = 0; g < h.group_count; g++) group_refined[g] = s.group_missing[g] == 0 ? 1u : 0u;
 
     Mesh m{};
-    m.cluster_base = 0;
-    m.cluster_count = h.cluster_count;
+    m.meshlet_base = 0;
+    m.meshlet_count = h.meshlet_count;
     m.slot_count = h.slot_count;
-    m.node_base = r.node;
-    m.node_count = h.node_count;
+    m.lod_base = r.lod;
+    m.lod_count = h.lod_count;
     m.page_base = r.page;
     m.page_count = h.page_count;
     m.flags = MESH_FLAG_STREAMED;
@@ -889,16 +823,17 @@ uint32_t GeometryPool::_load_streamed(Guid p_guid, const std::filesystem::path& 
         add(ArenaKind::POSITIONS, sp.position, packed.positions.data(), packed.positions.size() * sizeof(uint32_t));
         add(ArenaKind::ATTRIBUTES, sp.attribute, packed.attributes.data(), packed.attributes.size() * sizeof(uint32_t));
         add(ArenaKind::SKIN, sp.skin, packed.skin.data(), packed.skin.size() * sizeof(uint32_t));
-        add(ArenaKind::CLUSTERS, sp.cluster, root_clusters[p].data(), root_clusters[p].size() * sizeof(Cluster));
-        add(ArenaKind::CLUSTER_STREAMS, sp.cluster, packed.clusters.data(), packed.clusters.size() * sizeof(MeshClusterStreams));
-        add(ArenaKind::CLUSTER_CONES, sp.cluster, packed.cones.data(), packed.cones.size() * sizeof(uint32_t));
-        add(ArenaKind::CLUSTER_SLOTS, sp.cluster, root_cslots[p].data(), root_cslots[p].size() * sizeof(uint32_t));
-        add(ArenaKind::CLUSTER_BOUNDS, sp.cluster, root_bounds[p].data(), root_bounds[p].size() * sizeof(uint32_t));
+        add(ArenaKind::MESHLETS, sp.meshlet, root_meshlets[p].data(), root_meshlets[p].size() * sizeof(Meshlet));
+        add(ArenaKind::MESHLET_STREAMS, sp.meshlet, packed.meshlets.data(), packed.meshlets.size() * sizeof(MeshMeshletStreams));
+        add(ArenaKind::MESHLET_CONES, sp.meshlet, packed.cones.data(), packed.cones.size() * sizeof(uint32_t));
+        add(ArenaKind::MESHLET_SLOTS, sp.meshlet, root_cslots[p].data(), root_cslots[p].size() * sizeof(uint32_t));
+        add(ArenaKind::MESHLET_BOUNDS, sp.meshlet, root_bounds[p].data(), root_bounds[p].size() * sizeof(uint32_t));
     }
     add(ArenaKind::SDF, r.sdf, r_tables.sdf.data(), r_tables.sdf.size() * sizeof(uint32_t));
-    add(ArenaKind::GROUPS, r.group, r_tables.groups.data(), r_tables.groups.size() * sizeof(ClusterGroup));
-    add(ArenaKind::GROUP_REFINED, r.group, group_refined.data(), group_refined.size() * sizeof(uint32_t));
-    add(ArenaKind::NODES, r.node, nodes.data(), nodes.size() * sizeof(MeshNode));
+    const std::vector<MeshLod> gpu_lods = mesh_gpu_lods(r_tables);
+    r.skin_vertices = skinned && !gpu_lods.empty() ? gpu_lods[0].vertex_count : 0u;
+    add(ArenaKind::LODS, r.lod, gpu_lods.data(), gpu_lods.size() * sizeof(MeshLod));
+    add(ArenaKind::PAGE_MESHLETS, r.page, page_meshlets.data(), page_meshlets.size() * sizeof(uint32_t));
     add(ArenaKind::PAGE_RESIDENT, r.page, page_resident.data(), page_resident.size() * sizeof(uint32_t));
     add(ArenaKind::PAGE_STAMP, r.page, page_stamp.data(), page_stamp.size() * sizeof(uint32_t));
     add(ArenaKind::MESHES, p_id, &m, sizeof(Mesh));
@@ -918,7 +853,7 @@ uint32_t GeometryPool::_load_streamed(Guid p_guid, const std::filesystem::path& 
     const uint32_t page_count = h.page_count;
     const uint32_t root_count = h.root_page_count;
     const uint32_t tri_count = h.tri_count;
-    const uint32_t cluster_count = h.cluster_count;
+    const uint32_t meshlet_count = h.meshlet_count;
     MeshRig rig = std::move(r_tables.rig);
     r_tables.sdf = {};
     std::vector<JointBox> joint_boxes = _joint_boxes(r_tables.joint_boxes);
@@ -929,10 +864,9 @@ uint32_t GeometryPool::_load_streamed(Guid p_guid, const std::filesystem::path& 
     _stream_resident_pages += s.resident_pages;
     _commit_id(p_id, p_guid, m, r, std::move(joint_boxes), std::move(rig));
     streams[p_id] = std::move(s);
-    max_cluster_tris = std::max(max_cluster_tris, mesh_max_tris);
-    max_node_depth = std::max(max_node_depth, mesh_depth);
+    max_meshlet_tris = std::max(max_meshlet_tris, mesh_max_tris);
 
-    log_write("GeometryPool: loaded %s streamed tris=%u clusters=%u pages=%u (%u root) depth=%u id=%u", name.c_str(), tri_count, cluster_count, page_count, root_count, mesh_depth, p_id);
+    log_write("GeometryPool: loaded %s streamed tris=%u meshlets=%u pages=%u (%u resident tail) id=%u", name.c_str(), tri_count, meshlet_count, page_count, root_count, p_id);
     return p_id;
 }
 
@@ -1017,27 +951,26 @@ bool GeometryPool::_stage_bytes(ArenaKind p_kind, VkDeviceSize p_dst, const void
     return true;
 }
 
-void GeometryPool::_page_clusters(const MeshData& p_tables, uint32_t p_page, uint32_t p_tri, uint32_t p_group_base, std::vector<Cluster>& r_clusters, std::vector<uint32_t>& r_slots, std::vector<uint32_t>& r_bounds) const
+void GeometryPool::_page_meshlets(const MeshData& p_tables, uint32_t p_page, uint32_t p_tri, std::vector<Meshlet>& r_meshlets, std::vector<uint32_t>& r_slots, std::vector<uint32_t>& r_bounds) const
 {
     const MeshPage& info = p_tables.pages[p_page];
-    auto rebase_group = [&](uint32_t p_group) { return p_group == CLUSTER_GROUP_NONE ? CLUSTER_GROUP_NONE : p_group + p_group_base; };
-    r_clusters.resize(info.cluster_count);
-    r_slots.resize(info.cluster_count);
-    r_bounds.resize((size_t)info.cluster_count * 3);
-    for (uint32_t i = 0; i < info.cluster_count; i++) {
-        const MeshCluster& c = p_tables.clusters[info.cluster_first + i];
-        r_clusters[i] = Cluster{ (p_tri + c.tri_offset) * 3u, c.tri_count * 3u, c.cull_sphere, rebase_group(c.self_group), rebase_group(c.parent_group) };
+    r_meshlets.resize(info.meshlet_count);
+    r_slots.resize(info.meshlet_count);
+    r_bounds.resize((size_t)info.meshlet_count * 3);
+    for (uint32_t i = 0; i < info.meshlet_count; i++) {
+        const MeshMeshlet& c = p_tables.meshlets[info.meshlet_first + i];
+        r_meshlets[i] = Meshlet{ (p_tri + c.tri_offset) * 3u, c.tri_count * 3u, c.cull_sphere, c.lod, mesh_lod_vertex_offset(p_tables, info, c) };
         r_slots[i] = c.slot;
         std::memcpy(&r_bounds[(size_t)i * 3], c.bounds, sizeof(c.bounds));
     }
 }
 
-void GeometryPool::_rebase_streams(std::vector<MeshClusterStreams>& r_streams, uint32_t p_position, uint32_t p_attribute, uint32_t p_skin)
+void GeometryPool::_rebase_streams(std::vector<MeshMeshletStreams>& r_streams, uint32_t p_position, uint32_t p_attribute, uint32_t p_skin)
 {
     const uint32_t position = p_position == RangeAllocator::INVALID ? 0u : p_position;
     const uint32_t attribute = p_attribute == RangeAllocator::INVALID ? 0u : p_attribute;
     const uint32_t skin = p_skin == RangeAllocator::INVALID ? 0u : p_skin;
-    for (MeshClusterStreams& c : r_streams) {
+    for (MeshMeshletStreams& c : r_streams) {
         c.position += position;
         c.attribute += attribute;
         c.skin += skin;
@@ -1052,11 +985,11 @@ bool GeometryPool::_allocate_page(StreamPage& r_page, const MeshPage& p_info, co
     r_page.tri = _allocate(tri_alloc, ArenaKind::LOCAL_TRIANGLES, p_info.tri_count);
     r_page.position = _allocate(position_alloc, ArenaKind::POSITIONS, r_page.position_count);
     r_page.attribute = _allocate(attribute_alloc, ArenaKind::ATTRIBUTES, r_page.attribute_count);
-    r_page.cluster = _allocate(cluster_alloc, ArenaKind::CLUSTERS, p_info.cluster_count);
+    r_page.meshlet = _allocate(meshlet_alloc, ArenaKind::MESHLETS, p_info.meshlet_count);
     r_page.skin = _allocate(skin_alloc, ArenaKind::SKIN, r_page.skin_count);
     auto ok = [](uint32_t p_offset, uint32_t p_count) { return p_count == 0 || p_offset != RangeAllocator::INVALID; };
     const bool allocated = ok(r_page.tri, p_info.tri_count) && ok(r_page.position, r_page.position_count) && ok(r_page.attribute, r_page.attribute_count)
-        && ok(r_page.cluster, p_info.cluster_count) && ok(r_page.skin, r_page.skin_count) && (!p_wide || _ensure_tri_slots(r_page.tri + p_info.tri_count));
+        && ok(r_page.meshlet, p_info.meshlet_count) && ok(r_page.skin, r_page.skin_count) && (!p_wide || _ensure_tri_slots(r_page.tri + p_info.tri_count));
     if (!allocated) _free_page(r_page, p_info);
     return allocated;
 }
@@ -1066,12 +999,12 @@ void GeometryPool::_free_page(StreamPage& r_page, const MeshPage& p_info)
     tri_alloc.free(r_page.tri, p_info.tri_count);
     position_alloc.free(r_page.position, r_page.position_count);
     attribute_alloc.free(r_page.attribute, r_page.attribute_count);
-    cluster_alloc.free(r_page.cluster, p_info.cluster_count);
+    meshlet_alloc.free(r_page.meshlet, p_info.meshlet_count);
     skin_alloc.free(r_page.skin, r_page.skin_count);
     r_page.tri = RangeAllocator::INVALID;
     r_page.position = RangeAllocator::INVALID;
     r_page.attribute = RangeAllocator::INVALID;
-    r_page.cluster = RangeAllocator::INVALID;
+    r_page.meshlet = RangeAllocator::INVALID;
     r_page.skin = RangeAllocator::INVALID;
     r_page.position_count = 0;
     r_page.attribute_count = 0;
@@ -1080,11 +1013,11 @@ void GeometryPool::_free_page(StreamPage& r_page, const MeshPage& p_info)
 
 void GeometryPool::_retire_page(StreamPage& r_page, const MeshPage& p_info)
 {
-    _retired_pages.push_back({ frame_number, r_page.tri, p_info.tri_count, r_page.position, r_page.position_count, r_page.attribute, r_page.attribute_count, r_page.cluster, p_info.cluster_count, r_page.skin, r_page.skin_count });
+    _retired_pages.push_back({ frame_number, r_page.tri, p_info.tri_count, r_page.position, r_page.position_count, r_page.attribute, r_page.attribute_count, r_page.meshlet, p_info.meshlet_count, r_page.skin, r_page.skin_count });
     r_page.tri = RangeAllocator::INVALID;
     r_page.position = RangeAllocator::INVALID;
     r_page.attribute = RangeAllocator::INVALID;
-    r_page.cluster = RangeAllocator::INVALID;
+    r_page.meshlet = RangeAllocator::INVALID;
     r_page.skin = RangeAllocator::INVALID;
     r_page.position_count = 0;
     r_page.attribute_count = 0;
@@ -1100,12 +1033,10 @@ bool GeometryPool::_page_install(uint32_t p_mesh, uint32_t p_page, const MeshPag
     const bool wide = has_flag((MeshFlags)s.source->flags, MeshFlags::WIDE_SLOTS);
     const bool skinned = has_flag((MeshFlags)s.source->flags, MeshFlags::SKINNED);
     const MeshRanges& r = mesh_ranges[p_mesh];
-    const uint32_t group_count = s.page_groups_first[p_page + 1] - s.page_groups_first[p_page];
-    const uint32_t leaf_count = s.page_leaves_first[p_page + 1] - s.page_leaves_first[p_page];
 
     const VkDeviceSize stream_words = (VkDeviceSize)p_packed.positions.size() + p_packed.attributes.size() + p_packed.skin.size();
     const VkDeviceSize need = (VkDeviceSize)info.tri_count * sizeof(uint32_t) * (wide ? 2u : 1u) + stream_words * sizeof(uint32_t)
-        + (VkDeviceSize)info.cluster_count * (sizeof(Cluster) + sizeof(MeshClusterStreams) + 5 * sizeof(uint32_t)) + (VkDeviceSize)(group_count + leaf_count + 1) * (sizeof(uint32_t) + 16) + 10 * 16;
+        + (VkDeviceSize)info.meshlet_count * (sizeof(Meshlet) + sizeof(MeshMeshletStreams) + 5 * sizeof(uint32_t)) + 2 * (2 * sizeof(uint32_t) + 16) + 10 * 16;
     if (_staging_free() < need) return false;
     if (!_allocate_page(sp, info, p_packed, wide)) return false;
 
@@ -1121,29 +1052,20 @@ bool GeometryPool::_page_install(uint32_t p_mesh, uint32_t p_page, const MeshPag
     staged &= _stage(ArenaKind::ATTRIBUTES, sp.attribute, p_packed.attributes.data(), p_packed.attributes.size() * sizeof(uint32_t));
     if (skinned) staged &= _stage(ArenaKind::SKIN, sp.skin, p_packed.skin.data(), p_packed.skin.size() * sizeof(uint32_t));
 
-    std::vector<Cluster> clusters;
+    std::vector<Meshlet> meshlets;
     std::vector<uint32_t> cslots, bounds;
-    _page_clusters(tables, p_page, sp.tri, r.group, clusters, cslots, bounds);
-    std::vector<MeshClusterStreams> cluster_streams = p_packed.clusters;
-    _rebase_streams(cluster_streams, sp.position, sp.attribute, sp.skin);
-    staged &= _stage(ArenaKind::CLUSTERS, sp.cluster, clusters.data(), clusters.size() * sizeof(Cluster));
-    staged &= _stage(ArenaKind::CLUSTER_STREAMS, sp.cluster, cluster_streams.data(), cluster_streams.size() * sizeof(MeshClusterStreams));
-    staged &= _stage(ArenaKind::CLUSTER_CONES, sp.cluster, p_packed.cones.data(), p_packed.cones.size() * sizeof(uint32_t));
-    staged &= _stage(ArenaKind::CLUSTER_SLOTS, sp.cluster, cslots.data(), cslots.size() * sizeof(uint32_t));
-    staged &= _stage(ArenaKind::CLUSTER_BOUNDS, sp.cluster, bounds.data(), bounds.size() * sizeof(uint32_t));
-    for (uint32_t k = s.page_leaves_first[p_page]; k < s.page_leaves_first[p_page + 1]; k++) {
-        const uint32_t leaf = s.page_leaves[k];
-        const uint32_t first = sp.cluster + (tables.nodes[leaf].first - info.cluster_first);
-        staged &= _stage_bytes(ArenaKind::NODES, (VkDeviceSize)(r.node + leaf) * sizeof(MeshNode) + offsetof(MeshNode, first), &first, sizeof(uint32_t));
-    }
-
+    _page_meshlets(tables, p_page, sp.tri, meshlets, cslots, bounds);
+    std::vector<MeshMeshletStreams> meshlet_streams = p_packed.meshlets;
+    _rebase_streams(meshlet_streams, sp.position, sp.attribute, sp.skin);
+    staged &= _stage(ArenaKind::MESHLETS, sp.meshlet, meshlets.data(), meshlets.size() * sizeof(Meshlet));
+    staged &= _stage(ArenaKind::MESHLET_STREAMS, sp.meshlet, meshlet_streams.data(), meshlet_streams.size() * sizeof(MeshMeshletStreams));
+    staged &= _stage(ArenaKind::MESHLET_CONES, sp.meshlet, p_packed.cones.data(), p_packed.cones.size() * sizeof(uint32_t));
+    staged &= _stage(ArenaKind::MESHLET_SLOTS, sp.meshlet, cslots.data(), cslots.size() * sizeof(uint32_t));
+    staged &= _stage(ArenaKind::MESHLET_BOUNDS, sp.meshlet, bounds.data(), bounds.size() * sizeof(uint32_t));
+    const uint32_t page_meshlets[2] = { sp.meshlet, info.meshlet_count };
+    staged &= _stage(ArenaKind::PAGE_MESHLETS, r.page + p_page, page_meshlets, sizeof(page_meshlets));
     const uint32_t resident = PAGE_STREAMED;
     staged &= _stage(ArenaKind::PAGE_RESIDENT, r.page + p_page, &resident, sizeof(uint32_t));
-    const uint32_t refined = 1u;
-    for (uint32_t k = s.page_groups_first[p_page]; k < s.page_groups_first[p_page + 1]; k++) {
-        const uint32_t g = s.page_groups[k];
-        if (s.group_missing[g] == 1) staged &= _stage(ArenaKind::GROUP_REFINED, r.group + g, &refined, sizeof(uint32_t));
-    }
 
     if (!staged) {
         st.copies.resize(copies_before);
@@ -1152,10 +1074,6 @@ bool GeometryPool::_page_install(uint32_t p_mesh, uint32_t p_page, const MeshPag
         stream_stats.uploaded_bytes = uploaded_before;
         _free_page(sp, info);
         return false;
-    }
-    for (uint32_t k = s.page_groups_first[p_page]; k < s.page_groups_first[p_page + 1]; k++) {
-        const uint32_t g = s.page_groups[k];
-        if (s.group_missing[g] > 0) s.group_missing[g]--;
     }
 
     sp.state = PageState::RESIDENT;
@@ -1181,11 +1099,6 @@ void GeometryPool::_page_evict(uint32_t p_mesh, uint32_t p_page)
 
     const uint32_t absent = PAGE_ABSENT;
     _stage(ArenaKind::PAGE_RESIDENT, r.page + p_page, &absent, sizeof(uint32_t));
-    const uint32_t coarse = 0u;
-    for (uint32_t k = s.page_groups_first[p_page]; k < s.page_groups_first[p_page + 1]; k++) {
-        const uint32_t g = s.page_groups[k];
-        if (s.group_missing[g]++ == 0) _stage(ArenaKind::GROUP_REFINED, r.group + g, &coarse, sizeof(uint32_t));
-    }
 
     _retire_page(sp, info);
     const uint64_t moved = _resident_list.back();

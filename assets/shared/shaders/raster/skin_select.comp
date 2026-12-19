@@ -1,0 +1,80 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+
+#include "common/geometry.glsl"
+#include "common/camera.glsl"
+#include "common/instances.glsl"
+#include "common/lod.glsl"
+#include "common/skinning.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, scalar) buffer SkinStateWriteBuffer { SkinState data[]; };
+layout(buffer_reference, scalar) buffer SkinWorkBuffer { uint count; uint groups_x; uint groups_y; uint groups_z; uvec2 data[]; };
+
+layout(push_constant) uniform Push {
+    CameraBuffer camera;
+    GeometryBuffer geometry;
+    InstanceBuffer instances;
+    TransformBuffer transforms;
+    SkinStateWriteBuffer states;
+    SkinWorkBuffer work;
+    uint skin_count;
+    uint work_capacity;
+    float px_per_unit;
+    float player_lod_density;
+} pc;
+
+const uint SKIN_WORK_PREV = 0x80000000u;
+
+shared uint s_lod;
+shared uint s_prev_flag;
+
+void main() {
+    const uint skin_id = gl_WorkGroupID.x;
+    if (skin_id >= pc.skin_count) return;
+    const SkinInstance skin = pc.camera.skins.data[skin_id];
+    if (skin.slot == SKIN_SLOT_NONE) return;
+    SkinCacheBuffer cache = pc.camera.skin_cache;
+    const Instance instance = pc.instances.data[skin.instance_id];
+    const Mesh mesh = pc.geometry.meshes.data[instance.mesh_id];
+    if (mesh.lod_count == 0u) return;
+
+    if (gl_LocalInvocationIndex == 0u) {
+        s_lod = SKIN_SLOT_NONE;
+        const mat4 model = pc.transforms.data[instance.transform_id].curr_mtx;
+        const float scale = transform_max_scale(model);
+        const vec3 center = (model * vec4(skin.box_min + skin.box_extent * 0.5, 1.0)).xyz;
+        if (!frustum_cull_sphere(pc.camera, center, length(skin.box_extent) * 0.5 * scale)) {
+            const float density = (instance.flags & INSTANCE_FLAG_PLAYER) != 0u && pc.player_lod_density > 0.0 ? pc.player_lod_density : 0.0;
+            uint lod = lod_drawable(pc.geometry, mesh, lod_pick(pc.geometry, mesh, model, scale, pc.camera.position.xyz, pc.px_per_unit, density, LOD_THRESHOLD_PX));
+            while (lod + 1u < mesh.lod_count && pc.geometry.lods.data[mesh.lod_base + lod].vertex_count > skin.vertex_capacity) lod++;
+            if (pc.geometry.lods.data[mesh.lod_base + lod].vertex_count <= skin.vertex_capacity) {
+                const uint curr_index = skin.slot * 2u + cache.parity;
+                const uint prev_index = skin.slot * 2u + (cache.parity ^ 1u);
+                const SkinState prev = pc.states.data[prev_index];
+                const bool prev_ok = (skin.joint_count & SKIN_DISCONTINUOUS) == 0u && prev.frame + 1u == cache.frame && prev.lod == lod;
+                const SkinQuant quant = skin_quant(skin);
+                pc.states.data[curr_index] = SkinState(quant.lo, cache.frame, quant.extent, lod);
+                if (!prev_ok) pc.states.data[prev_index] = SkinState(quant.lo, cache.frame - 1u, quant.extent, lod);
+                s_lod = lod;
+                s_prev_flag = prev_ok ? 0u : SKIN_WORK_PREV;
+            }
+        }
+    }
+    barrier();
+    const uint lod_index = s_lod;
+    if (lod_index == SKIN_SLOT_NONE) return;
+
+    const MeshLod lod = pc.geometry.lods.data[mesh.lod_base + lod_index];
+    for (uint p = 0u; p < lod.page_count; p++) {
+        const uvec2 page = pc.geometry.page_meshlets.data[mesh.page_base + lod.page_first + p];
+        for (uint k = gl_LocalInvocationIndex; k < page.y; k += gl_WorkGroupSize.x) {
+            const uint slot = atomicAdd(pc.work.count, 1u);
+            if (slot < pc.work_capacity) pc.work.data[slot] = uvec2(skin_id | s_prev_flag, page.x + k);
+        }
+    }
+    barrier();
+    if (gl_LocalInvocationIndex == 0u) atomicMax(pc.work.groups_x, min(min(atomicAdd(pc.work.count, 0u), pc.work_capacity), 65535u));
+}

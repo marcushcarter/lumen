@@ -45,7 +45,7 @@ void OutlineFeature::_gather_mask(MaskSlot& r_slot)
         const float density = scale * ppu / distance;
         if (!std::isfinite(density) || density <= 0.0f) return;
         out[mask_count++] = { p_index, p_instance.mesh_id, p_instance.slot_base, density };
-        mask_max_nodes = std::max(mask_max_nodes, mesh->node_count);
+        mask_max_nodes = std::max(mask_max_nodes, mesh->page_count);
     };
     const StaticInstances& st = f.static_insts;
     for (uint32_t i = 0; i < (uint32_t)st.instances.size(); i++) {
@@ -94,7 +94,7 @@ void OutlineFeature::_create_mask_passes()
             VkDeviceAddress list_addr;
             VkDeviceAddress indices_addr;
             VkDeviceAddress materials_addr;
-            uint32_t cluster_capacity;
+            uint32_t meshlet_capacity;
             uint32_t index_capacity;
         } pc{};
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
@@ -103,7 +103,7 @@ void OutlineFeature::_create_mask_passes()
         pc.list_addr = list->device_address;
         pc.indices_addr = indices->device_address;
         pc.materials_addr = materials->device_address;
-        pc.cluster_capacity = MASK_MAX_CLUSTERS;
+        pc.meshlet_capacity = MASK_MAX_MESHLETS;
         pc.index_capacity = MASK_MAX_INDICES;
         cl.dd->command_bind_pipeline(cl.cmd, mask_select_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
@@ -113,6 +113,7 @@ void OutlineFeature::_create_mask_passes()
     mask_draw_pass.name = "SelectionMask";
     mask_draw_pass.category = PASS_CATEGORY_EDITOR;
     mask_draw_pass.setup = [](RenderGraph::Builder& b) {
+        if (b.graph->buffer_resource("SkinVerts")) b.read_buffer("SkinVerts", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         drivers::DeviceDriverVulkan::ImageCreateInfo ci{};
         ci.name = "SelectionMask";
         ci.format = VK_FORMAT_D32_SFLOAT;
@@ -173,7 +174,7 @@ void OutlineFeature::_create_outline_pass()
     outline_pass.setup = [this](RenderGraph::Builder& b) {
         b.read_image("G_Visibility", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         b.read_image("G_Depth", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Instances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("SelectionWords", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         if (pass_mask) b.read_image("SelectionMask", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
@@ -185,7 +186,7 @@ void OutlineFeature::_create_outline_pass()
     hover_pass.setup = [](RenderGraph::Builder& b) {
         b.read_image("G_Visibility", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         b.read_image("G_Depth", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Instances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("SelectionWords", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.write_image(editor_overlay_target(*b.graph), VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -197,14 +198,14 @@ void OutlineFeature::_dispatch(RenderGraph::CommandList& cl, bool p_hover)
 {
     auto* vis = cl.graph->image("G_Visibility");
     auto* depth = cl.graph->image("G_Depth");
-    auto* refs = cl.graph->buffer("ClusterRefs");
+    auto* refs = cl.graph->buffer("MeshletRefs");
     auto* instances = cl.graph->buffer("Instances");
     auto* mask = cl.graph->buffer("SelectionWords");
     auto* out = cl.graph->image(editor_overlay_target(*cl.graph));
     if (!vis || !depth || !refs || !instances || !mask || !out) return;
 
     struct Push {
-        VkDeviceAddress cluster_refs_addr;
+        VkDeviceAddress meshlet_refs_addr;
         VkDeviceAddress instances_addr;
         VkDeviceAddress mask_addr;
         float color[4];
@@ -236,7 +237,7 @@ void OutlineFeature::_dispatch(RenderGraph::CommandList& cl, bool p_hover)
     pc.rect[2] = (uint32_t)std::clamp(x1, 0.0f, (float)extent.width);
     pc.rect[3] = (uint32_t)std::clamp(y1, 0.0f, (float)extent.height);
     if (!(pc.rect[2] > pc.rect[0] && pc.rect[3] > pc.rect[1])) return;
-    pc.cluster_refs_addr = refs->device_address;
+    pc.meshlet_refs_addr = refs->device_address;
     pc.instances_addr = instances->device_address;
     pc.mask_addr = mask->device_address;
     const glm::vec4 c = p_hover ? hover_color : color;
@@ -274,7 +275,7 @@ Error OutlineFeature::create_resources()
     mask_slots.resize(count);
     for (MaskSlot& s : mask_slots) {
         s.instances = ctx->dd->buffer_create({ .size = MASK_INSTANCES_HEADER + (VkDeviceSize)MASK_MAX_INSTANCES * sizeof(MaskInstance), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = false, .host_visible = true, .name = "selection_mask_instances" });
-        s.list = ctx->dd->buffer_create({ .size = MASK_LIST_HEADER + (VkDeviceSize)MASK_MAX_CLUSTERS * 2 * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = true, .name = "selection_mask_list" });
+        s.list = ctx->dd->buffer_create({ .size = MASK_LIST_HEADER + (VkDeviceSize)MASK_MAX_MESHLETS * 2 * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = true, .name = "selection_mask_list" });
         s.indices = ctx->dd->buffer_create({ .size = (VkDeviceSize)MASK_MAX_INDICES * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, .device_local = true, .name = "selection_mask_indices" });
         s.materials = ctx->dd->buffer_create({ .size = (VkDeviceSize)MASK_MAX_TRIANGLES * sizeof(uint32_t), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .device_local = true, .name = "selection_mask_materials" });
         ERR_FAIL_COND_V(!s.instances.buffer || !s.list.buffer || !s.indices.buffer || !s.materials.buffer, Error::FAILED);
@@ -344,7 +345,7 @@ void OutlineFeature::build(RenderGraph& g)
     const bool hovering = hover;
     const bool outlining = any_selected && rect_max.x > rect_min.x && rect_max.y > rect_min.y;
     if (!hovering && !outlining) return;
-    if (!editor_overlay_target(g) || !g.image_resource("G_Visibility") || !g.image_resource("G_Depth") || !g.buffer_resource("ClusterRefs") || !g.buffer_resource("Instances")) return;
+    if (!editor_overlay_target(g) || !g.image_resource("G_Visibility") || !g.image_resource("G_Depth") || !g.buffer_resource("MeshletRefs") || !g.buffer_resource("Instances")) return;
 
     const uint32_t slot = g.current_frame;
     drivers::DeviceDriverVulkan::Buffer& buf = mask_buffers[slot];

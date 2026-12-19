@@ -15,11 +15,11 @@ struct StaticInstances
 {
     std::vector<Instance> instances;
     std::vector<Transform> transforms;
-    std::vector<uint32_t> cluster_counts;
+    std::vector<uint32_t> meshlet_counts;
     std::vector<vec3> bounds_min;
     std::vector<vec3> bounds_max;
     InstanceBvh bvh;
-    uint32_t cluster_ref_capacity = 0;
+    uint32_t meshlet_ref_capacity = 0;
 
     uint64_t version = 0;
     uint64_t world_version = UINT64_MAX;
@@ -32,11 +32,11 @@ struct StaticInstances
     void clear() {
         instances.clear();
         transforms.clear();
-        cluster_counts.clear();
+        meshlet_counts.clear();
         bounds_min.clear();
         bounds_max.clear();
         bvh.clear();
-        cluster_ref_capacity = 0;
+        meshlet_ref_capacity = 0;
         world_version = UINT64_MAX;
         geometry_version = UINT64_MAX;
         model_version = UINT64_MAX;
@@ -84,7 +84,7 @@ struct FrameData
     std::vector<uint32_t> candidates;
     uint32_t instance_count = 0;
     uint32_t candidate_count = 0;
-    uint32_t cluster_ref_capacity = 0;
+    uint32_t meshlet_ref_capacity = 0;
 
     static constexpr float DEFAULT_EXPOSURE = 0.5f;
     static constexpr float HDR_PAPER_NITS = 203.0f;
@@ -152,6 +152,9 @@ struct FrameData
         uint32_t joint_size = 0;
         uint64_t written_curr[JOINT_FRAMES] = { UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX };
         uint64_t written_prev[JOINT_FRAMES] = { UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX };
+        uint32_t skin_vertex_base = UINT32_MAX;
+        uint32_t skin_vertex_size = 0;
+        uint32_t skin_slot = UINT32_MAX;
     };
     std::vector<EntityCache> entity_cache;
 
@@ -169,11 +172,21 @@ struct FrameData
     JointMatrices* joint_target = nullptr;
     uint32_t joint_frame = 0;
 
+    std::vector<uvec2> skin_vertex_free;
+    uint32_t skin_vertex_top = 0;
+    std::vector<uint32_t> skin_slot_free;
+    uint32_t skin_slot_top = 0;
+    uint32_t skin_frame = 2;
+    uint32_t skin_work_capacity = 0;
+    bool skin_states_clear = true;
+    drivers::DeviceDriverVulkan::Buffer* skin_verts = nullptr;
+
     StaticInstances static_insts;
 
     void reset();
     uint32_t joint_alloc(uint32_t p_count);
     void joint_release(EntityCache& r_cache);
+    bool skin_vertex_alloc(EntityCache& r_cache, uint32_t p_count);
     void joint_clear();
 };
 

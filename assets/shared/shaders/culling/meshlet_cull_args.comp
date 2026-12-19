@@ -4,10 +4,10 @@
 
 layout(local_size_x = 1) in;
 
-layout(buffer_reference, scalar) buffer ClusterRefsBuffer { uint count; uint requested; };
+layout(buffer_reference, scalar) buffer MeshletRefsBuffer { uint count; uint requested; };
 layout(buffer_reference, scalar) writeonly buffer IndirectDispatch { uint x; uint y; uint z; };
-layout(buffer_reference, scalar) writeonly buffer VisibleClusterBuffer { uint count; };
-layout(buffer_reference, scalar) writeonly buffer ClusterRetestBuffer { uint count; };
+layout(buffer_reference, scalar) writeonly buffer VisibleMeshletBuffer { uint count; };
+layout(buffer_reference, scalar) writeonly buffer MeshletRetestBuffer { uint count; };
 const uint COMPACT_ARGS_UINTS = 52u;
 const uint COMPACT_CMD_COUNT = 8u;
 const uint COMPACT_CMD_UINTS = 5u;
@@ -15,11 +15,11 @@ const uint COMPACT_CMD_UINTS = 5u;
 layout(buffer_reference, scalar) writeonly buffer CompactArgsInit { uint data[COMPACT_ARGS_UINTS]; };
 
 layout(push_constant) uniform Push {
-    ClusterRefsBuffer cluster_refs;
+    MeshletRefsBuffer meshlet_refs;
     IndirectDispatch cull_args;
-    VisibleClusterBuffer visible_clusters;
-    VisibleClusterBuffer visible_clusters2;
-    ClusterRetestBuffer cluster_retest;
+    VisibleMeshletBuffer visible_meshlets;
+    VisibleMeshletBuffer visible_meshlets2;
+    MeshletRetestBuffer meshlet_retest;
     CompactArgsInit compact_args;
     uint ref_capacity;
     uint init_compact;
@@ -27,10 +27,10 @@ layout(push_constant) uniform Push {
 } pc;
 
 void main() {
-    uint requested = pc.cluster_refs.count;
+    uint requested = pc.meshlet_refs.count;
     uint count = min(requested, pc.ref_capacity);
-    pc.cluster_refs.requested = requested;
-    pc.cluster_refs.count = count;
+    pc.meshlet_refs.requested = requested;
+    pc.meshlet_refs.count = count;
 
     uint groups = (count + 63u) / 64u;
     pc.cull_args.x = min(groups, 65535u);
@@ -38,9 +38,9 @@ void main() {
     pc.cull_args.z = 1u;
 
     if (pc.keep_lists == 0u) {
-        pc.visible_clusters.count = 0u;
-        pc.visible_clusters2.count = 0u;
-        pc.cluster_retest.count = 0u;
+        pc.visible_meshlets.count = 0u;
+        pc.visible_meshlets2.count = 0u;
+        pc.meshlet_retest.count = 0u;
     }
 
     if (pc.init_compact != 0u) {

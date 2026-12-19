@@ -20,7 +20,7 @@ Error Scene::initialize()
     component_register_saved<NameComponent>("Name", "name", false);
     component_register_saved<ParentComponent>("Parent", "parent", false);
     component_register_saved<TransformComponent>("Transform", "transform");
-    component_register_saved<MeshComponent>("Mesh", "mesh");
+    component_register_saved<MeshInstanceComponent>("Mesh Instance", "mesh");
     component_register<PoseComponent>("Pose", false);
     component_register<InitialVelocityComponent>("Initial Velocity", false);
     component_register_saved<CollisionComponent>("Collision", "collision");
@@ -31,7 +31,6 @@ Error Scene::initialize()
     component_register_saved<AttentionPointComponent>("Attention Point", "attention_point");
     component_register_saved<TemplateInstanceComponent>("Template", "template", false);
     component_register<TemplatePartComponent>("Template Part", false);
-    component_register_saved<StaticTag>("Static", "static", false);
     component_register_saved<DisabledTag>("Disabled", "disabled", false);
     component_register<EditorExpandedTag>("Expanded", false);
 

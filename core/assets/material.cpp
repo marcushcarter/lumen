@@ -26,24 +26,6 @@ AlphaMode alpha_mode_from_name(const std::string& p_name, AlphaMode p_fallback)
     return p_fallback;
 }
 
-const char* shading_model_name(ShadingModel p_model)
-{
-    switch (p_model) {
-        case ShadingModel::DEFAULT_LIT: return "Default Lit";
-        case ShadingModel::UNLIT: return "Unlit";
-        case ShadingModel::COUNT: break;
-    }
-    return "Default Lit";
-}
-
-ShadingModel shading_model_from_name(const std::string& p_name, ShadingModel p_fallback)
-{
-    for (uint8_t i = 0; i < (uint8_t)ShadingModel::COUNT; ++i) {
-        if (p_name == shading_model_name((ShadingModel)i)) return (ShadingModel)i;
-    }
-    return p_fallback;
-}
-
 namespace {
 
 struct Reader
@@ -66,7 +48,6 @@ struct Reader
     }
     void operator()(const char* p_key, TextureChannel& r_v) { r_v = texture_channel_from_name(section[p_key].value_or(std::string{}), r_v); }
     void operator()(const char* p_key, AlphaMode& r_v) { r_v = alpha_mode_from_name(section[p_key].value_or(std::string{}), r_v); }
-    void operator()(const char* p_key, ShadingModel& r_v) { r_v = shading_model_from_name(section[p_key].value_or(std::string{}), r_v); }
 };
 
 struct Writer
@@ -79,35 +60,17 @@ struct Writer
     void operator()(const char* p_key, const glm::vec3& p_v) { out.insert_or_assign(p_key, toml::array{ (double)p_v.x, (double)p_v.y, (double)p_v.z }); }
     void operator()(const char* p_key, TextureChannel p_v) { out.insert_or_assign(p_key, texture_channel_name(p_v)); }
     void operator()(const char* p_key, AlphaMode p_v) { out.insert_or_assign(p_key, alpha_mode_name(p_v)); }
-    void operator()(const char* p_key, ShadingModel p_v) { out.insert_or_assign(p_key, shading_model_name(p_v)); }
 };
 
 template <typename P, typename V>
 void _fields(P& m, V&& v)
 {
-    v("shading_model", m.shading_model);
     v("alpha_mode", m.alpha_mode);
     v("two_sided", m.two_sided);
     v("mask_texture", m.mask_texture);
     v("mask_channel", m.mask_channel);
     v("alpha_cutoff", m.alpha_cutoff);
-
     v("color", m.color);
-    v("base_color_texture", m.base_color_texture);
-    v("normal_texture", m.normal_texture);
-    v("normal_scale", m.normal_scale);
-    v("roughness", m.roughness);
-    v("roughness_texture", m.roughness_texture);
-    v("roughness_channel", m.roughness_channel);
-    v("metallic", m.metallic);
-    v("metallic_texture", m.metallic_texture);
-    v("metallic_channel", m.metallic_channel);
-    v("emissive_color", m.emissive_color);
-    v("emissive_texture", m.emissive_texture);
-    v("emissive_intensity", m.emissive_intensity);
-    v("ao_texture", m.ao_texture);
-    v("ao_channel", m.ao_channel);
-    v("ao_strength", m.ao_strength);
 }
 
 }
@@ -165,10 +128,7 @@ Error Material::load_cooked(const std::filesystem::path& p_path)
 
     MaterialParams p;
     std::memcpy(&p, payload.data(), sizeof(p));
-    if (p.alpha_mode > AlphaMode::BLEND || p.shading_model >= ShadingModel::COUNT) return FAILED;
-    for (TextureChannel c : { p.mask_channel, p.roughness_channel, p.metallic_channel, p.ao_channel }) {
-        if (c > TextureChannel::A) return FAILED;
-    }
+    if (p.alpha_mode > AlphaMode::BLEND || p.mask_channel > TextureChannel::A) return FAILED;
 
     *this = Material{};
     static_cast<MaterialParams&>(*this) = p;

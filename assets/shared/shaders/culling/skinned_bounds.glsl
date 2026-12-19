@@ -10,16 +10,16 @@ const uint SKINNED_ROWS_PER_JOINT = 6u;
 const uint SKIN_CURR_ROWS = 0u;
 const uint SKIN_PREV_ROWS = 3u;
 
-uvec2 skinned_cluster_joint_range(GeometryBuffer p_geometry, uint p_cluster) {
-    const uint format = cluster_streams(p_geometry, p_cluster).skin_format;
+uvec2 skinned_meshlet_joint_range(GeometryBuffer p_geometry, uint p_meshlet) {
+    const uint format = meshlet_streams(p_geometry, p_meshlet).skin_format;
     const uint influences = format & 7u;
     const uint joint_bits = (format >> 3u) & 15u;
     const uint joint_lo = (format >> 8u) & 0xFFu;
     return uvec2(joint_lo, joint_lo + (influences == 0u ? 1u : (1u << joint_bits)));
 }
 
-bool skinned_cluster_rigid(GeometryBuffer p_geometry, uint p_cluster) {
-    const uint format = cluster_streams(p_geometry, p_cluster).skin_format;
+bool skinned_meshlet_rigid(GeometryBuffer p_geometry, uint p_meshlet) {
+    const uint format = meshlet_streams(p_geometry, p_meshlet).skin_format;
     return (format & 7u) <= 1u && ((format >> 3u) & 15u) == 0u;
 }
 
@@ -48,8 +48,8 @@ bool _skinned_box_valid(vec3 p_lo, vec3 p_hi) {
     return !(any(isnan(p_lo)) || any(isnan(p_hi)) || any(isinf(p_lo)) || any(isinf(p_hi)));
 }
 
-bool skinned_cluster_boxes(CameraBuffer p_camera, GeometryBuffer p_geometry, Mesh p_mesh, SkinInstance p_skin, uint p_cluster, bool p_want_prev, out vec3 r_min, out vec3 r_extent, out vec3 r_prev_min, out vec3 r_prev_extent, out bool r_prev_valid) {
-    const uvec2 range = skinned_cluster_joint_range(p_geometry, p_cluster);
+bool skinned_meshlet_boxes(CameraBuffer p_camera, GeometryBuffer p_geometry, Mesh p_mesh, SkinInstance p_skin, uint p_meshlet, bool p_want_prev, out vec3 r_min, out vec3 r_extent, out vec3 r_prev_min, out vec3 r_prev_extent, out bool r_prev_valid) {
+    const uvec2 range = skinned_meshlet_joint_range(p_geometry, p_meshlet);
     const uint last = min(range.y, skin_joints(p_skin));
     r_min = vec3(0.0);
     r_extent = vec3(0.0);
@@ -59,7 +59,7 @@ bool skinned_cluster_boxes(CameraBuffer p_camera, GeometryBuffer p_geometry, Mes
     if (range.x >= last || last - range.x > SKINNED_BOUNDS_MAX_JOINTS) return false;
 
     vec3 bind_min, bind_extent;
-    cluster_box(p_geometry, p_mesh, p_cluster, bind_min, bind_extent);
+    meshlet_box(p_geometry, p_mesh, p_meshlet, bind_min, bind_extent);
     const vec4 center = vec4(bind_min + bind_extent * 0.5, 1.0);
     const float radius = length(bind_extent) * 0.5;
 
@@ -83,10 +83,10 @@ bool skinned_cluster_boxes(CameraBuffer p_camera, GeometryBuffer p_geometry, Mes
     return true;
 }
 
-bool skinned_cluster_box(CameraBuffer p_camera, GeometryBuffer p_geometry, Mesh p_mesh, SkinInstance p_skin, uint p_cluster, out vec3 r_min, out vec3 r_extent) {
+bool skinned_meshlet_box(CameraBuffer p_camera, GeometryBuffer p_geometry, Mesh p_mesh, SkinInstance p_skin, uint p_meshlet, out vec3 r_min, out vec3 r_extent) {
     vec3 prev_min, prev_extent;
     bool prev_valid;
-    return skinned_cluster_boxes(p_camera, p_geometry, p_mesh, p_skin, p_cluster, false, r_min, r_extent, prev_min, prev_extent, prev_valid);
+    return skinned_meshlet_boxes(p_camera, p_geometry, p_mesh, p_skin, p_meshlet, false, r_min, r_extent, prev_min, prev_extent, prev_valid);
 }
 
 #endif

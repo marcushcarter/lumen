@@ -18,7 +18,7 @@ const uint DISPATCH_MAX = 65535u;
 
 void main() {
     if (pc.mode == 0u) {
-        const uint n = min(pc.list.cluster_count, pc.list.capacity);
+        const uint n = min(pc.list.meshlet_count, pc.list.capacity);
         pc.list.compact_dispatch = uvec3(min(n, DISPATCH_MAX), (n + DISPATCH_MAX - 1u) / DISPATCH_MAX, 1u);
         return;
     }

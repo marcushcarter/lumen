@@ -12,13 +12,13 @@ vec4 sun_cascade_vertex(bool p_uv, out vec2 r_uv, out uint r_material) {
     const uvec2 e = pc.list.entries[key >> SUN_CASCADE_SLOT_SHIFT];
     const Instance inst = pc.instances.data[e.x];
     const Mesh mesh = pc.geometry.meshes.data[inst.mesh_id];
-    const ClusterStreams streams = cluster_streams(pc.geometry, e.y);
+    const MeshletStreams streams = meshlet_streams(pc.geometry, e.y);
     vec3 p = stream_position(pc.geometry, streams, local, mesh.pos_min, mesh.pos_extent);
-    if (inst.skin_id != SKIN_NONE) p = skin_point(skin_vertex_rows(pc.camera, pc.geometry, streams, local, pc.camera.skins.data[inst.skin_id].joint_base, SKIN_CURR), p);
+    if (inst.skin_id != SKIN_NONE) p = skin_local_position(pc.camera, pc.geometry, inst.skin_id, e.y, streams, local, p, false);
     if (p_uv) {
         r_uv = stream_uv(pc.geometry, streams, local, mesh.uv_min, mesh.uv_extent);
-        const uint cluster_slot = pc.geometry.cluster_slots.data[e.y];
-        if (cluster_slot != CLUSTER_SLOT_MIXED) r_material = slot_material(geometry_slot_entry(pc.geometry, inst.slot_base, cluster_slot));
+        const uint meshlet_slot = pc.geometry.meshlet_slots.data[e.y];
+        if (meshlet_slot != MESHLET_SLOT_MIXED) r_material = slot_material(geometry_slot_entry(pc.geometry, inst.slot_base, meshlet_slot));
     }
     return sun_cascade_clip(pc.light, pc.cascade, (pc.transforms.data[inst.transform_id].curr_mtx * vec4(p, 1.0)).xyz);
 }

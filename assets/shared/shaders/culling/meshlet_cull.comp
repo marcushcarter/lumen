@@ -16,45 +16,42 @@
 
 layout(local_size_x = 64) in;
 
-layout(buffer_reference, scalar) readonly buffer ClusterRefsBuffer { uint count; uint _pad; uvec2 data[]; };
-layout(buffer_reference, scalar) buffer ClusterListBuffer { uint count; uint data[]; };
-layout(buffer_reference, scalar) buffer SkinListBuffer { uint count; uint groups_x; uint groups_y; uint groups_z; uint data[]; };
+layout(buffer_reference, scalar) readonly buffer MeshletRefsBuffer { uint count; uint _pad; uvec2 data[]; };
+layout(buffer_reference, scalar) buffer MeshletListBuffer { uint count; uint data[]; };
 
 layout(push_constant) uniform Push {
     CameraBuffer camera;
     GeometryBuffer geometry;
     InstanceBuffer instances;
     TransformBuffer transforms;
-    ClusterRefsBuffer cluster_refs;
-    ClusterListBuffer visible_clusters;
-    ClusterListBuffer cluster_retest;
-    SkinListBuffer skin_clusters;
+    MeshletRefsBuffer meshlet_refs;
+    MeshletListBuffer visible_meshlets;
+    MeshletListBuffer meshlet_retest;
     uint hiz_index;
     uint hiz_mips;
     uint hiz_enabled;
-    uint skin_enabled;
     vec2 screen_size;
 } pc;
 
 void main() {
     uint id = (gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x) * 64u + gl_LocalInvocationID.x;
-    bool valid = id < pc.cluster_refs.count;
+    bool valid = id < pc.meshlet_refs.count;
 
     bool occluded = false;
     bool backfacing = false;
     bool skinned = false;
     if (valid) {
-        uvec2 ref = pc.cluster_refs.data[id];
+        uvec2 ref = pc.meshlet_refs.data[id];
         Instance instance = pc.instances.data[ref.x];
         skinned = instance.skin_id != SKIN_NONE;
         const mat4 curr = pc.transforms.data[instance.transform_id].curr_mtx;
-        backfacing = cluster_backfacing(pc.camera, pc.geometry, instance, curr, ref.y);
+        backfacing = meshlet_backfacing(pc.camera, pc.geometry, instance, curr, ref.y);
         if (!backfacing && skinned) {
             const Mesh mesh = pc.geometry.meshes.data[instance.mesh_id];
             const SkinInstance skin = pc.camera.skins.data[instance.skin_id];
             vec3 box_min, box_extent, prev_min, prev_extent;
             bool prev_valid;
-            if (skinned_cluster_boxes(pc.camera, pc.geometry, mesh, skin, ref.y, pc.hiz_enabled != 0u, box_min, box_extent, prev_min, prev_extent, prev_valid)) {
+            if (skinned_meshlet_boxes(pc.camera, pc.geometry, mesh, skin, ref.y, pc.hiz_enabled != 0u, box_min, box_extent, prev_min, prev_extent, prev_valid)) {
                 const vec3 center = (curr * vec4(box_min + box_extent * 0.5, 1.0)).xyz;
                 backfacing = frustum_cull_sphere(pc.camera, center, length(box_extent) * 0.5 * transform_max_scale(curr));
                 if (!backfacing && prev_valid) occluded = hiz_occluded_box(pc.hiz_index, pc.hiz_mips, pc.screen_size, pc.camera.prev_view_proj, pc.transforms.data[instance.transform_id].prev_mtx, prev_min, prev_extent);
@@ -63,37 +60,27 @@ void main() {
         if (!backfacing && !skinned && pc.hiz_enabled != 0u) {
             mat4 model = pc.transforms.data[instance.transform_id].prev_mtx;
             vec3 box_min, box_extent;
-            cluster_box(pc.geometry, pc.geometry.meshes.data[instance.mesh_id], ref.y, box_min, box_extent);
+            meshlet_box(pc.geometry, pc.geometry.meshes.data[instance.mesh_id], ref.y, box_min, box_extent);
             occluded = hiz_occluded_box(pc.hiz_index, pc.hiz_mips, pc.screen_size, pc.camera.prev_view_proj, model, box_min, box_extent);
         }
     }
 
     bool to_visible = valid && !backfacing && !occluded;
     bool to_retest = valid && !backfacing && occluded;
-    bool to_skin = to_visible && skinned && pc.skin_enabled != 0u;
 
     uvec4 vb = subgroupBallot(to_visible);
     uvec4 rb = subgroupBallot(to_retest);
-    uvec4 sb = subgroupBallot(to_skin);
     uint vn = subgroupBallotBitCount(vb);
     uint rn = subgroupBallotBitCount(rb);
-    uint sn = subgroupBallotBitCount(sb);
     uint vbase = 0u;
     uint rbase = 0u;
-    uint sbase = 0u;
     if (subgroupElect()) {
-        if (vn > 0u) vbase = atomicAdd(pc.visible_clusters.count, vn);
-        if (rn > 0u) rbase = atomicAdd(pc.cluster_retest.count, rn);
-        if (sn > 0u) {
-            sbase = atomicAdd(pc.skin_clusters.count, sn);
-            atomicMax(pc.skin_clusters.groups_x, (sbase + sn + 63u) / 64u);
-        }
+        if (vn > 0u) vbase = atomicAdd(pc.visible_meshlets.count, vn);
+        if (rn > 0u) rbase = atomicAdd(pc.meshlet_retest.count, rn);
     }
     vbase = subgroupBroadcastFirst(vbase);
     rbase = subgroupBroadcastFirst(rbase);
-    sbase = subgroupBroadcastFirst(sbase);
 
-    if (to_visible) pc.visible_clusters.data[vbase + subgroupBallotExclusiveBitCount(vb)] = id;
-    if (to_retest) pc.cluster_retest.data[rbase + subgroupBallotExclusiveBitCount(rb)] = id;
-    if (to_skin) pc.skin_clusters.data[sbase + subgroupBallotExclusiveBitCount(sb)] = id;
+    if (to_visible) pc.visible_meshlets.data[vbase + subgroupBallotExclusiveBitCount(vb)] = id;
+    if (to_retest) pc.meshlet_retest.data[rbase + subgroupBallotExclusiveBitCount(rb)] = id;
 }

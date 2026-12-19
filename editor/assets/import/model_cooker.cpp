@@ -201,9 +201,7 @@ static Material _build_material(const std::vector<TextureCooker::Job>& p_texture
     m.alpha_mode = _alpha_mode(p_mat);
     m.alpha_cutoff = _alpha_cutoff(p_mat);
     m.color = _base_color(p_mat);
-    m.base_color_texture = _texture_guid(p_textures, p_maps.base);
-    m.normal_texture = _texture_guid(p_textures, p_maps.normal);
-    if (m.alpha_mode == AlphaMode::MASKED) m.mask_texture = m.base_color_texture;
+    if (m.alpha_mode == AlphaMode::MASKED) m.mask_texture = _texture_guid(p_textures, p_maps.base);
     return m;
 }
 
@@ -293,7 +291,7 @@ static ImportLocation _import_location(const std::filesystem::path& p_dst_dir, c
 bool ModelCooker::_import_skeleton(const Job& p_job, const aiScene* p_scene, Skeleton& r_skeleton)
 {
     r_skeleton = {};
-    if (!p_job.settings.mesh_settings.load_skeleton || !SkeletonCooker::build(p_scene, p_job.settings.mesh_settings, r_skeleton)) return false;
+    if (!SkeletonCooker::build(p_scene, p_job.settings.mesh_settings, r_skeleton)) return false;
     r_skeleton.guid = p_job.mesh_guid;
     return true;
 }
@@ -362,18 +360,10 @@ struct CollisionPlan
 static CollisionPlan _plan_collision(const ModelCooker::Job& p_job, const aiScene* p_scene)
 {
     CollisionPlan plan;
-    plan.settings = p_job.settings.mesh_settings.collision;
+    plan.settings = CollisionSettings{};
     bool skinned = false;
     for (uint32_t m = 0; m < p_scene->mNumMeshes && !skinned; m++) skinned = p_scene->mMeshes[m]->mNumBones > 0;
-    skinned = skinned && p_job.settings.mesh_settings.load_skeleton;
-    std::error_code ec;
-    if (!std::filesystem::exists(p_job.dst_lmesh, ec)) {
-        plan.settings = CollisionSettings{};
-        plan.settings.type = CollisionType::SHAPES;
-        if (!skinned) plan.settings.shapes.push_back(collision_generated_shape(CollisionType::MESH, COLLISION_ALL_SLOTS));
-    } else if (skinned && plan.settings.type != CollisionType::SHAPES && !CollisionCooker::has_collision(p_job.dst_lmesh)) {
-        plan.settings.type = CollisionType::NONE;
-    }
+    if (skinned) plan.settings.type = CollisionType::NONE;
     if (collision_settings_empty(plan.settings)) return plan;
     plan.cook = CollisionCooker::build(p_scene, plan.settings, MeshCooker::import_matrix(p_job.settings.mesh_settings), plan.data);
     return plan;

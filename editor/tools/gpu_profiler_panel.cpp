@@ -65,8 +65,8 @@ void GpuProfilerPanel::_copy_report(EditorContext& ctx)
     }
 
     str_appendf(out, "\n--- Scene ---\n");
-    str_appendf(out, "Instances: %u (static %u), cluster ref capacity: %u\n", v.frame.instance_count, (uint32_t)v.frame.static_insts.instances.size(), v.frame.cluster_ref_capacity);
-    str_appendf(out, "Meshes loaded: %zu, cluster pool extent: %u\n", r.geometry.mesh_guids.size() - r.geometry.free_meshes.size(), r.geometry.cluster_extent);
+    str_appendf(out, "Instances: %u (static %u), meshlet ref capacity: %u\n", v.frame.instance_count, (uint32_t)v.frame.static_insts.instances.size(), v.frame.meshlet_ref_capacity);
+    str_appendf(out, "Meshes loaded: %zu, meshlet pool extent: %u\n", r.geometry.mesh_guids.size() - r.geometry.free_meshes.size(), r.geometry.meshlet_extent);
     {
         const GeometryPool::StreamStats& st = r.geometry.stream_stats;
         str_appendf(out, "Streaming: %.1f / %.1f MB, pages %u / %u, in flight %u, failed %u\n", (double)st.resident_bytes / (1024.0 * 1024.0), (double)st.budget_bytes / (1024.0 * 1024.0), st.resident_pages, st.streamed_pages, st.in_flight, st.failed_pages);
@@ -80,7 +80,7 @@ void GpuProfilerPanel::_copy_report(EditorContext& ctx)
     }
     if (ctx.render_path && ctx.render_path->geometry.compact_raster_frame) {
         const GeometryFeature& geo = ctx.render_path->geometry;
-        str_appendf(out, "Compact raster: capacity %u tris (%.1f MB), demand %u tris, spilled clusters %u, resizes %u\n", geo.compact_capacity, (double)geo.compact_capacity * 16.0 / (1024.0 * 1024.0), geo.compact_demand, geo.compact_spilled, geo.compact_resizes);
+        str_appendf(out, "Compact raster: capacity %u tris (%.1f MB), demand %u tris, spilled meshlets %u, resizes %u\n", geo.compact_capacity, (double)geo.compact_capacity * 16.0 / (1024.0 * 1024.0), geo.compact_demand, geo.compact_spilled, geo.compact_resizes);
         str_appendf(out, "Raster bins (capacity/demand tris): opaque %u/%u, two-sided %u/%u, masked %u/%u, masked two-sided %u/%u\n", geo.compact_bin_capacity[0], geo.compact_bin_demand[0], geo.compact_bin_capacity[1], geo.compact_bin_demand[1], geo.compact_bin_capacity[2], geo.compact_bin_demand[2], geo.compact_bin_capacity[3], geo.compact_bin_demand[3]);
     }
 
@@ -426,7 +426,6 @@ void GpuProfilerPanel::_canvas_begin(const char* p_id, float p_total_ms, float p
     c.px = c.width / new_range_ms;
     c.dragging = panning || ImGui::IsMouseDragging(ImGuiMouseButton_Left) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle);
 
-    // alternating millisecond stripes and the ruler
     const float visible_ms = c.width / c.px;
     const float block_ms = visible_ms >= 1.5f ? 1.0f : visible_ms >= 0.15f ? 0.1f : 0.01f;
     const float end_ms = visible_start + new_range_ms;

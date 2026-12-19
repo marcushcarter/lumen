@@ -7,11 +7,13 @@ namespace hh {
 using namespace glm;
 
 static constexpr uint32_t MAX_INSTANCES = 64u * 1024;
-static constexpr uint32_t MAX_CLUSTER_REFS = (1u << 22) - 1;
+static constexpr uint32_t MAX_MESHLET_REFS = (1u << 22) - 1;
 static constexpr uint32_t MAX_SKINNED_INSTANCES = 4u * 1024;
 static constexpr uint32_t MAX_SKIN_JOINTS = 64u * 1024;
+static constexpr uint32_t MAX_SKIN_VERTICES = 2u * 1024 * 1024;
 static constexpr uint32_t SKIN_NONE = 0xFFFFFFFFu;
 static constexpr uint32_t INSTANCE_FLAG_PLAYER = 1u << 0;
+static constexpr uint32_t INSTANCE_FLAG_TERRAIN_MESH = 1u << 1;
 static constexpr uint32_t SUN_CASCADE_COUNT = 6;
 static constexpr uint32_t SUN_NEAR_FIELD = 0;
 static constexpr uint32_t SUN_DYNAMIC0 = 1;
@@ -21,7 +23,7 @@ static constexpr uint32_t SUN_STATIC1 = 4;
 static constexpr uint32_t SUN_TERRAIN = 5;
 static constexpr uint32_t SUN_DYNAMIC_COUNT = 2;
 static constexpr uint32_t SUN_SHADOW_NONE = 0xFFFFFFFFu;
-static constexpr uint32_t SUN_CASCADE_MAX_CLUSTERS = 128u * 1024;
+static constexpr uint32_t SUN_CASCADE_MAX_MESHLETS = 128u * 1024;
 static constexpr uint32_t SUN_CASCADE_MAX_PLANES = 16;
 static constexpr uint32_t SUN_RECEIVER_SIZE = 128;
 static constexpr uint32_t SUN_RECEIVER_LEVELS = 8;
@@ -41,6 +43,7 @@ struct CameraUniform
     vec4 jitter;
     uint64_t skins;
     uint64_t joints;
+    uint64_t skin_cache;
 };
 
 struct DirectLight
@@ -148,9 +151,39 @@ struct SkinInstance
     uint32_t joint_base;
     vec3 box_extent;
     uint32_t joint_count;
+    uint32_t instance_id;
+    uint32_t vertex_base;
+    uint32_t vertex_capacity;
+    uint32_t slot;
 };
-static_assert(sizeof(SkinInstance) == 32, "SkinInstance layout changed");
+static_assert(sizeof(SkinInstance) == 48, "SkinInstance layout changed");
 inline constexpr uint32_t SKIN_VIEW_SPLIT = 0x80000000u;
+inline constexpr uint32_t SKIN_DISCONTINUOUS = 0x40000000u;
+inline constexpr uint32_t SKIN_SLOT_NONE = 0xFFFFFFFFu;
+
+struct SkinState
+{
+    vec3 lo;
+    uint32_t frame;
+    vec3 extent;
+    uint32_t lod;
+};
+static_assert(sizeof(SkinState) == 32, "SkinState must match the GPU SkinState");
+
+struct SkinCacheHeader
+{
+    uint32_t frame;
+    uint32_t parity;
+    uint32_t vertex_capacity;
+    uint32_t _pad;
+    uint64_t positions;
+    uint64_t normals;
+    uint64_t states;
+};
+inline constexpr uint64_t SKIN_POSITIONS_BYTES = 2ull * MAX_SKIN_VERTICES * 2 * sizeof(uint32_t);
+inline constexpr uint64_t SKIN_NORMALS_BYTES = (uint64_t)MAX_SKIN_VERTICES * sizeof(uint32_t);
+inline constexpr uint64_t SKIN_STATES_BYTES = 2ull * MAX_SKINNED_INSTANCES * sizeof(SkinState);
+inline constexpr uint64_t SKIN_VERTS_BYTES = SKIN_POSITIONS_BYTES + SKIN_NORMALS_BYTES + SKIN_STATES_BYTES;
 
 struct JointMatrices
 {
@@ -203,18 +236,8 @@ struct GPUMaterial
     uint32_t mask_tex;
     float alpha_cutoff;
     uint32_t color;
-    uint32_t base_tex;
-    uint32_t normal_tex;
-    uint32_t surface;
-    uint32_t roughness_tex;
-    uint32_t metallic_tex;
-    uint32_t ao_tex;
-    uint32_t emissive_tex;
-    uint32_t emissive_color;
-    float emissive_intensity;
-    float normal_scale;
 };
-static_assert(sizeof(GPUMaterial) == 56, "GPUMaterial layout changed");
+static_assert(sizeof(GPUMaterial) == 16, "GPUMaterial layout changed");
 
 inline uint32_t material_unorm8(float p_v)
 {

@@ -118,7 +118,7 @@ bool TemplateDocument::frame(EditorContext& ctx)
     vec3 hi(-FLT_MAX);
     bool any = false;
     bool pending = false;
-    scene.view<MeshComponent>([&](Entity p_entity, const MeshComponent& p_model) {
+    scene.view<MeshInstanceComponent>([&](Entity p_entity, const MeshInstanceComponent& p_model) {
         const MeshSlotCache::Entry* entry = ctx.renderer->mesh_slots.get(p_model.mesh);
         if (!entry || !entry->mesh.valid()) return;
         const Mesh* mesh = ctx.renderer->geometry.get(ctx.renderer->geometry.find(entry->mesh));

@@ -11,7 +11,7 @@ struct OutlineFeature : Feature
 {
     static constexpr uint32_t MIN_MASK_BYTES = 4096;
     static constexpr uint32_t MASK_MAX_INSTANCES = 256;
-    static constexpr uint32_t MASK_MAX_CLUSTERS = 8u * 1024;
+    static constexpr uint32_t MASK_MAX_MESHLETS = 8u * 1024;
     static constexpr uint32_t MASK_MAX_TRIANGLES = 256u * 1024;
     static constexpr uint32_t MASK_MAX_INDICES = MASK_MAX_TRIANGLES * 3u;
     static constexpr uint32_t MASK_LIST_HEADER = 32;

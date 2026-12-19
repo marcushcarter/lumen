@@ -27,14 +27,14 @@ shared bool s_ok[4];
 
 void main() {
     const uint slot = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
-    if (slot >= min(pc.list.cluster_count, pc.list.capacity)) return;
+    if (slot >= min(pc.list.meshlet_count, pc.list.capacity)) return;
     const uint lid = gl_LocalInvocationID.x;
     const uvec2 e = pc.list.entries[slot];
-    const Cluster c = pc.geometry.clusters.data[e.y];
+    const Meshlet c = pc.geometry.meshlets.data[e.y];
     const uint n = c.index_count / 3u;
     const uint first = c.index_base / 3u;
     const uint slot_base = pc.instances.data[e.x].slot_base;
-    const bool mixed = pc.geometry.cluster_slots.data[e.y] == CLUSTER_SLOT_MIXED;
+    const bool mixed = pc.geometry.meshlet_slots.data[e.y] == MESHLET_SLOT_MIXED;
     const uint key = slot << SUN_CASCADE_SLOT_SHIFT;
 
     if (lid < SUN_CASCADE_KINDS) {

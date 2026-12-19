@@ -36,6 +36,8 @@ struct RenderView
     std::vector<drivers::DeviceDriverVulkan::Buffer> direct_light_buffers;
     std::vector<drivers::DeviceDriverVulkan::Buffer> skin_buffers;
     std::vector<drivers::DeviceDriverVulkan::Buffer> joint_buffers;
+    std::vector<drivers::DeviceDriverVulkan::Buffer> skin_cache_headers;
+    drivers::DeviceDriverVulkan::Buffer skin_verts;
 
     drivers::DeviceDriverVulkan::Image hiz_pyramid;
     std::vector<std::pair<uint64_t, drivers::DeviceDriverVulkan::Image>> hiz_retired;

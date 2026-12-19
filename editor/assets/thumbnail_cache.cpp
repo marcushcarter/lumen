@@ -149,7 +149,7 @@ Error ThumbnailCache::_ensure_view(EditorContext& ctx)
     world.load();
     entity = world.create();
     world.add<TransformComponent>(entity);
-    world.add<MeshComponent>(entity, { preview_sphere });
+    world.add<MeshInstanceComponent>(entity, { preview_sphere });
     world.add<PoseComponent>(entity);
     return OK;
 }
@@ -433,7 +433,7 @@ bool ThumbnailCache::_resolve(EditorContext& ctx, Guid p_guid, AssetType p_type,
             Template* tmpl = template_library().get(p_guid);
             if (!tmpl) return false;
             key = _mix(key, stamp);
-            tmpl->world.view<MeshComponent>([&](Entity p_entity, const MeshComponent& p_model) {
+            tmpl->world.view<MeshInstanceComponent>([&](Entity p_entity, const MeshInstanceComponent& p_model) {
                 if (r_job.pieces.size() >= MAX_TEMPLATE_PIECES) return;
                 uint64_t mesh_stamp = STAMP_MISSING;
                 const ParsedMesh* m = _parsed_mesh(ctx, p_model.mesh, mesh_stamp);
@@ -649,7 +649,7 @@ void ThumbnailCache::_start_next(EditorContext& ctx)
         next.camera.far_z = distance + radius * 2.0f;
 
         if (next.type != AssetType::MESH && !tmpl) r.mesh_slots.set(next.model, next.mesh, next.materials);
-        if (MeshComponent* mc = world.try_get<MeshComponent>(entity); mc && mc->mesh != next.model) {
+        if (MeshInstanceComponent* mc = world.try_get<MeshInstanceComponent>(entity); mc && mc->mesh != next.model) {
             mc->mesh = next.model;
             world.touch(entity);
         }
@@ -695,7 +695,7 @@ void ThumbnailCache::_place_template(const Job& p_job)
     for (size_t i = 1; i < p_job.pieces.size(); ++i) {
         const Entity e = world.create();
         world.add<TransformComponent>(e, transform_from_matrix(p_job.pieces[i].matrix));
-        world.add<MeshComponent>(e, { p_job.pieces[i].model });
+        world.add<MeshInstanceComponent>(e, { p_job.pieces[i].model });
         extras.push_back(e);
     }
 }

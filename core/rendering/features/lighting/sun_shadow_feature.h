@@ -15,8 +15,8 @@ struct SunShadowFeature : Feature
     static constexpr uint32_t CASCADE_KIND_MIXED = 3;
     static constexpr uint32_t CASCADE_HEADER_WORDS = 50;
     static constexpr VkDeviceSize CASCADE_HEADER_SIZE = CASCADE_HEADER_WORDS * sizeof(uint32_t);
-    static constexpr VkDeviceSize CASCADE_LIST_SIZE = CASCADE_HEADER_SIZE + (VkDeviceSize)SUN_CASCADE_MAX_CLUSTERS * sizeof(uvec2);
-    static constexpr VkDeviceSize CASCADE_SPILL_SIZE = (VkDeviceSize)CASCADE_KINDS * SUN_CASCADE_MAX_CLUSTERS * sizeof(uint32_t);
+    static constexpr VkDeviceSize CASCADE_LIST_SIZE = CASCADE_HEADER_SIZE + (VkDeviceSize)SUN_CASCADE_MAX_MESHLETS * sizeof(uvec2);
+    static constexpr VkDeviceSize CASCADE_SPILL_SIZE = (VkDeviceSize)CASCADE_KINDS * SUN_CASCADE_MAX_MESHLETS * sizeof(uint32_t);
     static constexpr uint32_t CASCADE_DRAW_STRIDE = 5 * sizeof(uint32_t);
     static constexpr uint32_t CASCADE_SPILL_DRAW_OFFSET = 20 * sizeof(uint32_t);
     static constexpr uint32_t CASCADE_SPILL_DRAW_STRIDE = 4 * sizeof(uint32_t);
@@ -53,7 +53,7 @@ struct SunShadowFeature : Feature
     std::string cascade_names[SUN_CASCADE_COUNT][NAME_COUNT];
     drivers::DeviceDriverVulkan::Image cascade_images[SUN_CASCADE_COUNT];
     bool cascade_terrain[SUN_CASCADE_COUNT] = {};
-    bool cascade_clusters[SUN_CASCADE_COUNT] = {};
+    bool cascade_meshlets[SUN_CASCADE_COUNT] = {};
     uint64_t static_version = UINT64_MAX;
     uint64_t terrain_signature = UINT64_MAX;
     std::vector<uvec2> work_scratch;

@@ -94,7 +94,7 @@ void SunShadowFeature::_create_cascade_passes(uint32_t p_cascade)
         auto* list = cl.graph->buffer(cascade_names[c][NAME_LIST]);
         if (!list) return;
         uint32_t header[CASCADE_HEADER_WORDS] = {};
-        header[CASCADE_CAPACITY_WORD] = SUN_CASCADE_MAX_CLUSTERS;
+        header[CASCADE_CAPACITY_WORD] = SUN_CASCADE_MAX_MESHLETS;
         cl.update_buffer("Sun cascade reset", *list, header, sizeof(header));
     };
 
@@ -108,6 +108,7 @@ void SunShadowFeature::_create_cascade_passes(uint32_t p_cascade)
         b.read_buffer("Transforms", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer(cascade_names[c][NAME_WORK], VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        if (b.graph->buffer_resource("SkinVerts")) b.read_buffer("SkinVerts", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         if (b.graph->buffer_resource("SunReceivers")) b.read_buffer("SunReceivers", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.write_buffer(cascade_names[c][NAME_LIST], VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
@@ -168,7 +169,7 @@ void SunShadowFeature::_create_cascade_passes(uint32_t p_cascade)
             static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
             pc.list_addr = list->device_address;
             pc.mode = p_mode;
-            pc.spill_vertices = std::max(ctx->geometry->max_cluster_tris, 1u) * 3u;
+            pc.spill_vertices = std::max(ctx->geometry->max_meshlet_tris, 1u) * 3u;
             for (uint32_t k = 0; k < CASCADE_KINDS; k++) pc.capacity[k] = cascade_capacity[c][k];
             _cascade_bases(c, pc.base);
             cl.dd->command_bind_pipeline(cl.cmd, cascade_args_pipe);
@@ -254,7 +255,8 @@ void SunShadowFeature::_create_cascade_passes(uint32_t p_cascade)
             b.read_buffer("TerrainHeights", VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         }
         b.read_buffer("DirectLight", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
-        if (!cascade_clusters[c]) return;
+        if (!cascade_meshlets[c]) return;
+        if (b.graph->buffer_resource("SkinVerts")) b.read_buffer("SkinVerts", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer(cascade_names[c][NAME_LIST], VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer(cascade_names[c][NAME_INDICES], VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
         b.read_buffer(cascade_names[c][NAME_MATERIALS], VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
@@ -285,7 +287,7 @@ void SunShadowFeature::_create_cascade_passes(uint32_t p_cascade)
             cl.dd->command_bind_push_constants(cl.cmd, sizeof(tp), &tp);
             cl.draw("Sun cascade terrain", 3);
         }
-        if (!cascade_clusters[c]) return;
+        if (!cascade_meshlets[c]) return;
         auto* list = cl.graph->buffer(cascade_names[c][NAME_LIST]);
         auto* indices = cl.graph->buffer(cascade_names[c][NAME_INDICES]);
         auto* materials = cl.graph->buffer(cascade_names[c][NAME_MATERIALS]);
@@ -647,7 +649,7 @@ void SunShadowFeature::_cascade_casters(uint32_t p_cascade)
     auto add = [&](uint32_t p_instance, uint32_t p_mesh) {
         const Mesh* mesh = ctx->geometry->get(p_mesh);
         if (!mesh) return;
-        for (uint32_t o = 0; o < mesh->node_count; o += GROUP_SIZE) work_scratch.push_back(uvec2(p_instance, o));
+        for (uint32_t o = 0; o < mesh->page_count; o += GROUP_SIZE) work_scratch.push_back(uvec2(p_instance, o));
     };
 
     const StaticInstances& st = f.static_insts;
@@ -778,7 +780,7 @@ void SunShadowFeature::build(RenderGraph& g)
     bool any = false;
     for (uint32_t c = 0; c < SUN_CASCADE_COUNT; c++) {
         cascade_terrain[c] = false;
-        cascade_clusters[c] = false;
+        cascade_meshlets[c] = false;
         if (f->direct_light.cascade_params[c].z == 0.0f || !cascade_images[c].image) {
             f->sun_cascade_history[c] = false;
             continue;
@@ -797,7 +799,7 @@ void SunShadowFeature::build(RenderGraph& g)
         _cascade_capacity_update(c);
         _cascade_casters(c);
         if (!_cascade_upload(c)) continue;
-        cascade_clusters[c] = true;
+        cascade_meshlets[c] = true;
         CascadeWork& w = cascade_work[g.current_frame % cascade_work.size()][c];
         g.import_buffer(cascade_names[c][NAME_WORK], &w.buffer, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
         g.add(&cascade_reset_pass[c]);

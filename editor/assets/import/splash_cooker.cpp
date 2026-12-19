@@ -19,7 +19,6 @@ Error SplashCooker::cook(const std::filesystem::path& p_texture_bin, const std::
         return FAILED;
     }
 
-    // Scale to cover the splash, then center-crop.
     const float cover = (std::max)((float)WIDTH / source.width, (float)HEIGHT / source.height);
     const int scaled_w = (std::max)((int)WIDTH, (int)std::lround(source.width * cover));
     const int scaled_h = (std::max)((int)HEIGHT, (int)std::lround(source.height * cover));
@@ -29,7 +28,6 @@ Error SplashCooker::cook(const std::filesystem::path& p_texture_bin, const std::
     const int crop_x = (scaled.width - (int)WIDTH) / 2;
     const int crop_y = (scaled.height - (int)HEIGHT) / 2;
 
-    // The window is opaque, so transparent pixels are composited over black.
     ImageData<uint8_t, 4> splash = ImageIO::create<uint8_t, 4>((int)WIDTH, (int)HEIGHT);
     if (!splash.valid()) {
         ImageIO::free_image(scaled);

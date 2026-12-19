@@ -24,7 +24,7 @@ struct OutlineMaskDraw {
 };
 
 layout(buffer_reference, scalar) readonly buffer OutlineMaskInstanceBuffer { uint count; uint _pad[3]; OutlineMaskInstance data[]; };
-layout(buffer_reference, scalar) buffer OutlineMaskListBuffer { OutlineMaskDraw draw; uint cluster_count; uint _pad[2]; uvec2 clusters[]; };
+layout(buffer_reference, scalar) buffer OutlineMaskListBuffer { OutlineMaskDraw draw; uint meshlet_count; uint _pad[2]; uvec2 meshlets[]; };
 layout(buffer_reference, scalar) buffer OutlineMaskIndexBuffer { uint data[]; };
 layout(buffer_reference, scalar) buffer OutlineMaskMaterialBuffer { uint data[]; };
 

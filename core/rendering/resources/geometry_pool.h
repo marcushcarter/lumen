@@ -21,22 +21,21 @@ struct GeometryAddresses
 {
     VkDeviceAddress tri_slots;
     VkDeviceAddress slot_table;
-    VkDeviceAddress clusters;
-    VkDeviceAddress groups;
+    VkDeviceAddress meshlets;
+    VkDeviceAddress lods;
     VkDeviceAddress skin;
     VkDeviceAddress meshes;
-    VkDeviceAddress cluster_streams;
+    VkDeviceAddress meshlet_streams;
     VkDeviceAddress local_triangles;
     VkDeviceAddress positions;
     VkDeviceAddress attributes;
     VkDeviceAddress materials;
-    VkDeviceAddress cluster_slots;
-    VkDeviceAddress cluster_bounds;
-    VkDeviceAddress cluster_cones;
-    VkDeviceAddress nodes;
+    VkDeviceAddress meshlet_slots;
+    VkDeviceAddress meshlet_bounds;
+    VkDeviceAddress meshlet_cones;
+    VkDeviceAddress page_meshlets;
     VkDeviceAddress page_resident;
     VkDeviceAddress page_stamp;
-    VkDeviceAddress group_refined;
     VkDeviceAddress stream_requests;
     uint32_t stream_frame;
     uint32_t stream_request_capacity;
@@ -45,11 +44,11 @@ struct GeometryAddresses
 
 struct Mesh
 {
-    uint32_t cluster_base;
-    uint32_t cluster_count;
+    uint32_t meshlet_base;
+    uint32_t meshlet_count;
     uint32_t slot_count;
-    uint32_t node_base;
-    uint32_t node_count;
+    uint32_t lod_base;
+    uint32_t lod_count;
     uint32_t page_base;
     uint32_t page_count;
     uint32_t flags;
@@ -62,21 +61,19 @@ struct Mesh
 struct GeometryPool
 {
     static constexpr uint32_t MAX_TRIS = 32u * 1024 * 1024;
-    static constexpr uint32_t MAX_CLUSTERS = 4u * 1024 * 1024;
+    static constexpr uint32_t MAX_MESHLETS = 4u * 1024 * 1024;
     static constexpr uint32_t MAX_POSITION_WORDS = 128u * 1024 * 1024;
     static constexpr uint32_t MAX_ATTRIBUTE_WORDS = 128u * 1024 * 1024;
-    static constexpr uint32_t RASTER_CLUSTER_TRIS = MESH_CLUSTER_MAX_TRIS;
-    static constexpr uint32_t RASTER_CLUSTER_VERTS = MESH_CLUSTER_MAX_VERTS;
-    static constexpr uint32_t MAX_GROUPS = 512u * 1024;
+    static constexpr uint32_t RASTER_MESHLET_TRIS = MESH_MESHLET_MAX_TRIS;
+    static constexpr uint32_t RASTER_MESHLET_VERTS = MESH_MESHLET_MAX_VERTS;
     static constexpr uint32_t MAX_SKIN_WORDS = 8u * 1024 * 1024;
     static constexpr uint32_t MAX_MESHES = 64u * 1024;
-    static constexpr uint32_t MAX_NODES = 8u * 1024 * 1024;
+    static constexpr uint32_t MAX_LODS = MAX_MESHES * MESH_MAX_LODS;
     static constexpr uint32_t MAX_PAGES = 4u * 1024 * 1024;
     static constexpr uint32_t MAX_SDF_WORDS = 64u * 1024 * 1024;
     static constexpr uint32_t SDF_NONE = UINT32_MAX;
-    static constexpr uint32_t MAX_NODE_DEPTH = 16;
     static constexpr uint32_t LOCAL_TRI_SLOT_OVERFLOW = MESH_LOCAL_SLOT_OVERFLOW;
-    static constexpr uint32_t CLUSTER_SLOT_MIXED = MESH_CLUSTER_SLOT_MIXED;
+    static constexpr uint32_t MESHLET_SLOT_MIXED = MESH_MESHLET_SLOT_MIXED;
     static constexpr uint32_t INVALID_MESH = UINT32_MAX;
     static constexpr uint32_t MESH_FLAG_STREAMED = 1u;
 
@@ -102,21 +99,20 @@ struct GeometryPool
 
     enum class ArenaKind : uint32_t {
         TRI_SLOTS,
-        CLUSTERS,
-        GROUPS,
+        MESHLETS,
+        LODS,
         SKIN,
         MESHES,
-        CLUSTER_STREAMS,
+        MESHLET_STREAMS,
         LOCAL_TRIANGLES,
         POSITIONS,
-        CLUSTER_SLOTS,
-        CLUSTER_BOUNDS,
-        NODES,
+        MESHLET_SLOTS,
+        MESHLET_BOUNDS,
+        PAGE_MESHLETS,
         PAGE_RESIDENT,
         PAGE_STAMP,
-        GROUP_REFINED,
         ATTRIBUTES,
-        CLUSTER_CONES,
+        MESHLET_CONES,
         SDF,
         COUNT,
     };
@@ -137,10 +133,10 @@ struct GeometryPool
         uint32_t position = RangeAllocator::INVALID, position_count = 0;
         uint32_t attribute = RangeAllocator::INVALID, attribute_count = 0;
         uint32_t tri = RangeAllocator::INVALID, tri_count = 0;
-        uint32_t cluster = RangeAllocator::INVALID, cluster_count = 0;
-        uint32_t group = RangeAllocator::INVALID, group_count = 0;
+        uint32_t meshlet = RangeAllocator::INVALID, meshlet_count = 0;
+        uint32_t lod = RangeAllocator::INVALID, lod_count = 0;
         uint32_t skin = RangeAllocator::INVALID, skin_count = 0;
-        uint32_t node = RangeAllocator::INVALID, node_count = 0;
+        uint32_t skin_vertices = 0;
         uint32_t page = RangeAllocator::INVALID, page_count = 0;
         uint32_t sdf = RangeAllocator::INVALID, sdf_count = 0;
     };
@@ -162,7 +158,7 @@ struct GeometryPool
         uint32_t tri, tri_count;
         uint32_t position, position_count;
         uint32_t attribute, attribute_count;
-        uint32_t cluster, cluster_count;
+        uint32_t meshlet, meshlet_count;
         uint32_t skin, skin_count;
     };
 
@@ -179,7 +175,7 @@ struct GeometryPool
         uint32_t position_count = 0;
         uint32_t attribute = RangeAllocator::INVALID;
         uint32_t attribute_count = 0;
-        uint32_t cluster = RangeAllocator::INVALID;
+        uint32_t meshlet = RangeAllocator::INVALID;
         uint32_t skin = RangeAllocator::INVALID;
         uint32_t skin_count = 0;
         uint32_t list_index = UINT32_MAX;
@@ -197,11 +193,6 @@ struct GeometryPool
         uint32_t failed_pages = 0;
         std::shared_ptr<MeshPageReader::Source> source;
         std::vector<StreamPage> pages;
-        std::vector<uint32_t> page_groups_first;
-        std::vector<uint32_t> page_groups;
-        std::vector<uint32_t> group_missing;
-        std::vector<uint32_t> page_leaves_first;
-        std::vector<uint32_t> page_leaves;
     };
 
     struct PendingGrowth {
@@ -263,15 +254,13 @@ struct GeometryPool
     RangeAllocator position_alloc;
     RangeAllocator attribute_alloc;
     RangeAllocator tri_alloc;
-    RangeAllocator cluster_alloc;
-    RangeAllocator group_alloc;
+    RangeAllocator meshlet_alloc;
+    RangeAllocator lod_alloc;
     RangeAllocator skin_alloc;
-    RangeAllocator node_alloc;
     RangeAllocator page_alloc;
     RangeAllocator sdf_alloc;
-    uint32_t cluster_extent = 0;
-    uint32_t max_cluster_tris = 0;
-    uint32_t max_node_depth = 0;
+    uint32_t meshlet_extent = 0;
+    uint32_t max_meshlet_tris = 0;
 
     std::vector<Mesh> meshes;
     std::vector<MeshRanges> mesh_ranges;
@@ -334,12 +323,11 @@ struct GeometryPool
     uint32_t _load_streamed(Guid p_guid, const std::filesystem::path& p_path, MeshData& r_tables, uint32_t p_id);
     uint32_t _claim_id();
     uint32_t _commit_id(uint32_t p_id, Guid p_guid, const Mesh& p_mesh, const MeshRanges& p_ranges, std::vector<JointBox>&& r_boxes, MeshRig&& r_rig);
-    bool _hierarchy_depth(std::vector<MeshNode>& r_nodes, const MeshRanges& p_ranges, uint32_t& r_depth) const;
 
     bool _stage(ArenaKind p_kind, uint32_t p_offset, const void* p_data, VkDeviceSize p_bytes);
     bool _stage_bytes(ArenaKind p_kind, VkDeviceSize p_dst, const void* p_data, VkDeviceSize p_bytes);
-    void _page_clusters(const MeshData& p_tables, uint32_t p_page, uint32_t p_tri, uint32_t p_group_base, std::vector<Cluster>& r_clusters, std::vector<uint32_t>& r_slots, std::vector<uint32_t>& r_bounds) const;
-    static void _rebase_streams(std::vector<MeshClusterStreams>& r_streams, uint32_t p_position, uint32_t p_attribute, uint32_t p_skin);
+    void _page_meshlets(const MeshData& p_tables, uint32_t p_page, uint32_t p_tri, std::vector<Meshlet>& r_meshlets, std::vector<uint32_t>& r_slots, std::vector<uint32_t>& r_bounds) const;
+    static void _rebase_streams(std::vector<MeshMeshletStreams>& r_streams, uint32_t p_position, uint32_t p_attribute, uint32_t p_skin);
     bool _allocate_page(StreamPage& r_page, const MeshPage& p_info, const MeshPackedPage& p_packed, bool p_wide);
     void _free_page(StreamPage& r_page, const MeshPage& p_info);
     void _retire_page(StreamPage& r_page, const MeshPage& p_info);
@@ -383,6 +371,7 @@ struct GeometryPool
 
     void posed_box(uint32_t p_id, const mat4* p_skin, uint32_t p_count, vec3& r_min, vec3& r_max) const;
 
+    uint32_t skin_vertices(uint32_t p_id) const { return get(p_id) ? mesh_ranges[p_id].skin_vertices : 0u; }
     const std::vector<JointBox>* joint_boxes(uint32_t p_id) const {
         return get(p_id) && !mesh_joint_boxes[p_id].empty() ? &mesh_joint_boxes[p_id] : nullptr;
     }

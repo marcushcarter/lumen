@@ -85,9 +85,9 @@ static void _outline_rect(EditorContext& ctx, OutlineFeature& r_outline, const S
         const TransformComponent* xf = world.try_get<TransformComponent>(e);
         if (!xf || world.has<DisabledTag>(e)) continue;
         const mat4 mvp = view_proj * world.world_matrix(e);
-        if (const MeshComponent* m = world.try_get<MeshComponent>(e)) {
+        if (const MeshInstanceComponent* m = world.try_get<MeshInstanceComponent>(e)) {
             const uint32_t mesh_index = renderer.mesh_slots.mesh_index(m->mesh);
-            const PoseComponent* pose = world.has<StaticTag>(e) ? nullptr : world.try_get<PoseComponent>(e);
+            const PoseComponent* pose = m->is_static ? nullptr : world.try_get<PoseComponent>(e);
             vec3 box_min, box_max;
             renderer.geometry.posed_box(mesh_index, pose ? pose->skin.data() : nullptr, pose ? (uint32_t)pose->skin.size() : 0u, box_min, box_max);
             if (renderer.geometry.get(mesh_index)) add_box(mvp, box_min, box_max);
@@ -321,17 +321,17 @@ void Viewport::draw_stats(EditorContext& ctx, ImVec2 p_pos)
     const uint32_t patches = terrain.owner == &v.frame && terrain.frame_active ? terrain.patch_count : 0u;
     const uint64_t terrain_tris = (uint64_t)patches * TERRAIN_QUARTER_QUADS * TERRAIN_QUARTER_QUADS * 2u;
     uint64_t mesh_tris = 0;
-    uint32_t clusters = 0;
+    uint32_t meshlets = 0;
     if (ctx.render_path) {
         const GeometryFeature& geo = ctx.render_path->geometry;
         if (geo.compact_raster_frame) mesh_tris = geo.compact_demand;
-        clusters = geo.stats.phase1_visible + geo.stats.phase2_visible;
+        meshlets = geo.stats.phase1_visible + geo.stats.phase2_visible;
     }
     char line0[256];
     const float cpu_ms = ctx.frame_stats ? std::max(ctx.frame_stats->frame_avg - ctx.frame_stats->wait_avg, 0.0f) : 0.0f;
     const float gpu_ms = ctx.frame_stats ? ctx.frame_stats->gpu_avg : 0.0f;
     const auto fps = [](float p_ms) { return p_ms > 0.0f ? 1000.0f / p_ms : 0.0f; };
-    std::snprintf(line0, sizeof(line0), "FPS Main: %.1f CPU: %.1f GPU: %.1f (ms: %.2f, %.2f, %.2f) - Instances: %u - Triangles: %llu - Clusters: %u - Patches: %u", fps(ms), fps(cpu_ms), fps(gpu_ms), ms, cpu_ms, gpu_ms, v.frame.instance_count + patches, (unsigned long long)(mesh_tris + terrain_tris), clusters, patches);
+    std::snprintf(line0, sizeof(line0), "FPS Main: %.1f CPU: %.1f GPU: %.1f (ms: %.2f, %.2f, %.2f) - Instances: %u - Triangles: %llu - Meshlets: %u - Patches: %u", fps(ms), fps(cpu_ms), fps(gpu_ms), ms, cpu_ms, gpu_ms, v.frame.instance_count + patches, (unsigned long long)(mesh_tris + terrain_tris), meshlets, patches);
 
     drivers::DeviceDriverVulkan& dd = *ctx.renderer->dd;
     VmaBudget budgets[VK_MAX_MEMORY_HEAPS] = {};

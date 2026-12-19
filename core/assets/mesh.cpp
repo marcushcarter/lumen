@@ -17,38 +17,6 @@
 
 namespace hh {
 
-const char* mesh_dag_level_name(MeshDagLevel p_level)
-{
-    switch (p_level) {
-        case MeshDagLevel::FLAT: return "flat";
-        case MeshDagLevel::CLUSTERED: return "clustered";
-        case MeshDagLevel::CLUSTERED_DAG: return "clustered_dag";
-    }
-    return "clustered_dag";
-}
-
-MeshDagLevel mesh_dag_level_from_name(const std::string& p_name, MeshDagLevel p_fallback)
-{
-    if (p_name == "flat") return MeshDagLevel::FLAT;
-    if (p_name == "clustered") return MeshDagLevel::CLUSTERED;
-    if (p_name == "clustered_dag") return MeshDagLevel::CLUSTERED_DAG;
-    return p_fallback;
-}
-
-static vec4 _sphere_union(const std::vector<vec4>& p_spheres)
-{
-    if (p_spheres.empty()) return vec4(0.0f);
-    vec3 lo(FLT_MAX), hi(-FLT_MAX);
-    for (const vec4& s : p_spheres) {
-        lo = glm::min(lo, vec3(s) - s.w);
-        hi = glm::max(hi, vec3(s) + s.w);
-    }
-    const vec3 c = (lo + hi) * 0.5f;
-    float r = 0.0f;
-    for (const vec4& s : p_spheres) r = glm::max(r, length(vec3(s) - c) + s.w);
-    return vec4(c, r);
-}
-
 static uint32_t _expand_bits10(uint32_t p_v)
 {
     p_v &= 1023u;
@@ -65,23 +33,23 @@ static uint32_t _morton(vec3 p_point, vec3 p_min, vec3 p_extent)
     return _expand_bits10((uint32_t)n.x) | (_expand_bits10((uint32_t)n.y) << 1) | (_expand_bits10((uint32_t)n.z) << 2);
 }
 
-static const char* _split_clusters(const std::vector<Cluster>& p_in, const std::vector<uint32_t>& p_indices, uint32_t p_vertex_count, std::vector<Cluster>& r_out)
+static const char* _split_meshlets(const std::vector<Meshlet>& p_in, const std::vector<uint32_t>& p_indices, uint32_t p_vertex_count, std::vector<Meshlet>& r_out)
 {
     const uint32_t index_count = (uint32_t)p_indices.size();
     std::vector<uint32_t> stamp(p_vertex_count, UINT32_MAX);
     uint32_t chunk_id = 0;
     r_out.clear();
     r_out.reserve(p_in.size());
-    for (const Cluster& src : p_in) {
-        if ((uint64_t)src.index_base + src.index_count > index_count) return "cluster index range out of bounds";
-        if (src.index_base % 3 != 0 || src.index_count % 3 != 0) return "cluster index range not triangle aligned";
+    for (const Meshlet& src : p_in) {
+        if ((uint64_t)src.index_base + src.index_count > index_count) return "meshlet index range out of bounds";
+        if (src.index_base % 3 != 0 || src.index_count % 3 != 0) return "meshlet index range not triangle aligned";
         if (src.index_count == 0) continue;
-        if (src.index_count / 3 <= MESH_CLUSTER_MAX_TRIS && src.index_count <= MESH_CLUSTER_MAX_VERTS) {
+        if (src.index_count / 3 <= MESH_MESHLET_MAX_TRIS && src.index_count <= MESH_MESHLET_MAX_VERTS) {
             r_out.push_back(src);
             continue;
         }
 
-        Cluster chunk = src;
+        Meshlet chunk = src;
         chunk.index_count = 0;
         uint32_t chunk_verts = 0;
         chunk_id++;
@@ -90,7 +58,7 @@ static const char* _split_clusters(const std::vector<Cluster>& p_in, const std::
             for (uint32_t k = 0; k < 3; k++) {
                 if (stamp[p_indices[src.index_base + i + k]] != chunk_id) fresh++;
             }
-            if (chunk.index_count / 3 + 1 > MESH_CLUSTER_MAX_TRIS || chunk_verts + fresh > MESH_CLUSTER_MAX_VERTS) {
+            if (chunk.index_count / 3 + 1 > MESH_MESHLET_MAX_TRIS || chunk_verts + fresh > MESH_MESHLET_MAX_VERTS) {
                 r_out.push_back(chunk);
                 chunk.index_base += chunk.index_count;
                 chunk.index_count = 0;
@@ -111,92 +79,20 @@ static const char* _split_clusters(const std::vector<Cluster>& p_in, const std::
     return nullptr;
 }
 
-static void _compute_child_pages(MeshData& r_data);
-
-struct NodeLeaf
+uint32_t mesh_lod_vertex_offset(const MeshData& p_data, const MeshPage& p_page, const MeshMeshlet& p_meshlet)
 {
-    MeshNode node;
-    bool root;
-    uint32_t level;
-};
-
-static void _build_nodes(const std::vector<NodeLeaf>& p_leaves, std::vector<MeshNode>& r_nodes)
-{
-    struct TreeNode {
-        MeshNode node{};
-        std::vector<uint32_t> kids;
-    };
-    r_nodes.clear();
-    if (p_leaves.empty()) return;
-    std::vector<TreeNode> tree;
-    tree.reserve(p_leaves.size() * 2);
-    for (const NodeLeaf& leaf : p_leaves) {
-        TreeNode t;
-        t.node = leaf.node;
-        tree.push_back(std::move(t));
-    }
-
-    auto merge_layer = [&](const std::vector<uint32_t>& p_layer) {
-        std::vector<uint32_t> up;
-        for (size_t i = 0; i < p_layer.size(); i += MESH_NODE_FANOUT) {
-            TreeNode t;
-            std::vector<vec4> cull, lod;
-            float err = 0.0f;
-            for (size_t k = i; k < std::min(p_layer.size(), i + MESH_NODE_FANOUT); k++) {
-                const MeshNode& kid = tree[p_layer[k]].node;
-                t.kids.push_back(p_layer[k]);
-                cull.push_back(kid.cull_sphere);
-                lod.push_back(kid.lod_sphere);
-                err = glm::max(err, kid.max_parent_error);
-            }
-            t.node.cull_sphere = _sphere_union(cull);
-            t.node.lod_sphere = _sphere_union(lod);
-            t.node.max_parent_error = err;
-            t.node.page = MESH_NODE_INNER;
-            up.push_back((uint32_t)tree.size());
-            tree.push_back(std::move(t));
-        }
-        return up;
-    };
-
-    std::vector<uint32_t> run_roots;
-    for (uint32_t i = 0; i < (uint32_t)p_leaves.size();) {
-        uint32_t j = i;
-        std::vector<uint32_t> layer;
-        while (j < p_leaves.size() && p_leaves[j].root == p_leaves[i].root && p_leaves[j].level == p_leaves[i].level) layer.push_back(j++);
-        while (layer.size() > 1) layer = merge_layer(layer);
-        run_roots.push_back(layer[0]);
-        i = j;
-    }
-    while (run_roots.size() > 1) run_roots = merge_layer(run_roots);
-
-    std::vector<uint32_t> order{ run_roots[0] };
-    for (size_t h = 0; h < order.size(); h++) {
-        const TreeNode& t = tree[order[h]];
-        MeshNode out = t.node;
-        if (!t.kids.empty()) {
-            out.first = (uint32_t)order.size();
-            out.count = (uint32_t)t.kids.size();
-            order.insert(order.end(), t.kids.begin(), t.kids.end());
-        }
-        r_nodes.push_back(out);
-    }
+    const MeshPage& first = p_data.pages[p_data.lods[p_meshlet.lod].page_first];
+    return p_page.vertex_first + p_meshlet.vertex_offset - first.vertex_first;
 }
 
-static void _rebuild_nodes(MeshData& r_data)
+std::vector<MeshLod> mesh_gpu_lods(const MeshData& p_data)
 {
-    std::vector<NodeLeaf> leaves;
-    for (const MeshNode& n : r_data.nodes) {
-        if (n.page == MESH_NODE_INNER || n.count == 0 || n.first >= r_data.clusters.size()) continue;
-        const MeshCluster& c = r_data.clusters[n.first];
-        NodeLeaf leaf{ n, c.parent_group == CLUSTER_GROUP_NONE, 0u };
-        if (c.self_group != CLUSTER_GROUP_NONE && c.self_group < r_data.groups.size()) leaf.level = r_data.groups[c.self_group].level;
-        leaves.push_back(leaf);
+    std::vector<MeshLod> lods = p_data.lods;
+    for (MeshLod& lod : lods) {
+        lod.vertex_count = 0;
+        for (uint32_t p = lod.page_first; p < lod.page_first + lod.page_count; p++) lod.vertex_count += p_data.pages[p].vertex_count;
     }
-    if (leaves.empty()) return;
-    std::sort(leaves.begin(), leaves.end(), [](const NodeLeaf& a, const NodeLeaf& b) { return a.node.first < b.node.first; });
-    _build_nodes(leaves, r_data.nodes);
-    r_data.header.node_count = (uint32_t)r_data.nodes.size();
+    return lods;
 }
 
 const char* mesh_build(const MeshSource& p_src, MeshData& r_data)
@@ -212,20 +108,33 @@ const char* mesh_build(const MeshSource& p_src, MeshData& r_data)
     for (uint32_t v : p_src.indices) if (v >= vertex_count) return "index out of range";
     for (uint32_t s : p_src.tri_slots) if (s >= p_src.slot_count) return "triangle slot out of range";
 
-    const uint32_t group_count = (uint32_t)p_src.groups.size();
-    std::vector<Cluster> input = p_src.clusters;
-    if (input.empty()) input.push_back(Cluster{ 0u, (uint32_t)p_src.indices.size(), p_src.bounds_sphere, CLUSTER_GROUP_NONE, CLUSTER_GROUP_NONE });
-    std::vector<Cluster> clusters;
-    if (const char* why = _split_clusters(input, p_src.indices, vertex_count, clusters)) return why;
-    if (clusters.empty()) return "mesh has no clusters";
-    for (const Cluster& c : clusters) {
-        if (c.self_group != CLUSTER_GROUP_NONE && c.self_group >= group_count) return "cluster self_group out of range";
-        if (c.parent_group != CLUSTER_GROUP_NONE && c.parent_group >= group_count) return "cluster parent_group out of range";
+    std::vector<MeshSourceLod> src_lods = p_src.lods;
+    std::vector<Meshlet> input = p_src.meshlets;
+    if (input.empty()) {
+        input.push_back(Meshlet{ 0u, (uint32_t)p_src.indices.size(), p_src.bounds_sphere, 0u, 0u });
+        src_lods = { MeshSourceLod{ 0u, 1u, 0.0f, 0u } };
     }
+    if (src_lods.empty() || src_lods.size() > MESH_MAX_LODS) return "bad lod count";
+    {
+        uint32_t at = 0;
+        for (uint32_t l = 0; l < (uint32_t)src_lods.size(); l++) {
+            const MeshSourceLod& sl = src_lods[l];
+            if (sl.meshlet_first != at || sl.meshlet_count == 0 || (uint64_t)sl.meshlet_first + sl.meshlet_count > input.size()) return "lod meshlet ranges are not contiguous";
+            if ((sl.flags & MESH_LOD_FLAG_PROXY) && l + 1 != src_lods.size()) return "proxy must be the last lod";
+            for (uint32_t i = sl.meshlet_first; i < sl.meshlet_first + sl.meshlet_count; i++) input[i].lod = l;
+            at += sl.meshlet_count;
+        }
+        if (at != input.size()) return "lods do not cover the meshlets";
+    }
+    const uint32_t lod_count = (uint32_t)src_lods.size();
+
+    std::vector<Meshlet> meshlets;
+    if (const char* why = _split_meshlets(input, p_src.indices, vertex_count, meshlets)) return why;
+    if (meshlets.empty()) return "mesh has no meshlets";
 
     const bool skinned = !p_src.skin.empty();
     const bool wide = p_src.slot_count > MESH_LOCAL_SLOT_OVERFLOW;
-    const uint32_t cluster_count = (uint32_t)clusters.size();
+    const uint32_t meshlet_count = (uint32_t)meshlets.size();
 
     struct Local {
         uint32_t vertex_first, vertex_count;
@@ -233,7 +142,7 @@ const char* mesh_build(const MeshSource& p_src, MeshData& r_data)
         uint32_t slot;
         uint32_t bounds[3];
     };
-    std::vector<Local> local(cluster_count);
+    std::vector<Local> local(meshlet_count);
     std::vector<uint32_t> local_vertices;
     std::vector<uint32_t> local_tris;
     std::vector<uint32_t> local_slots;
@@ -242,13 +151,13 @@ const char* mesh_build(const MeshSource& p_src, MeshData& r_data)
     {
         std::vector<uint32_t> stamp(vertex_count, UINT32_MAX);
         std::vector<uint8_t> local_of(vertex_count, 0);
-        for (uint32_t ci = 0; ci < cluster_count; ci++) {
-            const Cluster& cl = clusters[ci];
+        for (uint32_t ci = 0; ci < meshlet_count; ci++) {
+            const Meshlet& cl = meshlets[ci];
             Local& l = local[ci];
             l.vertex_first = (uint32_t)local_vertices.size();
             l.tri_first = (uint32_t)local_tris.size();
             l.tri_count = cl.index_count / 3;
-            if (l.tri_count > MESH_CLUSTER_MAX_TRIS) return "cluster has too many triangles";
+            if (l.tri_count > MESH_MESHLET_MAX_TRIS) return "meshlet has too many triangles";
             uint32_t uniform = p_src.tri_slots[cl.index_base / 3];
             for (uint32_t i = 0; i < cl.index_count; i += 3) {
                 uint32_t packed = 0;
@@ -256,7 +165,7 @@ const char* mesh_build(const MeshSource& p_src, MeshData& r_data)
                     const uint32_t v = p_src.indices[cl.index_base + i + k];
                     if (stamp[v] != ci) {
                         const uint32_t n = (uint32_t)local_vertices.size() - l.vertex_first;
-                        if (n >= MESH_CLUSTER_MAX_VERTS) return "cluster has too many unique vertices";
+                        if (n >= MESH_MESHLET_MAX_VERTS) return "meshlet has too many unique vertices";
                         stamp[v] = ci;
                         local_of[v] = (uint8_t)n;
                         local_vertices.push_back(v);
@@ -266,10 +175,10 @@ const char* mesh_build(const MeshSource& p_src, MeshData& r_data)
                 const uint32_t slot = p_src.tri_slots[(cl.index_base + i) / 3];
                 local_tris.push_back(packed | (std::min(slot, MESH_LOCAL_SLOT_OVERFLOW) << 24));
                 if (wide) local_slots.push_back(slot);
-                if (slot != uniform) uniform = MESH_CLUSTER_SLOT_MIXED;
+                if (slot != uniform) uniform = MESH_MESHLET_SLOT_MIXED;
             }
             l.vertex_count = (uint32_t)local_vertices.size() - l.vertex_first;
-            l.slot = uniform < MESH_LOCAL_SLOT_OVERFLOW ? uniform : MESH_CLUSTER_SLOT_MIXED;
+            l.slot = uniform < MESH_LOCAL_SLOT_OVERFLOW ? uniform : MESH_MESHLET_SLOT_MIXED;
 
             u16vec3 lo(UINT16_MAX), hi(0);
             for (uint32_t i = 0; i < l.vertex_count; i++) {
@@ -284,253 +193,139 @@ const char* mesh_build(const MeshSource& p_src, MeshData& r_data)
         }
     }
 
-    auto level_of = [&](const Cluster& c) { return c.self_group == CLUSTER_GROUP_NONE ? 0u : p_src.groups[c.self_group].level; };
-
-    struct Part {
-        uint32_t self = CLUSTER_GROUP_NONE;
-        uint32_t parent = CLUSTER_GROUP_NONE;
-        uint32_t level = 0;
-        uint32_t unit = 0;
-        uint32_t morton = 0;
-        bool root = false;
-        std::vector<uint32_t> clusters;
-        uint32_t first_cluster = 0;
-        uint32_t page = 0;
-    };
-    std::vector<Part> parts;
-    {
-        std::unordered_map<uint64_t, uint32_t> by_key;
-        std::vector<uint32_t> loose;
-        for (uint32_t ci = 0; ci < cluster_count; ci++) {
-            const Cluster& c = clusters[ci];
-            if (c.self_group == CLUSTER_GROUP_NONE && c.parent_group == CLUSTER_GROUP_NONE) {
-                loose.push_back(ci);
-                continue;
-            }
-            const uint64_t key = ((uint64_t)c.self_group << 32) | c.parent_group;
-            auto [it, fresh] = by_key.try_emplace(key, (uint32_t)parts.size());
-            if (fresh) {
-                Part p;
-                p.self = c.self_group;
-                p.parent = c.parent_group;
-                p.level = level_of(c);
-                p.root = c.parent_group == CLUSTER_GROUP_NONE;
-                parts.push_back(std::move(p));
-            }
-            parts[it->second].clusters.push_back(ci);
-        }
-        std::sort(loose.begin(), loose.end(), [&](uint32_t a, uint32_t b) {
-            return _morton(vec3(clusters[a].cull_sphere), p_src.pos_min, p_src.pos_extent) < _morton(vec3(clusters[b].cull_sphere), p_src.pos_min, p_src.pos_extent);
-        });
-        for (size_t i = 0; i < loose.size(); i += MESH_PART_MAX_CLUSTERS) {
-            Part p;
-            p.root = true;
-            p.clusters.assign(loose.begin() + i, loose.begin() + std::min(loose.size(), i + MESH_PART_MAX_CLUSTERS));
-            parts.push_back(std::move(p));
-        }
-    }
-    for (uint32_t i = 0; i < (uint32_t)parts.size(); i++) {
-        Part& p = parts[i];
-        vec3 center(0.0f);
-        if (p.self != CLUSTER_GROUP_NONE) {
-            p.unit = p.self;
-            center = vec3(p_src.groups[p.self].sphere);
-        } else {
-            p.unit = group_count + i;
-            for (uint32_t ci : p.clusters) center += vec3(clusters[ci].cull_sphere);
-            center /= (float)p.clusters.size();
-        }
-        p.morton = _morton(center, p_src.pos_min, p_src.pos_extent);
-    }
-    std::sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) {
-        if (a.root != b.root) return a.root;
-        if (a.level != b.level) return a.level > b.level;
-        if (a.morton != b.morton) return a.morton < b.morton;
-        if (a.unit != b.unit) return a.unit < b.unit;
-        return a.parent < b.parent;
-    });
-
-    auto cluster_bytes = [&](uint32_t ci) {
-        size_t b = sizeof(MeshCluster) + (size_t)local[ci].tri_count * sizeof(uint32_t) + (size_t)local[ci].vertex_count * sizeof(ClusterVertex);
+    auto meshlet_bytes = [&](uint32_t ci) {
+        size_t b = sizeof(MeshMeshlet) + (size_t)local[ci].tri_count * sizeof(uint32_t) + (size_t)local[ci].vertex_count * sizeof(MeshletVertex);
         if (skinned) b += (size_t)local[ci].vertex_count * sizeof(SkinVertex);
         if (wide) b += (size_t)local[ci].tri_count * sizeof(uint32_t);
         return b;
     };
 
-    std::vector<std::pair<uint32_t, uint32_t>> page_parts;
-    {
-        size_t page_bytes = 0;
-        bool page_root = false;
-        for (uint32_t i = 0; i < (uint32_t)parts.size();) {
-            uint32_t j = i;
-            size_t run_bytes = 0;
-            while (j < parts.size() && parts[j].unit == parts[i].unit && parts[j].root == parts[i].root) {
-                for (uint32_t ci : parts[j].clusters) run_bytes += cluster_bytes(ci);
-                j++;
-            }
-            const bool open = !page_parts.empty() && page_bytes > 0;
-            if (!open || page_root != parts[i].root || page_bytes + run_bytes > MESH_PAGE_BYTES) {
-                page_parts.push_back({ i, j });
-                page_bytes = 0;
-                page_root = parts[i].root;
-            } else {
-                page_parts.back().second = j;
-            }
-            page_bytes += run_bytes;
-            i = j;
-        }
+    // Per LOD meshlet lists, morton ordered so a page holds spatially close meshlets.
+    std::vector<std::vector<uint32_t>> by_lod(lod_count);
+    for (uint32_t ci = 0; ci < meshlet_count; ci++) by_lod[meshlets[ci].lod].push_back(ci);
+    for (std::vector<uint32_t>& list : by_lod) {
+        std::stable_sort(list.begin(), list.end(), [&](uint32_t a, uint32_t b) {
+            return _morton(vec3(meshlets[a].cull_sphere), p_src.pos_min, p_src.pos_extent) < _morton(vec3(meshlets[b].cull_sphere), p_src.pos_min, p_src.pos_extent);
+        });
     }
 
-    for (uint32_t pi = 0; pi < (uint32_t)page_parts.size(); pi++) {
-        MeshPage page{};
-        page.cluster_first = (uint32_t)r_data.clusters.size();
-        page.tri_first = (uint32_t)r_data.local_tris.size();
-        page.vertex_first = (uint32_t)r_data.vertices.size();
-        for (uint32_t i = page_parts[pi].first; i < page_parts[pi].second; i++) {
-            Part& part = parts[i];
-            part.first_cluster = (uint32_t)r_data.clusters.size();
-            part.page = pi;
-            if (part.root) r_data.header.root_page_count = pi + 1;
-            for (uint32_t ci : part.clusters) {
-                const Cluster& c = clusters[ci];
-                const Local& l = local[ci];
-                MeshCluster out{};
+    // Coarse first: proxy, LODn .. LOD0. The resident tail (proxy + coarsest render LOD) becomes a page prefix.
+    r_data.lods.resize(lod_count);
+    const bool has_proxy = (src_lods.back().flags & MESH_LOD_FLAG_PROXY) != 0;
+    const uint32_t tail_lods = has_proxy && lod_count > 1 ? 2u : 1u;
+    for (uint32_t step = 0; step < lod_count; step++) {
+        const uint32_t l = lod_count - 1 - step;
+        MeshLod& out_lod = r_data.lods[l];
+        out_lod.meshlet_first = (uint32_t)r_data.meshlets.size();
+        out_lod.page_first = (uint32_t)r_data.pages.size();
+        out_lod.error = l == 0 ? 0.0f : src_lods[l].error;
+        out_lod.flags = src_lods[l].flags;
+        const std::vector<uint32_t>& list = by_lod[l];
+        size_t i = 0;
+        while (i < list.size()) {
+            MeshPage page{};
+            page.meshlet_first = (uint32_t)r_data.meshlets.size();
+            page.tri_first = (uint32_t)r_data.local_tris.size();
+            page.vertex_first = (uint32_t)r_data.vertices.size();
+            size_t page_bytes = 0;
+            while (i < list.size()) {
+                const uint32_t ci = list[i];
+                const size_t bytes = meshlet_bytes(ci);
+                if (page_bytes > 0 && page_bytes + bytes > MESH_PAGE_BYTES) break;
+                page_bytes += bytes;
+                const Meshlet& c = meshlets[ci];
+                const Local& lc = local[ci];
+                MeshMeshlet out{};
                 out.cull_sphere = c.cull_sphere;
-                out.self_group = c.self_group;
-                out.parent_group = c.parent_group;
+                out.lod = l;
                 out.tri_offset = (uint32_t)r_data.local_tris.size() - page.tri_first;
                 out.vertex_offset = (uint32_t)r_data.vertices.size() - page.vertex_first;
-                out.tri_count = l.tri_count;
-                out.vertex_count = l.vertex_count;
-                out.slot = l.slot;
-                std::memcpy(out.bounds, l.bounds, sizeof(out.bounds));
-                r_data.clusters.push_back(out);
-                r_data.local_tris.insert(r_data.local_tris.end(), local_tris.begin() + l.tri_first, local_tris.begin() + l.tri_first + l.tri_count);
-                if (wide) r_data.tri_slots.insert(r_data.tri_slots.end(), local_slots.begin() + l.tri_first, local_slots.begin() + l.tri_first + l.tri_count);
-                for (uint32_t v = 0; v < l.vertex_count; v++) {
-                    const uint32_t g = local_vertices[l.vertex_first + v];
-                    r_data.vertices.push_back(ClusterVertex{ p_src.positions[g], p_src.attributes[g] });
+                out.tri_count = lc.tri_count;
+                out.vertex_count = lc.vertex_count;
+                out.slot = lc.slot;
+                std::memcpy(out.bounds, lc.bounds, sizeof(out.bounds));
+                r_data.meshlets.push_back(out);
+                r_data.local_tris.insert(r_data.local_tris.end(), local_tris.begin() + lc.tri_first, local_tris.begin() + lc.tri_first + lc.tri_count);
+                if (wide) r_data.tri_slots.insert(r_data.tri_slots.end(), local_slots.begin() + lc.tri_first, local_slots.begin() + lc.tri_first + lc.tri_count);
+                for (uint32_t v = 0; v < lc.vertex_count; v++) {
+                    const uint32_t g = local_vertices[lc.vertex_first + v];
+                    r_data.vertices.push_back(MeshletVertex{ p_src.positions[g], p_src.attributes[g] });
                     if (skinned) r_data.skin.push_back(p_src.skin[g]);
                 }
+                out_lod.tri_count += lc.tri_count;
+                i++;
             }
+            page.meshlet_count = (uint32_t)r_data.meshlets.size() - page.meshlet_first;
+            page.tri_count = (uint32_t)r_data.local_tris.size() - page.tri_first;
+            page.vertex_count = (uint32_t)r_data.vertices.size() - page.vertex_first;
+            r_data.pages.push_back(page);
         }
-        page.cluster_count = (uint32_t)r_data.clusters.size() - page.cluster_first;
-        page.tri_count = (uint32_t)r_data.local_tris.size() - page.tri_first;
-        page.vertex_count = (uint32_t)r_data.vertices.size() - page.vertex_first;
-        r_data.pages.push_back(page);
+        out_lod.meshlet_count = (uint32_t)r_data.meshlets.size() - out_lod.meshlet_first;
+        out_lod.page_count = (uint32_t)r_data.pages.size() - out_lod.page_first;
+        out_lod.vertex_count = (uint32_t)r_data.vertices.size() - r_data.pages[out_lod.page_first].vertex_first;
+        if (step + 1 == tail_lods) r_data.header.root_page_count = (uint32_t)r_data.pages.size();
     }
-
-    std::vector<NodeLeaf> leaves;
-    leaves.reserve(parts.size());
-    for (const Part& part : parts) {
-        NodeLeaf t{ {}, part.root, part.level };
-        std::vector<vec4> spheres;
-        for (uint32_t i = 0; i < (uint32_t)part.clusters.size(); i++) spheres.push_back(r_data.clusters[part.first_cluster + i].cull_sphere);
-        t.node.cull_sphere = _sphere_union(spheres);
-        if (part.parent == CLUSTER_GROUP_NONE) {
-            t.node.lod_sphere = t.node.cull_sphere;
-            t.node.max_parent_error = FLT_MAX;
-        } else {
-            t.node.lod_sphere = p_src.groups[part.parent].sphere;
-            t.node.max_parent_error = p_src.groups[part.parent].error;
-        }
-        t.node.first = part.first_cluster;
-        t.node.count = (uint32_t)part.clusters.size();
-        t.node.page = part.page;
-        leaves.push_back(t);
-    }
-    _build_nodes(leaves, r_data.nodes);
-
-    uint32_t lod0_tris = 0;
-    uint32_t max_level = 0;
-    for (const MeshCluster& c : r_data.clusters) if (c.self_group == CLUSTER_GROUP_NONE) lod0_tris += c.tri_count;
-    for (const ClusterGroup& g : p_src.groups) max_level = std::max(max_level, g.level);
 
     MeshPayloadHeader& h = r_data.header;
     h.flags = (uint32_t)((skinned ? MeshFlags::SKINNED : MeshFlags::NONE) | (wide ? MeshFlags::WIDE_SLOTS : MeshFlags::NONE));
     h.slot_count = p_src.slot_count;
     h.source_vertex_count = vertex_count;
-    h.lod0_tri_count = lod0_tris;
-    h.cluster_count = (uint32_t)r_data.clusters.size();
+    h.lod0_tri_count = r_data.lods[0].tri_count;
+    h.meshlet_count = (uint32_t)r_data.meshlets.size();
     h.tri_count = (uint32_t)r_data.local_tris.size();
     h.vertex_count = (uint32_t)r_data.vertices.size();
-    h.group_count = group_count;
-    h.node_count = (uint32_t)r_data.nodes.size();
+    h.lod_count = lod_count;
     h.page_count = (uint32_t)r_data.pages.size();
-    h.level_count = max_level + 1;
     h.pos_min = p_src.pos_min;
     h.pos_extent = p_src.pos_extent;
     h.uv_min = p_src.uv_min;
     h.uv_extent = p_src.uv_extent;
     h.bounds_sphere = p_src.bounds_sphere;
-    r_data.groups = p_src.groups;
     r_data.rig = p_src.rig;
-    _compute_child_pages(r_data);
     return mesh_validate(r_data);
-}
-
-static void _compute_child_pages(MeshData& r_data)
-{
-    const uint32_t group_count = (uint32_t)r_data.groups.size();
-    std::vector<std::vector<uint32_t>> kids(group_count);
-    for (uint32_t pi = 0; pi < (uint32_t)r_data.pages.size(); pi++) {
-        const MeshPage& page = r_data.pages[pi];
-        for (uint32_t ci = page.cluster_first; ci < page.cluster_first + page.cluster_count; ci++) {
-            const uint32_t g = r_data.clusters[ci].parent_group;
-            if (g == CLUSTER_GROUP_NONE || g >= group_count) continue;
-            if (kids[g].empty() || kids[g].back() != pi) kids[g].push_back(pi);
-        }
-    }
-    r_data.group_child_first.assign(group_count + 1, 0u);
-    r_data.group_child_pages.clear();
-    for (uint32_t g = 0; g < group_count; g++) {
-        r_data.group_child_first[g] = (uint32_t)r_data.group_child_pages.size();
-        r_data.group_child_pages.insert(r_data.group_child_pages.end(), kids[g].begin(), kids[g].end());
-    }
-    r_data.group_child_first[group_count] = (uint32_t)r_data.group_child_pages.size();
-    r_data.header.group_child_page_count = (uint32_t)r_data.group_child_pages.size();
 }
 
 const char* mesh_validate_tables(const MeshData& p_data)
 {
     const MeshPayloadHeader& h = p_data.header;
     if (h.slot_count == 0) return "mesh has no material slots";
-    if (h.cluster_count == 0 || h.page_count == 0 || h.node_count == 0) return "mesh has no clusters";
-    if (p_data.clusters.size() != h.cluster_count || p_data.groups.size() != h.group_count || p_data.nodes.size() != h.node_count || p_data.pages.size() != h.page_count) return "table sizes disagree with the header";
+    if (h.meshlet_count == 0 || h.page_count == 0 || h.lod_count == 0) return "mesh has no meshlets";
+    if (h.lod_count > MESH_MAX_LODS) return "too many lods";
+    if (p_data.meshlets.size() != h.meshlet_count || p_data.lods.size() != h.lod_count || p_data.pages.size() != h.page_count) return "table sizes disagree with the header";
     if (h.root_page_count == 0 || h.root_page_count > h.page_count) return "bad root page count";
-    if (p_data.group_child_first.size() != (size_t)h.group_count + 1 || p_data.group_child_pages.size() != h.group_child_page_count) return "bad group child page table";
-    if (p_data.group_child_first[0] != 0 || p_data.group_child_first[h.group_count] != h.group_child_page_count) return "bad group child page table";
-    for (uint32_t g = 0; g < h.group_count; g++) if (p_data.group_child_first[g] > p_data.group_child_first[g + 1]) return "bad group child page table";
-    for (uint32_t p : p_data.group_child_pages) if (p >= h.page_count) return "group child page out of range";
 
-    uint32_t cluster_at = 0, tri_at = 0, vertex_at = 0;
+    uint32_t meshlet_at = 0, tri_at = 0, vertex_at = 0;
     for (const MeshPage& page : p_data.pages) {
-        if (page.cluster_first != cluster_at || page.tri_first != tri_at || page.vertex_first != vertex_at) return "pages are not contiguous";
-        if ((uint64_t)page.cluster_first + page.cluster_count > h.cluster_count || (uint64_t)page.tri_first + page.tri_count > h.tri_count || (uint64_t)page.vertex_first + page.vertex_count > h.vertex_count) return "page range out of bounds";
-        for (uint32_t ci = page.cluster_first; ci < page.cluster_first + page.cluster_count; ci++) {
-            const MeshCluster& c = p_data.clusters[ci];
-            if (c.tri_count == 0 || c.tri_count > MESH_CLUSTER_MAX_TRIS || c.vertex_count > MESH_CLUSTER_MAX_VERTS) return "cluster size out of range";
-            if ((uint64_t)c.tri_offset + c.tri_count > page.tri_count || (uint64_t)c.vertex_offset + c.vertex_count > page.vertex_count) return "cluster range outside its page";
-            if (c.self_group != CLUSTER_GROUP_NONE && c.self_group >= h.group_count) return "cluster self_group out of range";
-            if (c.parent_group != CLUSTER_GROUP_NONE && c.parent_group >= h.group_count) return "cluster parent_group out of range";
-            if (c.slot != MESH_CLUSTER_SLOT_MIXED && c.slot >= h.slot_count) return "cluster slot out of range";
+        if (page.meshlet_first != meshlet_at || page.tri_first != tri_at || page.vertex_first != vertex_at) return "pages are not contiguous";
+        if (page.meshlet_count == 0) return "empty page";
+        if ((uint64_t)page.meshlet_first + page.meshlet_count > h.meshlet_count || (uint64_t)page.tri_first + page.tri_count > h.tri_count || (uint64_t)page.vertex_first + page.vertex_count > h.vertex_count) return "page range out of bounds";
+        const uint32_t page_lod = p_data.meshlets[page.meshlet_first].lod;
+        for (uint32_t ci = page.meshlet_first; ci < page.meshlet_first + page.meshlet_count; ci++) {
+            const MeshMeshlet& c = p_data.meshlets[ci];
+            if (c.tri_count == 0 || c.tri_count > MESH_MESHLET_MAX_TRIS || c.vertex_count > MESH_MESHLET_MAX_VERTS) return "meshlet size out of range";
+            if ((uint64_t)c.tri_offset + c.tri_count > page.tri_count || (uint64_t)c.vertex_offset + c.vertex_count > page.vertex_count) return "meshlet range outside its page";
+            if (c.lod != page_lod) return "page spans more than one lod";
+            if (c.slot != MESH_MESHLET_SLOT_MIXED && c.slot >= h.slot_count) return "meshlet slot out of range";
         }
-        cluster_at += page.cluster_count;
+        meshlet_at += page.meshlet_count;
         tri_at += page.tri_count;
         vertex_at += page.vertex_count;
     }
-    if (cluster_at != h.cluster_count || tri_at != h.tri_count || vertex_at != h.vertex_count) return "pages do not cover the mesh";
+    if (meshlet_at != h.meshlet_count || tri_at != h.tri_count || vertex_at != h.vertex_count) return "pages do not cover the mesh";
 
-    for (uint32_t i = 0; i < h.node_count; i++) {
-        const MeshNode& n = p_data.nodes[i];
-        if (n.page == MESH_NODE_INNER) {
-            if (n.count == 0 || n.first <= i || (uint64_t)n.first + n.count > h.node_count) return "bad hierarchy node";
-        } else {
-            if (n.page >= h.page_count) return "hierarchy leaf page out of range";
-            const MeshPage& page = p_data.pages[n.page];
-            if (n.first < page.cluster_first || (uint64_t)n.first + n.count > (uint64_t)page.cluster_first + page.cluster_count) return "hierarchy leaf outside its page";
-        }
+    for (uint32_t l = 0; l < h.lod_count; l++) {
+        const MeshLod& lod = p_data.lods[l];
+        if (lod.meshlet_count == 0 || lod.page_count == 0) return "empty lod";
+        if ((uint64_t)lod.page_first + lod.page_count > h.page_count || (uint64_t)lod.meshlet_first + lod.meshlet_count > h.meshlet_count) return "lod range out of bounds";
+        if (p_data.pages[lod.page_first].meshlet_first != lod.meshlet_first) return "lod pages and meshlets disagree";
+        const MeshPage& last = p_data.pages[lod.page_first + lod.page_count - 1];
+        if (last.meshlet_first + last.meshlet_count != lod.meshlet_first + lod.meshlet_count) return "lod pages and meshlets disagree";
+        if (p_data.meshlets[lod.meshlet_first].lod != l) return "lod meshlets carry the wrong lod";
+        if ((lod.flags & MESH_LOD_FLAG_PROXY) && l + 1 != h.lod_count) return "proxy must be the last lod";
     }
+    // The resident tail has to hold the coarsest render lod, so there is always something to draw.
+    const MeshLod& coarsest = p_data.lods[(p_data.lods.back().flags & MESH_LOD_FLAG_PROXY) && h.lod_count > 1 ? h.lod_count - 2 : h.lod_count - 1];
+    if (coarsest.page_first + coarsest.page_count > h.root_page_count) return "coarsest lod is not resident";
     return nullptr;
 }
 
@@ -543,8 +338,8 @@ const char* mesh_validate_page(const MeshData& p_tables, uint32_t p_page, const 
     const bool wide = p_tables.wide_slots();
     if (p_data.tris.size() != page.tri_count || p_data.vertices.size() != page.vertex_count) return "page data size mismatch";
     if (p_data.skin.size() != (skinned ? page.vertex_count : 0u) || p_data.tri_slots.size() != (wide ? page.tri_count : 0u)) return "page stream size mismatch";
-    for (uint32_t ci = page.cluster_first; ci < page.cluster_first + page.cluster_count; ci++) {
-        const MeshCluster& c = p_tables.clusters[ci];
+    for (uint32_t ci = page.meshlet_first; ci < page.meshlet_first + page.meshlet_count; ci++) {
+        const MeshMeshlet& c = p_tables.meshlets[ci];
         for (uint32_t t = c.tri_offset; t < c.tri_offset + c.tri_count; t++) {
             const uint32_t lt = p_data.tris[t];
             if ((lt & 0xFFu) >= c.vertex_count || ((lt >> 8) & 0xFFu) >= c.vertex_count || ((lt >> 16) & 0xFFu) >= c.vertex_count) return "local index out of range";
@@ -610,20 +405,20 @@ void mesh_pack_page(const MeshData& p_tables, uint32_t p_page, const MeshPageDat
     r_out.positions.clear();
     r_out.attributes.clear();
     r_out.skin.clear();
-    r_out.clusters.clear();
+    r_out.meshlets.clear();
     r_out.cones.clear();
     const MeshPage& page = p_tables.pages[p_page];
     const MeshPayloadHeader& h = p_tables.header;
     const bool skinned = p_tables.skinned() && p_data.skin.size() == p_data.vertices.size();
-    r_out.clusters.resize(page.cluster_count);
-    r_out.cones.assign(page.cluster_count, MESH_CONE_NONE);
+    r_out.meshlets.resize(page.meshlet_count);
+    r_out.cones.assign(page.meshlet_count, MESH_CONE_NONE);
     std::vector<float> cone_points;
     std::vector<unsigned int> cone_indices;
 
-    for (uint32_t i = 0; i < page.cluster_count; i++) {
-        const MeshCluster& c = p_tables.clusters[page.cluster_first + i];
-        MeshClusterStreams& s = r_out.clusters[i];
-        const ClusterVertex* verts = p_data.vertices.data() + c.vertex_offset;
+    for (uint32_t i = 0; i < page.meshlet_count; i++) {
+        const MeshMeshlet& c = p_tables.meshlets[page.meshlet_first + i];
+        MeshMeshletStreams& s = r_out.meshlets[i];
+        const MeshletVertex* verts = p_data.vertices.data() + c.vertex_offset;
 
         u16vec3 lo(UINT16_MAX), hi(0);
         u16vec2 uv_lo(UINT16_MAX), uv_hi(0);
@@ -801,8 +596,8 @@ std::vector<MeshJointBox> mesh_build_joint_boxes(const MeshData& p_data)
         }
     };
     for (const MeshPage& page : p_data.pages) {
-        for (uint32_t ci = page.cluster_first; ci < page.cluster_first + page.cluster_count && ci < p_data.clusters.size(); ci++) {
-            const MeshCluster& cl = p_data.clusters[ci];
+        for (uint32_t ci = page.meshlet_first; ci < page.meshlet_first + page.meshlet_count && ci < p_data.meshlets.size(); ci++) {
+            const MeshMeshlet& cl = p_data.meshlets[ci];
             const uint32_t vertex_base = page.vertex_first + cl.vertex_offset;
             for (uint32_t t = 0; t < cl.tri_count; t++) {
                 const uint32_t ti = page.tri_first + cl.tri_offset + t;
@@ -847,20 +642,16 @@ bool mesh_write(const std::filesystem::path& p_bin, Guid p_guid, const MeshData&
     }
 
     std::vector<uint8_t> resident;
-    _append(resident, p_data.groups.data(), p_data.groups.size());
-    _append(resident, p_data.nodes.data(), p_data.nodes.size());
+    _append(resident, p_data.lods.data(), p_data.lods.size());
     const size_t pages_at = resident.size();
     _append(resident, pages.data(), pages.size());
-    _append(resident, p_data.clusters.data(), p_data.clusters.size());
-    _append(resident, p_data.group_child_first.data(), p_data.group_child_first.size());
-    _append(resident, p_data.group_child_pages.data(), p_data.group_child_pages.size());
+    _append(resident, p_data.meshlets.data(), p_data.meshlets.size());
 
     const std::vector<MeshJointBox> joint_boxes = skinned ? mesh_build_joint_boxes(p_data) : std::vector<MeshJointBox>{};
     const size_t joint_box_bytes = joint_boxes.size() * sizeof(MeshJointBox);
 
     MeshPayloadHeader header = p_data.header;
     header.section_count = 7;
-    header.group_child_page_count = (uint32_t)p_data.group_child_pages.size();
 
     const uint64_t sections_at = sizeof(AssetHeader) + sizeof(MeshPayloadHeader) + rig_bytes;
     const uint64_t resident_at = sections_at + header.section_count * sizeof(MeshSection);
@@ -931,7 +722,7 @@ static bool _read(const std::vector<uint8_t>& p_bytes, size_t& r_at, T* r_data, 
 
 static bool _counts_sane(const MeshPayloadHeader& p_h)
 {
-    return p_h.cluster_count <= (1u << 26) && p_h.tri_count <= (1u << 28) && p_h.vertex_count <= (1u << 28) && p_h.page_count <= (1u << 24) && p_h.node_count <= (1u << 26) && p_h.group_count <= (1u << 26) && p_h.group_child_page_count <= (1u << 28) && p_h.section_count <= 16;
+    return p_h.meshlet_count <= (1u << 26) && p_h.tri_count <= (1u << 28) && p_h.vertex_count <= (1u << 28) && p_h.page_count <= (1u << 24) && p_h.lod_count <= MESH_MAX_LODS && p_h.section_count <= 16;
 }
 
 static std::vector<uint8_t> _read_range(std::ifstream& r_file, uint64_t p_offset, uint64_t p_size)
@@ -993,26 +784,18 @@ static const char* _open_streamed(std::ifstream& r_file, uint64_t p_file_size, M
     const std::vector<uint8_t> block = _read_range(r_file, resident->offset, resident->size);
     if (block.size() != resident->size) return "truncated raster section";
     size_t b = 0;
-    r_data.groups.resize(h.group_count);
-    r_data.nodes.resize(h.node_count);
+    r_data.lods.resize(h.lod_count);
     r_data.pages.resize(h.page_count);
-    r_data.clusters.resize(h.cluster_count);
-    r_data.group_child_first.resize((size_t)h.group_count + 1);
-    r_data.group_child_pages.resize(h.group_child_page_count);
-    const bool ok = _read(block, b, r_data.groups.data(), r_data.groups.size())
-        && _read(block, b, r_data.nodes.data(), r_data.nodes.size())
+    r_data.meshlets.resize(h.meshlet_count);
+    const bool ok = _read(block, b, r_data.lods.data(), r_data.lods.size())
         && _read(block, b, r_data.pages.data(), r_data.pages.size())
-        && _read(block, b, r_data.clusters.data(), r_data.clusters.size())
-        && _read(block, b, r_data.group_child_first.data(), r_data.group_child_first.size())
-        && _read(block, b, r_data.group_child_pages.data(), r_data.group_child_pages.size());
+        && _read(block, b, r_data.meshlets.data(), r_data.meshlets.size());
     if (!ok) return "truncated raster section";
 
     for (const MeshPage& page : r_data.pages) {
         if (page.offset + page.size > p_file_size) return "page out of bounds";
         if ((uint64_t)page.tri_bytes + page.vertex_bytes + page.skin_bytes > page.size) return "page streams out of bounds";
     }
-    if (const char* why = mesh_validate_tables(r_data)) return why;
-    _rebuild_nodes(r_data);
     return mesh_validate_tables(r_data);
 }
 
@@ -1132,10 +915,10 @@ bool mesh_read_stats(const std::filesystem::path& p_bin, MeshStats& r_stats)
         r_stats.vertices = h.source_vertex_count;
         r_stats.triangles = h.lod0_tri_count;
         r_stats.slots = h.slot_count;
-        r_stats.clusters = h.cluster_count;
-        r_stats.cluster_vertices = h.vertex_count;
-        r_stats.cluster_triangles = h.tri_count;
-        r_stats.lods = h.level_count;
+        r_stats.meshlets = h.meshlet_count;
+        r_stats.meshlet_vertices = h.vertex_count;
+        r_stats.meshlet_triangles = h.tri_count;
+        r_stats.lods = h.lod_count;
         r_stats.size = h.pos_extent;
         r_stats.bounds_min = h.pos_min;
         return true;

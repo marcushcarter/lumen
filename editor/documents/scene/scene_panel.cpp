@@ -27,7 +27,7 @@ static const char* _entity_icon(const Scene& world, Entity p_entity, bool p_open
 {
     if (world.is_folder(p_entity)) return p_open ? ICON_FA_FOLDER_OPEN : ICON_FA_FOLDER;
     if (world.has<TemplateInstanceComponent>(p_entity) && !world.has<TemplatePartComponent>(p_entity)) return ICON_FA_BOX;
-    if (world.has<MeshComponent>(p_entity)) return ICON_FA_CUBES;
+    if (world.has<MeshInstanceComponent>(p_entity)) return ICON_FA_CUBES;
     return ICON_FA_CIRCLE_DOT;
 }
 

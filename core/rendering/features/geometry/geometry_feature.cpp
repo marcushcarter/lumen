@@ -16,7 +16,7 @@ using namespace glm;
 
 void GeometryFeature::_compact_update(bool p_feedback, const uint64_t* p_demand)
 {
-    const uint64_t bound = std::min<uint64_t>((uint64_t)std::max(1u, ref_capacity) * std::max(1u, ctx->geometry->max_cluster_tris), COMPACT_INDEX_LIMIT_TRIS);
+    const uint64_t bound = std::min<uint64_t>((uint64_t)std::max(1u, ref_capacity) * std::max(1u, ctx->geometry->max_meshlet_tris), COMPACT_INDEX_LIMIT_TRIS);
     uint32_t target[RASTER_BIN_COUNT];
     uint64_t total = 0;
     bool changed = !compact_indices.buffer;
@@ -208,27 +208,9 @@ void GeometryFeature::_create_instance_cull_pass(RenderGraph::Pass& r_pass, bool
     };
 }
 
-static_assert(GeometryFeature::MAX_TRAVERSE_LEVELS >= GeometryPool::MAX_NODE_DEPTH, "traversal must cover every hierarchy level the pool accepts");
-
-static const char* _node_queue_name(uint32_t p_level)
+void GeometryFeature::_create_expand_args_pass(RenderGraph::Pass& r_pass, bool p_late)
 {
-    return (p_level & 1u) ? "NodeQueueB" : "NodeQueueA";
-}
-
-static const char* _node_args_name(uint32_t p_level)
-{
-    return (p_level & 1u) ? "NodeTraverseArgsB" : "NodeTraverseArgsA";
-}
-
-uint32_t GeometryFeature::_node_queue_capacity() const
-{
-    const uint64_t refs = ref_capacity;
-    return (uint32_t)std::min<uint64_t>(refs + refs / 4 + ctx->frame->instance_count + 64, UINT32_MAX / 8);
-}
-
-void GeometryFeature::_create_node_seed_pass(RenderGraph::Pass& r_pass, bool p_late)
-{
-    r_pass.name = p_late ? "NodeSeed2" : "NodeSeed";
+    r_pass.name = p_late ? "MeshletExpandArgs2" : "MeshletExpandArgs";
     r_pass.category = PASS_CATEGORY_CULLING;
     r_pass.setup = [this, p_late](RenderGraph::Builder& b) {
         if (!p_late) {
@@ -236,168 +218,116 @@ void GeometryFeature::_create_node_seed_pass(RenderGraph::Pass& r_pass, bool p_l
             args_ci.size = sizeof(IndirectDispatch);
             args_ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
             args_ci.device_local = true;
-            b.create_buffer("NodeTraverseArgsA", args_ci);
-            b.create_buffer("NodeTraverseArgsB", args_ci);
-
-            drivers::DeviceDriverVulkan::BufferCreateInfo done_ci{};
-            done_ci.size = MAX_TRAVERSE_LEVELS * sizeof(uint32_t);
-            done_ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-            done_ci.device_local = true;
-            b.create_buffer("NodeLevelDone", done_ci);
+            b.create_buffer("MeshletExpandArgs", args_ci);
 
             drivers::DeviceDriverVulkan::BufferCreateInfo refs_ci{};
             refs_ci.size = ((VkDeviceSize)ref_capacity + 1) * sizeof(uint64_t);
             refs_ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
             refs_ci.device_local = true;
-            b.create_buffer("ClusterRefs", refs_ci);
-
-            drivers::DeviceDriverVulkan::BufferCreateInfo queue_ci{};
-            queue_ci.size = ((VkDeviceSize)_node_queue_capacity() + 1) * sizeof(uint64_t);
-            queue_ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-            queue_ci.device_local = true;
-            b.create_buffer("NodeQueueA", queue_ci);
-            b.create_buffer("NodeQueueB", queue_ci);
+            b.create_buffer("MeshletRefs", refs_ci);
         }
-
         b.read_buffer(p_late ? "VisibleInstances2" : "VisibleInstances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.write_buffer("NodeQueueA", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        b.write_buffer("NodeQueueB", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        b.write_buffer("NodeTraverseArgsA", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        b.write_buffer("NodeLevelDone", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        if (!p_late) b.write_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.write_buffer("MeshletExpandArgs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        if (!p_late) b.write_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
     r_pass.execute = [this, p_late](RenderGraph::CommandList& cl) {
         struct Push {
             VkDeviceAddress visible_addr;
-            VkDeviceAddress queue_a_addr;
-            VkDeviceAddress queue_b_addr;
             VkDeviceAddress args_addr;
-            VkDeviceAddress cluster_refs_addr;
-            VkDeviceAddress level_done_addr;
+            VkDeviceAddress meshlet_refs_addr;
             uint32_t append;
         } pc{};
         pc.visible_addr = cl.graph->buffer(p_late ? "VisibleInstances2" : "VisibleInstances")->device_address;
-        pc.queue_a_addr = cl.graph->buffer("NodeQueueA")->device_address;
-        pc.queue_b_addr = cl.graph->buffer("NodeQueueB")->device_address;
-        pc.args_addr = cl.graph->buffer("NodeTraverseArgsA")->device_address;
-        pc.cluster_refs_addr = cl.graph->buffer("ClusterRefs")->device_address;
-        pc.level_done_addr = cl.graph->buffer("NodeLevelDone")->device_address;
+        pc.args_addr = cl.graph->buffer("MeshletExpandArgs")->device_address;
+        pc.meshlet_refs_addr = cl.graph->buffer("MeshletRefs")->device_address;
         pc.append = p_late ? 1u : 0u;
 
-        cl.dd->command_bind_pipeline(cl.cmd, node_seed_pipe);
+        cl.dd->command_bind_pipeline(cl.cmd, expand_args_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch(p_late ? "Node seed 2" : "Node seed", 1);
+        cl.dispatch(p_late ? "Meshlet expand args 2" : "Meshlet expand args", 1);
     };
 }
 
-void GeometryFeature::_create_node_traverse_pass(RenderGraph::Pass& r_pass, bool p_late, uint32_t p_level)
+void GeometryFeature::_create_expand_pass(RenderGraph::Pass& r_pass, bool p_late)
 {
-    r_pass.name = std::string(p_late ? "NodeTraverse2_" : "NodeTraverse_") + std::to_string(p_level);
+    r_pass.name = p_late ? "MeshletExpand2" : "MeshletExpand";
     r_pass.category = PASS_CATEGORY_CULLING;
-    r_pass.setup = [p_late, p_level](RenderGraph::Builder& b) {
+    r_pass.setup = [p_late](RenderGraph::Builder& b) {
         b.read_buffer("Camera", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
+        if (b.graph->buffer_resource("SkinVerts")) b.read_buffer("SkinVerts", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Instances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Transforms", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        if (p_level == 0) b.read_buffer(p_late ? "VisibleInstances2" : "VisibleInstances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        else b.write_buffer(_node_queue_name(p_level - 1), VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        b.read_buffer(_node_args_name(p_level), VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-        b.write_buffer(_node_args_name(p_level + 1), VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        b.write_buffer("NodeLevelDone", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        b.write_buffer(_node_queue_name(p_level), VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        b.write_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        if (p_late) b.write_buffer("ClusterRetest", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.read_buffer(p_late ? "VisibleInstances2" : "VisibleInstances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer("MeshletExpandArgs", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+        b.write_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        if (p_late) b.write_buffer("MeshletRetest", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
-    r_pass.execute = [this, p_late, p_level](RenderGraph::CommandList& cl) {
+    r_pass.execute = [this, p_late](RenderGraph::CommandList& cl) {
         struct Push {
             VkDeviceAddress camera_addr;
             VkDeviceAddress geometry_addr;
             VkDeviceAddress instances_addr;
             VkDeviceAddress transforms_addr;
             VkDeviceAddress visible_addr;
-            VkDeviceAddress queue_in_addr;
-            VkDeviceAddress queue_out_addr;
-            VkDeviceAddress cluster_refs_addr;
-            VkDeviceAddress cluster_retest_addr;
-            VkDeviceAddress next_args_addr;
-            VkDeviceAddress level_done_addr;
+            VkDeviceAddress meshlet_refs_addr;
+            VkDeviceAddress meshlet_retest_addr;
             float px_per_unit;
             uint32_t late;
             uint32_t ref_capacity;
-            uint32_t queue_capacity;
-            uint32_t first_level;
-            uint32_t level;
             float player_lod_density;
         } pc{};
         static_assert(sizeof(Push) <= 128, "push constants must fit the 128 byte minimum");
-        pc.player_lod_density = ctx->frame->player_lod_density;
         pc.camera_addr = cl.graph->buffer("Camera")->device_address;
         pc.geometry_addr = cl.graph->buffer("Geometry")->device_address;
         pc.instances_addr = cl.graph->buffer("Instances")->device_address;
         pc.transforms_addr = cl.graph->buffer("Transforms")->device_address;
         pc.visible_addr = cl.graph->buffer(p_late ? "VisibleInstances2" : "VisibleInstances")->device_address;
-        pc.queue_in_addr = p_level == 0 ? 0 : cl.graph->buffer(_node_queue_name(p_level - 1))->device_address;
-        pc.queue_out_addr = cl.graph->buffer(_node_queue_name(p_level))->device_address;
-        pc.cluster_refs_addr = cl.graph->buffer("ClusterRefs")->device_address;
-        pc.cluster_retest_addr = p_late ? cl.graph->buffer("ClusterRetest")->device_address : 0;
-        pc.next_args_addr = cl.graph->buffer(_node_args_name(p_level + 1))->device_address;
-        pc.level_done_addr = cl.graph->buffer("NodeLevelDone")->device_address;
+        pc.meshlet_refs_addr = cl.graph->buffer("MeshletRefs")->device_address;
+        pc.meshlet_retest_addr = p_late ? cl.graph->buffer("MeshletRetest")->device_address : 0;
         pc.px_per_unit = ctx->frame->px_per_unit;
         pc.late = p_late ? 1u : 0u;
         pc.ref_capacity = ref_capacity;
-        pc.queue_capacity = _node_queue_capacity();
-        pc.first_level = p_level == 0 ? 1u : 0u;
-        pc.level = p_level;
+        pc.player_lod_density = ctx->frame->player_lod_density;
 
-        cl.dd->command_bind_pipeline(cl.cmd, node_traverse_pipe);
+        cl.dd->command_bind_pipeline(cl.cmd, expand_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch_indirect(p_late ? "Node traverse 2" : "Node traverse", *cl.graph->buffer(_node_args_name(p_level)));
+        cl.dispatch_indirect(p_late ? "Meshlet expand 2" : "Meshlet expand", *cl.graph->buffer("MeshletExpandArgs"));
     };
 }
 
-void GeometryFeature::_create_cluster_cull_args_pass()
+void GeometryFeature::_create_meshlet_cull_args_pass()
 {
-    cluster_cull_args_pass.name = "ClusterCullArgs";
-    cluster_cull_args_pass.category = PASS_CATEGORY_CULLING;
-    cluster_cull_args_pass.setup = [this](RenderGraph::Builder& b) {
+    meshlet_cull_args_pass.name = "MeshletCullArgs";
+    meshlet_cull_args_pass.category = PASS_CATEGORY_CULLING;
+    meshlet_cull_args_pass.setup = [this](RenderGraph::Builder& b) {
         drivers::DeviceDriverVulkan::BufferCreateInfo args_ci{};
         args_ci.size = sizeof(IndirectDispatch);
         args_ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
         args_ci.device_local = true;
-        b.create_buffer("ClusterCullArgs", args_ci);
+        b.create_buffer("MeshletCullArgs", args_ci);
 
         if (!frozen) {
             drivers::DeviceDriverVulkan::BufferCreateInfo visible_ci{};
             visible_ci.size = ((VkDeviceSize)ref_capacity + 1) * sizeof(uint32_t);
             visible_ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
             visible_ci.device_local = true;
-            b.create_buffer("VisibleClusters", visible_ci);
-            b.create_buffer("VisibleClusters2", visible_ci);
+            b.create_buffer("VisibleMeshlets", visible_ci);
+            b.create_buffer("VisibleMeshlets2", visible_ci);
 
             drivers::DeviceDriverVulkan::BufferCreateInfo retest_ci{};
             retest_ci.size = ((VkDeviceSize)ref_capacity + 1) * sizeof(uint32_t);
             retest_ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
             retest_ci.device_local = true;
-            b.create_buffer("ClusterRetest", retest_ci);
-
-            if (skin_frame) {
-                drivers::DeviceDriverVulkan::BufferCreateInfo skin_ci{};
-                skin_ci.size = ((VkDeviceSize)ref_capacity + SKIN_LIST_HEADER_UINTS) * sizeof(uint32_t);
-                skin_ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-                skin_ci.device_local = true;
-                b.create_buffer("SkinClusters", skin_ci);
-                b.create_buffer("SkinClusters2", skin_ci);
-                b.write_buffer("SkinClusters", VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-                b.write_buffer("SkinClusters2", VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-            }
+            b.create_buffer("MeshletRetest", retest_ci);
         }
 
-        b.write_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        b.write_buffer("ClusterCullArgs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.write_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.write_buffer("MeshletCullArgs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         if (!frozen) {
-            b.write_buffer("VisibleClusters", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-            b.write_buffer("VisibleClusters2", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-            b.write_buffer("ClusterRetest", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            b.write_buffer("VisibleMeshlets", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            b.write_buffer("VisibleMeshlets2", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            b.write_buffer("MeshletRetest", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         }
 
         if (compact_raster_frame) {
@@ -415,15 +345,15 @@ void GeometryFeature::_create_cluster_cull_args_pass()
             b.create_buffer("CompactSpill", spill_ci);
         }
     };
-    cluster_cull_args_pass.execute = [this](RenderGraph::CommandList& cl) {
-        auto cluster_refs = cl.graph->buffer("ClusterRefs");
-        auto cull_args = cl.graph->buffer("ClusterCullArgs");
-        auto vis_clus = cl.graph->buffer("VisibleClusters");
-        auto vis_clus2 = cl.graph->buffer("VisibleClusters2");
-        auto retest = cl.graph->buffer("ClusterRetest");
+    meshlet_cull_args_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto meshlet_refs = cl.graph->buffer("MeshletRefs");
+        auto cull_args = cl.graph->buffer("MeshletCullArgs");
+        auto vis_clus = cl.graph->buffer("VisibleMeshlets");
+        auto vis_clus2 = cl.graph->buffer("VisibleMeshlets2");
+        auto retest = cl.graph->buffer("MeshletRetest");
 
         struct Push {
-            VkDeviceAddress cluster_refs_addr;
+            VkDeviceAddress meshlet_refs_addr;
             VkDeviceAddress cull_addr;
             VkDeviceAddress vis_clus_addr;
             VkDeviceAddress vis_clus2_addr;
@@ -433,7 +363,7 @@ void GeometryFeature::_create_cluster_cull_args_pass()
             uint32_t init_compact;
             uint32_t keep_lists;
         } pc{};
-        pc.cluster_refs_addr = cluster_refs->device_address;
+        pc.meshlet_refs_addr = meshlet_refs->device_address;
         pc.cull_addr = cull_args->device_address;
         pc.vis_clus_addr = vis_clus->device_address;
         pc.vis_clus2_addr = vis_clus2->device_address;
@@ -445,46 +375,37 @@ void GeometryFeature::_create_cluster_cull_args_pass()
             pc.init_compact = 1u;
         }
 
-        if (!frozen) {
-            for (const char* name : { "SkinClusters", "SkinClusters2" }) {
-                auto* skin = cl.graph->buffer(name);
-                if (!skin) continue;
-                cl.fill_buffer("Clear skin clusters", *skin, 0, 0, 2 * sizeof(uint32_t));
-                cl.fill_buffer("Clear skin clusters", *skin, 1, 2 * sizeof(uint32_t), 2 * sizeof(uint32_t));
-            }
-        }
-        cl.dd->command_bind_pipeline(cl.cmd, cluster_cull_args_pipe);
+        cl.dd->command_bind_pipeline(cl.cmd, meshlet_cull_args_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch("Cluster cull args", 1);
+        cl.dispatch("Meshlet cull args", 1);
     };
 }
 
-void GeometryFeature::_create_cluster_cull_pass()
+void GeometryFeature::_create_meshlet_cull_pass()
 {
-    cluster_cull_pass.name = "ClusterCull";
-    cluster_cull_pass.category = PASS_CATEGORY_CULLING;
-    cluster_cull_pass.setup = [this](RenderGraph::Builder& b) {
+    meshlet_cull_pass.name = "MeshletCull";
+    meshlet_cull_pass.category = PASS_CATEGORY_CULLING;
+    meshlet_cull_pass.setup = [this](RenderGraph::Builder& b) {
         b.read_image("HiZ", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
         b.read_buffer("Camera", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Instances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Transforms", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer("ClusterCullArgs", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-        b.write_buffer("VisibleClusters", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        b.write_buffer("ClusterRetest", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        if (b.graph->buffer_resource("SkinClusters")) b.write_buffer("SkinClusters", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.read_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer("MeshletCullArgs", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+        b.write_buffer("VisibleMeshlets", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.write_buffer("MeshletRetest", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
-    cluster_cull_pass.execute = [this](RenderGraph::CommandList& cl) {
+    meshlet_cull_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto camera = cl.graph->buffer("Camera");
         auto geometry = cl.graph->buffer("Geometry");
         auto inst = cl.graph->buffer("Instances");
         auto transforms = cl.graph->buffer("Transforms");
-        auto cluster_refs = cl.graph->buffer("ClusterRefs");
-        auto cull_args = cl.graph->buffer("ClusterCullArgs");
-        auto vis_clus = cl.graph->buffer("VisibleClusters");
-        auto retest = cl.graph->buffer("ClusterRetest");
+        auto meshlet_refs = cl.graph->buffer("MeshletRefs");
+        auto cull_args = cl.graph->buffer("MeshletCullArgs");
+        auto vis_clus = cl.graph->buffer("VisibleMeshlets");
+        auto retest = cl.graph->buffer("MeshletRetest");
         auto hiz = cl.graph->image("HiZ");
         auto depth = cl.graph->image("G_Depth");
 
@@ -493,82 +414,116 @@ void GeometryFeature::_create_cluster_cull_pass()
         pc.geometry_addr = geometry->device_address;
         pc.instances_addr = inst->device_address;
         pc.transforms_addr = transforms->device_address;
-        pc.cluster_refs_addr = cluster_refs->device_address;
+        pc.meshlet_refs_addr = meshlet_refs->device_address;
         pc.list_a_addr = vis_clus->device_address;
         pc.list_b_addr = retest->device_address;
-        auto* skin_list = cl.graph->buffer("SkinClusters");
-        pc.skin_list_addr = skin_list ? skin_list->device_address : 0;
-        pc.skin_enabled = skin_list ? 1u : 0u;
         pc.hiz_index = hiz->bindless_sampled;
         pc.hiz_mips = hiz->mip_levels;
         pc.hiz_enabled = hiz_use_prev ? 1u : 0u;
         pc.screen_size[0] = (float)depth->extent.width;
         pc.screen_size[1] = (float)depth->extent.height;
 
-        cl.dd->command_bind_pipeline(cl.cmd, cluster_cull_pipe);
+        cl.dd->command_bind_pipeline(cl.cmd, meshlet_cull_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch_indirect("Cluster cull", *cull_args);
+        cl.dispatch_indirect("Meshlet cull", *cull_args);
     };
 }
 
-void GeometryFeature::_create_skin_pass(RenderGraph::Pass& r_pass, bool p_late)
+void GeometryFeature::_create_skin_select_pass()
 {
-    r_pass.name = p_late ? "SkinClusters2" : "SkinClusters";
-    r_pass.category = PASS_CATEGORY_RASTER;
-    r_pass.setup = [this, p_late](RenderGraph::Builder& b) {
-        if (!p_late) {
-            drivers::DeviceDriverVulkan::BufferCreateInfo cache_ci{};
-            cache_ci.size = _skin_refs_bytes() + (VkDeviceSize)SKIN_CACHE_VERTS * (2 * SKIN_POSITION_BYTES + sizeof(uint32_t));
-            cache_ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-            cache_ci.device_local = true;
-            b.create_buffer("SkinCache", cache_ci);
-        }
+    skin_select_pass.name = "SkinSelect";
+    skin_select_pass.category = PASS_CATEGORY_RASTER;
+    skin_select_pass.setup = [this](RenderGraph::Builder& b) {
+        drivers::DeviceDriverVulkan::BufferCreateInfo work_ci{};
+        work_ci.size = SKIN_WORK_HEADER_BYTES + (VkDeviceSize)std::max(1u, skin_work_capacity) * 2 * sizeof(uint32_t);
+        work_ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        work_ci.device_local = true;
+        b.create_buffer("SkinWork", work_ci);
         b.read_buffer("Camera", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Instances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer(p_late ? "SkinClusters2" : "SkinClusters", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-        b.write_buffer("SkinCache", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.read_buffer("Transforms", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.write_buffer("SkinWork", VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.write_buffer("SkinVerts", VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
-    r_pass.execute = [this, p_late](RenderGraph::CommandList& cl) {
-        auto* cache = cl.graph->buffer("SkinCache");
-        auto* list = cl.graph->buffer(p_late ? "SkinClusters2" : "SkinClusters");
-        if (!cache || !list) return;
-
-        drivers::DeviceDriverVulkan::Buffer& header_buffer = skin_headers[cl.graph->current_frame];
-        if (!p_late) {
-            SkinHeader header{};
-            header.capacity = SKIN_CACHE_VERTS;
-            header.refs = cache->device_address;
-            header.positions = header.refs + _skin_refs_bytes();
-            header.prev_positions = header.positions + (VkDeviceSize)SKIN_CACHE_VERTS * SKIN_POSITION_BYTES;
-            header.normals = header.prev_positions + (VkDeviceSize)SKIN_CACHE_VERTS * SKIN_POSITION_BYTES;
-            ctx->dd->buffer_update(header_buffer, &header, sizeof(header));
-            ctx->dd->buffer_flush(header_buffer, 0, sizeof(header));
+    skin_select_pass.execute = [this](RenderGraph::CommandList& cl) {
+        FrameData& frame = *ctx->frame;
+        auto* work = cl.graph->buffer("SkinWork");
+        auto* verts = cl.graph->buffer("SkinVerts");
+        if (!work || !verts) return;
+        if (frame.skin_states_clear) {
+            cl.fill_buffer("Clear skin states", *verts, 0, SKIN_POSITIONS_BYTES + SKIN_NORMALS_BYTES, SKIN_STATES_BYTES);
+            frame.skin_states_clear = false;
         }
+        cl.fill_buffer("Clear skin work", *work, 0, 0, 2 * sizeof(uint32_t));
+        cl.fill_buffer("Clear skin work", *work, 1, 2 * sizeof(uint32_t), 2 * sizeof(uint32_t));
 
         struct Push {
             VkDeviceAddress camera_addr;
             VkDeviceAddress geometry_addr;
             VkDeviceAddress instances_addr;
-            VkDeviceAddress cluster_refs_addr;
-            VkDeviceAddress visible_addr;
-            VkDeviceAddress skin_cache_addr;
-            uint32_t write_prev;
+            VkDeviceAddress transforms_addr;
+            VkDeviceAddress states_addr;
+            VkDeviceAddress work_addr;
+            uint32_t skin_count;
+            uint32_t work_capacity;
+            float px_per_unit;
+            float player_lod_density;
         } pc{};
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         pc.camera_addr = cl.graph->buffer("Camera")->device_address;
         pc.geometry_addr = cl.graph->buffer("Geometry")->device_address;
         pc.instances_addr = cl.graph->buffer("Instances")->device_address;
-        pc.cluster_refs_addr = cl.graph->buffer("ClusterRefs")->device_address;
-        pc.visible_addr = list->device_address;
-        pc.skin_cache_addr = header_buffer.device_address;
-        const RenderGraph::ImageResource* motion = cl.graph->image_resource("G_Motion");
-        pc.write_prev = motion && motion->read ? 1u : 0u;
+        pc.transforms_addr = cl.graph->buffer("Transforms")->device_address;
+        pc.states_addr = verts->device_address + SKIN_POSITIONS_BYTES + SKIN_NORMALS_BYTES;
+        pc.work_addr = work->device_address;
+        pc.skin_count = (uint32_t)frame.skins_scratch.size();
+        pc.work_capacity = std::max(1u, skin_work_capacity);
+        pc.px_per_unit = frame.px_per_unit;
+        pc.player_lod_density = frame.player_lod_density;
 
-        cl.dd->command_bind_pipeline(cl.cmd, skin_clusters_pipe);
+        cl.dd->command_bind_pipeline(cl.cmd, skin_select_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch_indirect(p_late ? "Skin clusters 2" : "Skin clusters", *list, sizeof(uint32_t));
+        cl.dispatch("Skin select", pc.skin_count);
+    };
+}
+
+void GeometryFeature::_create_skin_vertices_pass()
+{
+    skin_vertices_pass.name = "SkinVertices";
+    skin_vertices_pass.category = PASS_CATEGORY_RASTER;
+    skin_vertices_pass.setup = [](RenderGraph::Builder& b) {
+        b.read_buffer("Camera", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
+        b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
+        b.read_buffer("Instances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer("SkinWork", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+        b.write_buffer("SkinVerts", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    };
+    skin_vertices_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto* work = cl.graph->buffer("SkinWork");
+        auto* verts = cl.graph->buffer("SkinVerts");
+        if (!work || !verts) return;
+        struct Push {
+            VkDeviceAddress camera_addr;
+            VkDeviceAddress geometry_addr;
+            VkDeviceAddress instances_addr;
+            VkDeviceAddress work_addr;
+            VkDeviceAddress positions_addr;
+            VkDeviceAddress normals_addr;
+            uint32_t work_capacity;
+        } pc{};
+        static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
+        pc.camera_addr = cl.graph->buffer("Camera")->device_address;
+        pc.geometry_addr = cl.graph->buffer("Geometry")->device_address;
+        pc.instances_addr = cl.graph->buffer("Instances")->device_address;
+        pc.work_addr = work->device_address;
+        pc.positions_addr = verts->device_address;
+        pc.normals_addr = verts->device_address + SKIN_POSITIONS_BYTES;
+        pc.work_capacity = std::max(1u, skin_work_capacity);
+
+        cl.dd->command_bind_pipeline(cl.cmd, skin_vertices_pipe);
+        cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
+        cl.dispatch_indirect("Skin vertices", *work, sizeof(uint32_t));
     };
 }
 
@@ -612,19 +567,19 @@ void GeometryFeature::_create_hiz_pass(RenderGraph::Pass& r_build, const char* p
     };
 }
 
-void GeometryFeature::_create_cluster_retest_args_pass()
+void GeometryFeature::_create_meshlet_retest_args_pass()
 {
-    cluster_retest_args_pass.name = "ClusterRetestArgs";
-    cluster_retest_args_pass.category = PASS_CATEGORY_CULLING;
-    cluster_retest_args_pass.setup = [this](RenderGraph::Builder& b) {
+    meshlet_retest_args_pass.name = "MeshletRetestArgs";
+    meshlet_retest_args_pass.category = PASS_CATEGORY_CULLING;
+    meshlet_retest_args_pass.setup = [this](RenderGraph::Builder& b) {
         drivers::DeviceDriverVulkan::BufferCreateInfo args_ci{};
         args_ci.size = sizeof(IndirectDispatch);
         args_ci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
         args_ci.device_local = true;
-        b.create_buffer("ClusterRetestArgs", args_ci);
+        b.create_buffer("MeshletRetestArgs", args_ci);
 
-        b.read_buffer("ClusterRetest", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.write_buffer("ClusterRetestArgs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.read_buffer("MeshletRetest", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.write_buffer("MeshletRetestArgs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 
         if (hiz_build_frame) {
             drivers::DeviceDriverVulkan::BufferCreateInfo hiz_args_ci{};
@@ -635,9 +590,9 @@ void GeometryFeature::_create_cluster_retest_args_pass()
             b.write_buffer("HiZArgs2", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         }
     };
-    cluster_retest_args_pass.execute = [this](RenderGraph::CommandList& cl) {
-        auto retest = cl.graph->buffer("ClusterRetest");
-        auto args = cl.graph->buffer("ClusterRetestArgs");
+    meshlet_retest_args_pass.execute = [this](RenderGraph::CommandList& cl) {
+        auto retest = cl.graph->buffer("MeshletRetest");
+        auto args = cl.graph->buffer("MeshletRetestArgs");
         auto hiz_args = cl.graph->buffer("HiZArgs2");
 
         struct Push {
@@ -653,37 +608,36 @@ void GeometryFeature::_create_cluster_retest_args_pass()
             pc.init_hiz_args = 1u;
         }
 
-        cl.dd->command_bind_pipeline(cl.cmd, cluster_retest_args_pipe);
+        cl.dd->command_bind_pipeline(cl.cmd, meshlet_retest_args_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch("Cluster retest args", 1);
+        cl.dispatch("Meshlet retest args", 1);
     };
 }
 
-void GeometryFeature::_create_cluster_retest_pass()
+void GeometryFeature::_create_meshlet_retest_pass()
 {
-    cluster_retest_pass.name = "ClusterRetest";
-    cluster_retest_pass.category = PASS_CATEGORY_CULLING;
-    cluster_retest_pass.setup = [this](RenderGraph::Builder& b) {
+    meshlet_retest_pass.name = "MeshletRetest";
+    meshlet_retest_pass.category = PASS_CATEGORY_CULLING;
+    meshlet_retest_pass.setup = [this](RenderGraph::Builder& b) {
         b.read_image("HiZ", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         b.read_buffer("Camera", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Instances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Transforms", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer("ClusterRetest", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer("ClusterRetestArgs", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-        b.write_buffer("VisibleClusters2", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        if (b.graph->buffer_resource("SkinClusters2")) b.write_buffer("SkinClusters2", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        b.read_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer("MeshletRetest", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer("MeshletRetestArgs", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+        b.write_buffer("VisibleMeshlets2", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     };
-    cluster_retest_pass.execute = [this](RenderGraph::CommandList& cl) {
+    meshlet_retest_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto camera = cl.graph->buffer("Camera");
         auto geometry = cl.graph->buffer("Geometry");
         auto inst = cl.graph->buffer("Instances");
         auto xf = cl.graph->buffer("Transforms");
-        auto refs = cl.graph->buffer("ClusterRefs");
-        auto retest = cl.graph->buffer("ClusterRetest");
-        auto vis2 = cl.graph->buffer("VisibleClusters2");
-        auto args = cl.graph->buffer("ClusterRetestArgs");
+        auto refs = cl.graph->buffer("MeshletRefs");
+        auto retest = cl.graph->buffer("MeshletRetest");
+        auto vis2 = cl.graph->buffer("VisibleMeshlets2");
+        auto args = cl.graph->buffer("MeshletRetestArgs");
         auto hiz = cl.graph->image("HiZ");
         auto depth = cl.graph->image("G_Depth");
 
@@ -692,21 +646,18 @@ void GeometryFeature::_create_cluster_retest_pass()
         pc.geometry_addr = geometry->device_address;
         pc.instances_addr = inst->device_address;
         pc.transforms_addr = xf->device_address;
-        pc.cluster_refs_addr = refs->device_address;
+        pc.meshlet_refs_addr = refs->device_address;
         pc.list_a_addr = retest->device_address;
         pc.list_b_addr = vis2->device_address;
-        auto* skin_list = cl.graph->buffer("SkinClusters2");
-        pc.skin_list_addr = skin_list ? skin_list->device_address : 0;
-        pc.skin_enabled = skin_list ? 1u : 0u;
         pc.hiz_index = hiz->bindless_sampled;
         pc.hiz_mips = hiz->mip_levels;
         pc.hiz_enabled = (occlusion_frame && hiz_ok) ? 1u : 0u;
         pc.screen_size[0] = (float)depth->extent.width;
         pc.screen_size[1] = (float)depth->extent.height;
 
-        cl.dd->command_bind_pipeline(cl.cmd, cluster_retest_pipe);
+        cl.dd->command_bind_pipeline(cl.cmd, meshlet_retest_pipe);
         cl.dd->command_bind_push_constants(cl.cmd, sizeof(pc), &pc);
-        cl.dispatch_indirect("Cluster retest", *args);
+        cl.dispatch_indirect("Meshlet retest", *args);
     };
 }
 
@@ -717,9 +668,9 @@ void GeometryFeature::_create_draw_compact_pass(RenderGraph::Pass& r_pass, bool 
     r_pass.setup = [p_late](RenderGraph::Builder& b) {
         b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Instances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer(p_late ? "VisibleClusters2" : "VisibleClusters", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer(p_late ? "ClusterRetestArgs" : "ClusterCullArgs", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+        b.read_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer(p_late ? "VisibleMeshlets2" : "VisibleMeshlets", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer(p_late ? "MeshletRetestArgs" : "MeshletCullArgs", VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
         b.write_buffer("CompactIndices", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         b.write_buffer("CompactPrims", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         b.write_buffer("CompactMaterials", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -729,9 +680,9 @@ void GeometryFeature::_create_draw_compact_pass(RenderGraph::Pass& r_pass, bool 
     };
     r_pass.execute = [this, p_late](RenderGraph::CommandList& cl) {
         auto* geometry = cl.graph->buffer("Geometry");
-        auto* refs = cl.graph->buffer("ClusterRefs");
-        auto* visible = cl.graph->buffer(p_late ? "VisibleClusters2" : "VisibleClusters");
-        auto* dispatch_args = cl.graph->buffer(p_late ? "ClusterRetestArgs" : "ClusterCullArgs");
+        auto* refs = cl.graph->buffer("MeshletRefs");
+        auto* visible = cl.graph->buffer(p_late ? "VisibleMeshlets2" : "VisibleMeshlets");
+        auto* dispatch_args = cl.graph->buffer(p_late ? "MeshletRetestArgs" : "MeshletCullArgs");
         auto* indices = cl.graph->buffer("CompactIndices");
         auto* prims = cl.graph->buffer("CompactPrims");
         auto* materials = cl.graph->buffer("CompactMaterials");
@@ -755,7 +706,7 @@ void GeometryFeature::_create_draw_compact_pass(RenderGraph::Pass& r_pass, bool 
         struct Push {
             VkDeviceAddress geometry_addr;
             VkDeviceAddress instances_addr;
-            VkDeviceAddress cluster_refs_addr;
+            VkDeviceAddress meshlet_refs_addr;
             VkDeviceAddress visible_addr;
             VkDeviceAddress indices_addr;
             VkDeviceAddress prims_addr;
@@ -773,7 +724,7 @@ void GeometryFeature::_create_draw_compact_pass(RenderGraph::Pass& r_pass, bool 
         static_assert(sizeof(Push) <= drivers::DeviceDriverVulkan::BindlessHeap::PUSH_CONSTANT_SIZE);
         pc.geometry_addr = geometry->device_address;
         pc.instances_addr = instances->device_address;
-        pc.cluster_refs_addr = refs->device_address;
+        pc.meshlet_refs_addr = refs->device_address;
         pc.visible_addr = visible->device_address;
         pc.indices_addr = indices ? indices->device_address : 0;
         pc.prims_addr = prims ? prims->device_address : 0;
@@ -848,9 +799,9 @@ void GeometryFeature::_create_visbuffer_compact_pass(RenderGraph::Pass& r_pass, 
         b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Instances", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Transforms", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer(p_late ? "VisibleClusters2" : "VisibleClusters", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        if (b.graph->buffer_resource("SkinCache")) b.read_buffer("SkinCache", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer(p_late ? "VisibleMeshlets2" : "VisibleMeshlets", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        if (b.graph->buffer_resource("SkinVerts")) b.read_buffer("SkinVerts", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         if (!p_late && b.graph->buffer_resource("TerrainHeights")) {
             b.read_buffer("Terrain", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
             b.read_buffer("TerrainHeights", VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
@@ -858,7 +809,6 @@ void GeometryFeature::_create_visbuffer_compact_pass(RenderGraph::Pass& r_pass, 
     };
     r_pass.execute = [this, p_late](RenderGraph::CommandList& cl) {
         auto* vis = cl.graph->image("G_Visibility");
-        auto* skin_cache = cl.graph->buffer("SkinCache");
         auto* indices = cl.graph->buffer("CompactIndices");
         auto* prims = cl.graph->buffer("CompactPrims");
         auto* materials = cl.graph->buffer("CompactMaterials");
@@ -869,12 +819,11 @@ void GeometryFeature::_create_visbuffer_compact_pass(RenderGraph::Pass& r_pass, 
             VkDeviceAddress geometry_addr;
             VkDeviceAddress instances_addr;
             VkDeviceAddress transforms_addr;
-            VkDeviceAddress cluster_refs_addr;
+            VkDeviceAddress meshlet_refs_addr;
             VkDeviceAddress visible_addr;
             VkDeviceAddress prims_addr;
             VkDeviceAddress args_addr;
             VkDeviceAddress materials_addr;
-            VkDeviceAddress skin_cache_addr;
             uint32_t phase;
             uint32_t bin;
             uint32_t sampler_index;
@@ -885,12 +834,11 @@ void GeometryFeature::_create_visbuffer_compact_pass(RenderGraph::Pass& r_pass, 
         pc.geometry_addr = cl.graph->buffer("Geometry")->device_address;
         pc.instances_addr = cl.graph->buffer("Instances")->device_address;
         pc.transforms_addr = cl.graph->buffer("Transforms")->device_address;
-        pc.cluster_refs_addr = cl.graph->buffer("ClusterRefs")->device_address;
-        pc.visible_addr = cl.graph->buffer(p_late ? "VisibleClusters2" : "VisibleClusters")->device_address;
+        pc.meshlet_refs_addr = cl.graph->buffer("MeshletRefs")->device_address;
+        pc.visible_addr = cl.graph->buffer(p_late ? "VisibleMeshlets2" : "VisibleMeshlets")->device_address;
         pc.prims_addr = prims ? prims->device_address : 0;
         pc.args_addr = args->device_address;
         pc.materials_addr = materials ? materials->device_address : 0;
-        pc.skin_cache_addr = skin_cache ? skin_headers[cl.graph->current_frame].device_address : 0;
         pc.phase = p_late ? 1u : 0u;
         pc.sampler_index = material_sampler.bindless_sampler;
         pc.material_base = compact_bin_base[RASTER_BIN_MASKED];
@@ -926,9 +874,8 @@ void GeometryFeature::_create_visbuffer_compact_pass(RenderGraph::Pass& r_pass, 
                 VkDeviceAddress geometry_addr;
                 VkDeviceAddress instances_addr;
                 VkDeviceAddress transforms_addr;
-                VkDeviceAddress cluster_refs_addr;
+                VkDeviceAddress meshlet_refs_addr;
                 VkDeviceAddress visible_addr;
-                VkDeviceAddress skin_cache_addr;
                 uint32_t bin;
                 uint32_t sampler_index;
             } sp{};
@@ -936,9 +883,8 @@ void GeometryFeature::_create_visbuffer_compact_pass(RenderGraph::Pass& r_pass, 
             sp.geometry_addr = pc.geometry_addr;
             sp.instances_addr = pc.instances_addr;
             sp.transforms_addr = pc.transforms_addr;
-            sp.cluster_refs_addr = pc.cluster_refs_addr;
+            sp.meshlet_refs_addr = pc.meshlet_refs_addr;
             sp.visible_addr = pc.visible_addr;
-            sp.skin_cache_addr = pc.skin_cache_addr;
             sp.sampler_index = pc.sampler_index;
 
             const uint32_t stride = std::max(1u, ref_capacity);
@@ -1010,8 +956,8 @@ void GeometryFeature::_create_material_resolve_pass()
         b.read_buffer("Geometry", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
         b.read_buffer("Instances", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         b.read_buffer("Transforms", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        if (b.graph->buffer_resource("SkinCache")) b.read_buffer("SkinCache", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        b.read_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        if (b.graph->buffer_resource("SkinVerts")) b.read_buffer("SkinVerts", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         if (b.graph->buffer_resource("TerrainHeights")) {
             b.read_image("G_Depth", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
             b.read_buffer("Terrain", VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);
@@ -1038,9 +984,8 @@ void GeometryFeature::_create_material_resolve_pass()
         auto geometry = cl.graph->buffer("Geometry");
         auto inst = cl.graph->buffer("Instances");
         auto xf = cl.graph->buffer("Transforms");
-        auto refs = cl.graph->buffer("ClusterRefs");
+        auto refs = cl.graph->buffer("MeshletRefs");
         auto tiles = cl.graph->buffer("ShadingTiles");
-        auto skin_cache = cl.graph->buffer("SkinCache");
         auto terrain = cl.graph->buffer("TerrainHeights") ? cl.graph->buffer("Terrain") : nullptr;
         auto depth = cl.graph->image("G_Depth");
         if (!tiles) return;
@@ -1053,9 +998,8 @@ void GeometryFeature::_create_material_resolve_pass()
             VkDeviceAddress geometry_addr;
             VkDeviceAddress instances_addr;
             VkDeviceAddress transforms_addr;
-            VkDeviceAddress cluster_refs_addr;
+            VkDeviceAddress meshlet_refs_addr;
             VkDeviceAddress shading_tiles_addr;
-            VkDeviceAddress skin_cache_addr;
             VkDeviceAddress terrain_addr;
             uint32_t vis_index;
             uint32_t depth_index;
@@ -1075,9 +1019,8 @@ void GeometryFeature::_create_material_resolve_pass()
         pc.geometry_addr = geometry->device_address;
         pc.instances_addr = inst->device_address;
         pc.transforms_addr = xf->device_address;
-        pc.cluster_refs_addr = refs->device_address;
+        pc.meshlet_refs_addr = refs->device_address;
         pc.shading_tiles_addr = tiles->device_address;
-        pc.skin_cache_addr = skin_cache ? skin_headers[cl.graph->current_frame].device_address : 0;
         pc.terrain_addr = terrain ? terrain->device_address : 0;
         pc.mip_scale = ctx->frame ? std::exp2(ctx->frame->mip_bias) : 1.0f;
         pc.vis_index = vis->bindless_sampled;
@@ -1144,15 +1087,15 @@ void GeometryFeature::_create_compact_feedback_pass()
 
 void GeometryFeature::_create_ref_feedback_pass()
 {
-    ref_feedback_pass.name = "ClusterRefFeedback";
+    ref_feedback_pass.name = "MeshletRefFeedback";
     ref_feedback_pass.category = PASS_CATEGORY_CULLING;
     ref_feedback_pass.never_cull = true;
     ref_feedback_pass.setup = [](RenderGraph::Builder& b) {
-        b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        b.read_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
         b.write_buffer("RefFeedbackReadback", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     };
     ref_feedback_pass.execute = [this](RenderGraph::CommandList& cl) {
-        const auto* refs = cl.graph->buffer("ClusterRefs");
+        const auto* refs = cl.graph->buffer("MeshletRefs");
         if (!refs) return;
         cl.dd->command_copy_buffer(cl.cmd, *refs, ref_feedback[cl.graph->current_frame], sizeof(RefFeedback), 0, 0);
 
@@ -1174,20 +1117,14 @@ void GeometryFeature::_create_freeze_capture_pass()
     freeze_capture_pass.category = PASS_CATEGORY_CULLING;
     freeze_capture_pass.never_cull = true;
     freeze_capture_pass.setup = [this](RenderGraph::Builder& b) {
-        b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-        b.read_buffer("VisibleClusters", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-        b.read_buffer("VisibleClusters2", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-        b.read_buffer("ClusterRetest", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        b.read_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        b.read_buffer("VisibleMeshlets", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        b.read_buffer("VisibleMeshlets2", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        b.read_buffer("MeshletRetest", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
         b.write_buffer("FrozenRefs", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
         b.write_buffer("FrozenVisible", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
         b.write_buffer("FrozenVisible2", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
         b.write_buffer("FrozenRetest", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        if (frozen_has_skin) {
-            b.read_buffer("SkinClusters", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-            b.read_buffer("SkinClusters2", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-            b.write_buffer("FrozenSkin", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-            b.write_buffer("FrozenSkin2", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        }
     };
     freeze_capture_pass.execute = [this](RenderGraph::CommandList& cl) {
         auto copy = [&](const char* p_src, const char* p_dst) {
@@ -1197,14 +1134,10 @@ void GeometryFeature::_create_freeze_capture_pass()
             const VkDeviceSize size = std::min(src->size, dst->size);
             if (size) cl.dd->command_copy_buffer(cl.cmd, *src, *dst, size, 0, 0);
         };
-        copy("ClusterRefs", "FrozenRefs");
-        copy("VisibleClusters", "FrozenVisible");
-        copy("VisibleClusters2", "FrozenVisible2");
-        copy("ClusterRetest", "FrozenRetest");
-        if (frozen_has_skin) {
-            copy("SkinClusters", "FrozenSkin");
-            copy("SkinClusters2", "FrozenSkin2");
-        }
+        copy("MeshletRefs", "FrozenRefs");
+        copy("VisibleMeshlets", "FrozenVisible");
+        copy("VisibleMeshlets2", "FrozenVisible2");
+        copy("MeshletRetest", "FrozenRetest");
     };
 }
 
@@ -1214,18 +1147,11 @@ bool GeometryFeature::_frozen_allocate()
     const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     const VkDeviceSize refs_size = ((VkDeviceSize)ref_capacity + 1) * sizeof(uint64_t);
     const VkDeviceSize list_size = ((VkDeviceSize)ref_capacity + 1) * sizeof(uint32_t);
-    frozen_has_skin = skin_frame;
-    frozen_refs = ctx->dd->buffer_create({ .size = refs_size, .usage = usage, .device_local = true, .name = "frozen_cluster_refs" });
-    frozen_visible = ctx->dd->buffer_create({ .size = list_size, .usage = usage, .device_local = true, .name = "frozen_visible_clusters" });
-    frozen_visible2 = ctx->dd->buffer_create({ .size = list_size, .usage = usage, .device_local = true, .name = "frozen_visible_clusters_2" });
-    frozen_retest = ctx->dd->buffer_create({ .size = list_size, .usage = usage, .device_local = true, .name = "frozen_cluster_retest" });
+    frozen_refs = ctx->dd->buffer_create({ .size = refs_size, .usage = usage, .device_local = true, .name = "frozen_meshlet_refs" });
+    frozen_visible = ctx->dd->buffer_create({ .size = list_size, .usage = usage, .device_local = true, .name = "frozen_visible_meshlets" });
+    frozen_visible2 = ctx->dd->buffer_create({ .size = list_size, .usage = usage, .device_local = true, .name = "frozen_visible_meshlets_2" });
+    frozen_retest = ctx->dd->buffer_create({ .size = list_size, .usage = usage, .device_local = true, .name = "frozen_meshlet_retest" });
     bool ok = frozen_refs.buffer && frozen_visible.buffer && frozen_visible2.buffer && frozen_retest.buffer;
-    if (frozen_has_skin) {
-        const VkDeviceSize skin_size = ((VkDeviceSize)ref_capacity + SKIN_LIST_HEADER_UINTS) * sizeof(uint32_t);
-        frozen_skin = ctx->dd->buffer_create({ .size = skin_size, .usage = usage, .device_local = true, .name = "frozen_skin_clusters" });
-        frozen_skin2 = ctx->dd->buffer_create({ .size = skin_size, .usage = usage, .device_local = true, .name = "frozen_skin_clusters_2" });
-        ok = ok && frozen_skin.buffer && frozen_skin2.buffer;
-    }
     if (!ok) {
         _frozen_release();
         return false;
@@ -1241,29 +1167,22 @@ void GeometryFeature::_frozen_release()
     _compact_retire(frozen_visible);
     _compact_retire(frozen_visible2);
     _compact_retire(frozen_retest);
-    _compact_retire(frozen_skin);
-    _compact_retire(frozen_skin2);
     frozen_ready = false;
-    frozen_has_skin = false;
 }
 
 void GeometryFeature::_frozen_import(RenderGraph& g, bool p_capture)
 {
     const VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     const VkAccessFlags2 access = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-    g.import_buffer(p_capture ? "FrozenRefs" : "ClusterRefs", &frozen_refs, stage, access, true);
-    g.import_buffer(p_capture ? "FrozenVisible" : "VisibleClusters", &frozen_visible, stage, access, true);
-    g.import_buffer(p_capture ? "FrozenVisible2" : "VisibleClusters2", &frozen_visible2, stage, access, true);
-    g.import_buffer(p_capture ? "FrozenRetest" : "ClusterRetest", &frozen_retest, stage, access, true);
-    if (frozen_has_skin) {
-        g.import_buffer(p_capture ? "FrozenSkin" : "SkinClusters", &frozen_skin, stage, access, true);
-        g.import_buffer(p_capture ? "FrozenSkin2" : "SkinClusters2", &frozen_skin2, stage, access, true);
-    }
+    g.import_buffer(p_capture ? "FrozenRefs" : "MeshletRefs", &frozen_refs, stage, access, true);
+    g.import_buffer(p_capture ? "FrozenVisible" : "VisibleMeshlets", &frozen_visible, stage, access, true);
+    g.import_buffer(p_capture ? "FrozenVisible2" : "VisibleMeshlets2", &frozen_visible2, stage, access, true);
+    g.import_buffer(p_capture ? "FrozenRetest" : "MeshletRetest", &frozen_retest, stage, access, true);
 }
 
 void GeometryFeature::_ref_update(uint32_t p_slot)
 {
-    const uint32_t worst = std::max(1u, ctx->frame->cluster_ref_capacity);
+    const uint32_t worst = std::max(1u, ctx->frame->meshlet_ref_capacity);
     if (p_slot < ref_feedback.size() && ref_feedback_written[p_slot]) {
         RefFeedback fb{};
         ctx->dd->buffer_invalidate(ref_feedback[p_slot], 0, sizeof(RefFeedback));
@@ -1273,11 +1192,11 @@ void GeometryFeature::_ref_update(uint32_t p_slot)
         ref_demand = (uint32_t)std::min<uint64_t>(need, UINT32_MAX);
         const uint64_t grown = (need * 2 + REF_GRANULE - 1) / REF_GRANULE * REF_GRANULE;
         if (ref_target == 0 || need * 4 > (uint64_t)ref_target * 3) {
-            ref_target = (uint32_t)std::min<uint64_t>(std::max<uint64_t>(grown, ref_target), MAX_CLUSTER_REFS);
+            ref_target = (uint32_t)std::min<uint64_t>(std::max<uint64_t>(grown, ref_target), MAX_MESHLET_REFS);
             ref_low_frames = 0;
         } else if (need * 4 < ref_target) {
             if (++ref_low_frames >= REF_SHRINK_FRAMES) {
-                ref_target = (uint32_t)std::min<uint64_t>(std::max<uint64_t>(grown, REF_MIN), MAX_CLUSTER_REFS);
+                ref_target = (uint32_t)std::min<uint64_t>(std::max<uint64_t>(grown, REF_MIN), MAX_MESHLET_REFS);
                 ref_low_frames = 0;
             }
         } else {
@@ -1290,14 +1209,14 @@ void GeometryFeature::_ref_update(uint32_t p_slot)
 
 void GeometryFeature::_create_stats_pass()
 {
-    stats_pass.name = "ClusterCullStats";
+    stats_pass.name = "MeshletCullStats";
     stats_pass.category = PASS_CATEGORY_PROFILING;
     stats_pass.never_cull = true;
     stats_pass.setup = [](RenderGraph::Builder& b) {
-        b.read_buffer("ClusterRefs", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-        b.read_buffer("VisibleClusters", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-        b.read_buffer("ClusterRetest", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-        b.read_buffer("VisibleClusters2", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        b.read_buffer("MeshletRefs", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        b.read_buffer("VisibleMeshlets", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        b.read_buffer("MeshletRetest", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        b.read_buffer("VisibleMeshlets2", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
         b.read_buffer("VisibleInstances", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
         b.read_buffer("OccludedInstances", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
         b.read_buffer("VisibleInstances2", VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
@@ -1305,7 +1224,7 @@ void GeometryFeature::_create_stats_pass()
     };
     stats_pass.execute = [this](RenderGraph::CommandList& cl) {
         const drivers::DeviceDriverVulkan::Buffer& dst = stats_readback[cl.graph->current_frame];
-        const char* src_names[7] = { "ClusterRefs", "VisibleClusters", "ClusterRetest", "VisibleClusters2", "VisibleInstances", "OccludedInstances", "VisibleInstances2" };
+        const char* src_names[7] = { "MeshletRefs", "VisibleMeshlets", "MeshletRetest", "VisibleMeshlets2", "VisibleInstances", "OccludedInstances", "VisibleInstances2" };
         for (uint32_t i = 0; i < 7; i++) {
             if (const auto* src = cl.graph->buffer(src_names[i])) cl.dd->command_copy_buffer(cl.cmd, *src, dst, sizeof(uint32_t), 0, i * sizeof(uint32_t));
         }
@@ -1326,21 +1245,18 @@ Error GeometryFeature::create_resources()
 {
     _create_clear_visible_pass();
     _create_instance_cull_pass(instance_cull_pass, false);
-    _create_node_seed_pass(node_seed_pass, false);
-    for (uint32_t late = 0; late < 2; late++) {
-        for (uint32_t l = 0; l < MAX_TRAVERSE_LEVELS; l++) {
-            _create_node_traverse_pass(node_traverse_passes[late][l], late != 0, l);
-        }
-    }
-    _create_cluster_cull_args_pass();
-    _create_cluster_cull_pass();
-    _create_skin_pass(skin_pass, false);
-    _create_skin_pass(skin_pass_2, true);
+    _create_expand_args_pass(expand_args_pass, false);
+    _create_expand_pass(expand_pass, false);
+    _create_expand_args_pass(expand_args_pass_2, true);
+    _create_expand_pass(expand_pass_2, true);
+    _create_meshlet_cull_args_pass();
+    _create_meshlet_cull_pass();
+    _create_skin_select_pass();
+    _create_skin_vertices_pass();
     _create_hiz_pass(hiz_build_pass, "HiZBuild1", nullptr);
     _create_instance_cull_pass(instance_cull_pass_2, true);
-    _create_node_seed_pass(node_seed_pass_2, true);
-    _create_cluster_retest_args_pass();
-    _create_cluster_retest_pass();
+    _create_meshlet_retest_args_pass();
+    _create_meshlet_retest_pass();
     _create_draw_compact_pass(draw_compact_pass, false);
     _create_draw_compact_pass(draw_compact_pass_2, true);
     _create_terrain_upload_pass();
@@ -1380,22 +1296,17 @@ Error GeometryFeature::create_resources()
     stats_readback.resize(ctx->dd->frame_count);
     stats_written.assign(ctx->dd->frame_count, 0);
     for (drivers::DeviceDriverVulkan::Buffer& b : stats_readback) {
-        b = ctx->dd->buffer_create({ .size = sizeof(CullStats), .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = false, .host_visible = true, .cpu_read = true, .pool = ctx->dd->readback_pool, .name = "cluster_cull_stats" });
+        b = ctx->dd->buffer_create({ .size = sizeof(CullStats), .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = false, .host_visible = true, .cpu_read = true, .pool = ctx->dd->readback_pool, .name = "meshlet_cull_stats" });
         ERR_FAIL_COND_V_MSG(!b.buffer, Error::FAILED, "GeometryFeature: stats readback allocation failed.");
     }
 
-    skin_headers.resize(ctx->dd->frame_count);
-    for (drivers::DeviceDriverVulkan::Buffer& b : skin_headers) {
-        b = ctx->dd->buffer_create({ .size = sizeof(SkinHeader), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, .device_local = false, .host_visible = true, .pool = ctx->dd->bar_pool(), .name = "skin_cache_header" });
-        ERR_FAIL_COND_V_MSG(!b.buffer, Error::FAILED, "GeometryFeature: skin cache header allocation failed.");
-    }
 
     ref_feedback.resize(ctx->dd->frame_count);
     ref_feedback_written.assign(ctx->dd->frame_count, 0);
     ref_feedback_capacity.assign(ctx->dd->frame_count, 0);
     for (drivers::DeviceDriverVulkan::Buffer& b : ref_feedback) {
-        b = ctx->dd->buffer_create({ .size = sizeof(RefFeedback), .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = false, .host_visible = true, .cpu_read = true, .pool = ctx->dd->readback_pool, .name = "cluster_ref_feedback" });
-        ERR_FAIL_COND_V_MSG(!b.buffer, Error::FAILED, "GeometryFeature: cluster ref feedback allocation failed.");
+        b = ctx->dd->buffer_create({ .size = sizeof(RefFeedback), .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .device_local = false, .host_visible = true, .cpu_read = true, .pool = ctx->dd->readback_pool, .name = "meshlet_ref_feedback" });
+        ERR_FAIL_COND_V_MSG(!b.buffer, Error::FAILED, "GeometryFeature: meshlet ref feedback allocation failed.");
     }
 
     compact_feedback.resize(ctx->dd->frame_count);
@@ -1412,16 +1323,17 @@ Error GeometryFeature::create_pipelines()
     using enum Error;
 
     instance_cull_pipe = _compute_pipeline(L"SHADERS_CULLING_INSTANCE_CULL_COMP", "culling/instance_cull.comp");
-    node_seed_pipe = _compute_pipeline(L"SHADERS_CULLING_NODE_SEED_COMP", "culling/node_seed.comp");
-    node_traverse_pipe = _compute_pipeline(L"SHADERS_CULLING_NODE_TRAVERSE_COMP", "culling/node_traverse.comp");
-    cluster_cull_args_pipe = _compute_pipeline(L"SHADERS_CULLING_CLUSTER_CULL_ARGS_COMP", "culling/cluster_cull_args.comp");
-    cluster_cull_pipe = _compute_pipeline(L"SHADERS_CULLING_CLUSTER_CULL_COMP", "culling/cluster_cull.comp");
+    expand_args_pipe = _compute_pipeline(L"SHADERS_CULLING_MESHLET_EXPAND_ARGS_COMP", "culling/meshlet_expand_args.comp");
+    expand_pipe = _compute_pipeline(L"SHADERS_CULLING_MESHLET_EXPAND_COMP", "culling/meshlet_expand.comp");
+    meshlet_cull_args_pipe = _compute_pipeline(L"SHADERS_CULLING_MESHLET_CULL_ARGS_COMP", "culling/meshlet_cull_args.comp");
+    meshlet_cull_pipe = _compute_pipeline(L"SHADERS_CULLING_MESHLET_CULL_COMP", "culling/meshlet_cull.comp");
     hiz_build_pipe = _compute_pipeline(L"SHADERS_CULLING_HIZ_BUILD_COMP", "culling/hiz_build.comp");
-    cluster_retest_args_pipe = _compute_pipeline(L"SHADERS_CULLING_CLUSTER_RETEST_ARGS_COMP", "culling/cluster_retest_args.comp");
-    cluster_retest_pipe = _compute_pipeline(L"SHADERS_CULLING_CLUSTER_RETEST_COMP", "culling/cluster_retest.comp");
+    meshlet_retest_args_pipe = _compute_pipeline(L"SHADERS_CULLING_MESHLET_RETEST_ARGS_COMP", "culling/meshlet_retest_args.comp");
+    meshlet_retest_pipe = _compute_pipeline(L"SHADERS_CULLING_MESHLET_RETEST_COMP", "culling/meshlet_retest.comp");
     material_resolve_pipe = _compute_pipeline(L"SHADERS_MATERIAL_MATERIAL_RESOLVE_COMP", "material/material_resolve.comp");
     draw_compact_pipe = _compute_pipeline(L"SHADERS_RASTER_DRAW_COMPACT_COMP", "raster/draw_compact.comp");
-    skin_clusters_pipe = _compute_pipeline(L"SHADERS_RASTER_SKIN_CLUSTERS_COMP", "raster/skin_clusters.comp");
+    skin_select_pipe = _compute_pipeline(L"SHADERS_RASTER_SKIN_SELECT_COMP", "raster/skin_select.comp");
+    skin_vertices_pipe = _compute_pipeline(L"SHADERS_RASTER_SKIN_VERTICES_COMP", "raster/skin_vertices.comp");
 
     {
     VkRenderPass rp = ctx->graph->acquire_render_pass(visbuffer_compact_pass);
@@ -1499,16 +1411,17 @@ void GeometryFeature::destroy_resources()
     ctx->dd->pipeline_free(terrain_wire_pipe);
     terrain_wire_pipe = {};
     ctx->dd->pipeline_free(instance_cull_pipe);
-    ctx->dd->pipeline_free(node_seed_pipe);
-    ctx->dd->pipeline_free(node_traverse_pipe);
-    ctx->dd->pipeline_free(cluster_cull_args_pipe);
-    ctx->dd->pipeline_free(cluster_cull_pipe);
+    ctx->dd->pipeline_free(expand_args_pipe);
+    ctx->dd->pipeline_free(expand_pipe);
+    ctx->dd->pipeline_free(meshlet_cull_args_pipe);
+    ctx->dd->pipeline_free(meshlet_cull_pipe);
     ctx->dd->pipeline_free(hiz_build_pipe);
-    ctx->dd->pipeline_free(cluster_retest_args_pipe);
-    ctx->dd->pipeline_free(cluster_retest_pipe);
+    ctx->dd->pipeline_free(meshlet_retest_args_pipe);
+    ctx->dd->pipeline_free(meshlet_retest_pipe);
     ctx->dd->pipeline_free(material_resolve_pipe);
     ctx->dd->pipeline_free(draw_compact_pipe);
-    ctx->dd->pipeline_free(skin_clusters_pipe);
+    ctx->dd->pipeline_free(skin_select_pipe);
+    ctx->dd->pipeline_free(skin_vertices_pipe);
     for (drivers::DeviceDriverVulkan::Pipeline& p : visbuffer_compact_pipes) ctx->dd->pipeline_free(p);
     for (drivers::DeviceDriverVulkan::Pipeline& p : visbuffer_spill_pipes) ctx->dd->pipeline_free(p);
     for (drivers::DeviceDriverVulkan::Pipeline& p : visbuffer_compact_wire_pipes) ctx->dd->pipeline_free(p);
@@ -1522,8 +1435,6 @@ void GeometryFeature::destroy_resources()
     for (drivers::DeviceDriverVulkan::Buffer& b : compact_feedback) ctx->dd->buffer_free(b);
     compact_feedback.clear();
     compact_feedback_written.clear();
-    for (drivers::DeviceDriverVulkan::Buffer& b : skin_headers) ctx->dd->buffer_free(b);
-    skin_headers.clear();
     for (drivers::DeviceDriverVulkan::Buffer& b : ref_feedback) ctx->dd->buffer_free(b);
     ref_feedback.clear();
     ref_feedback_written.clear();
@@ -1563,13 +1474,13 @@ void GeometryFeature::build(RenderGraph& g)
     bool ms_active = MESH_PATH_READY && mesh_shading && ctx->dd->capabilities.mesh.mesh_shader;
     bool task_active = ms_active && task_shading && ctx->dd->capabilities.mesh.task_shader;
     compact_raster_frame = !ms_active;
-    skin_frame = !ctx->frame->skins_scratch.empty();
+    skin_frame = !ctx->frame->skins_scratch.empty() && ctx->frame->skin_verts && ctx->frame->skin_verts->buffer;
+    skin_work_capacity = ctx->frame->skin_work_capacity;
 
     const bool replay = freeze && frozen_ready && compact_raster_frame && ctx->frame->instance_count >= frozen_instance_count;
     if (!replay && (frozen_ready || frozen_refs.buffer)) _frozen_release();
     frozen = replay;
-    if (frozen) skin_frame = skin_frame && frozen_has_skin;
-    else _ref_update(slot);
+    if (!frozen) _ref_update(slot);
 
     const bool want_stats = collect_stats || (ctx->profiling && ctx->profiling->gpu_on());
     if (want_stats && slot < stats_readback.size() && stats_written[slot]) {
@@ -1617,20 +1528,23 @@ void GeometryFeature::build(RenderGraph& g)
     const bool capture = freeze && !frozen && compact_raster_frame && _frozen_allocate();
     if (frozen) _frozen_import(g, false);
 
+    if (skin_frame) {
+        g.import_buffer("SkinVerts", ctx->frame->skin_verts, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT, true);
+        g.add(&skin_select_pass);
+        g.add(&skin_vertices_pass);
+    }
     g.add(&clear_visible_pass);
-    const uint32_t levels = std::min(ctx->geometry->max_node_depth, MAX_TRAVERSE_LEVELS);
-    auto add_traversal = [&](RenderGraph::Pass& r_seed, uint32_t p_late) {
-        g.add(&r_seed);
-        for (uint32_t l = 0; l < levels; l++) g.add(&node_traverse_passes[p_late][l]);
+    auto add_expand = [&](bool p_late) {
+        g.add(p_late ? &expand_args_pass_2 : &expand_args_pass);
+        g.add(p_late ? &expand_pass_2 : &expand_pass);
     };
 
     if (!frozen) {
         g.add(&instance_cull_pass);
-        add_traversal(node_seed_pass, 0);
+        add_expand(false);
     }
-    g.add(&cluster_cull_args_pass);
-    if (!frozen) g.add(&cluster_cull_pass);
-    if (skin_frame) g.add(&skin_pass);
+    g.add(&meshlet_cull_args_pass);
+    if (!frozen) g.add(&meshlet_cull_pass);
     if (task_active) {
 
     } else if (ms_active) {
@@ -1645,11 +1559,10 @@ void GeometryFeature::build(RenderGraph& g)
     }
     if (hiz_use_prev) {
         g.add(&instance_cull_pass_2);
-        add_traversal(node_seed_pass_2, 1);
+        add_expand(true);
     }
-    g.add(&cluster_retest_args_pass);
-    if (!frozen) g.add(&cluster_retest_pass);
-    if (skin_frame) g.add(&skin_pass_2);
+    g.add(&meshlet_retest_args_pass);
+    if (!frozen) g.add(&meshlet_retest_pass);
     if (task_active) {
 
     } else if (ms_active) {

@@ -38,8 +38,7 @@ Entity editor_spawn(EditorContext& ctx, SpawnType p_type, Entity p_parent, Guid 
 
     switch (p_type) {
         case SpawnType::MESH:
-            world.add<MeshComponent>(e, { p_mesh });
-            if (!_mesh_skinned(ctx, p_mesh)) world.add<StaticTag>(e);
+            world.add<MeshInstanceComponent>(e, { p_mesh, vec4(1.0f), !_mesh_skinned(ctx, p_mesh) });
             world.add<CollisionComponent>(e, {});
             break;
         default:

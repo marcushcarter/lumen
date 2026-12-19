@@ -16,6 +16,8 @@ namespace hh {
 
 struct EditorContext;
 
+bool mesh_node_is_proxy(const char* p_name);
+
 inline constexpr float COLLISION_DEFAULT_ERROR = 0.02f;
 inline constexpr float COLLISION_DEFAULT_MIN_FEATURE = 0.15f;
 inline constexpr int32_t COLLISION_ALL_SLOTS = -1;
@@ -64,6 +66,7 @@ CollisionShapeSettings collision_shape_from(const Collision& p_collision);
 struct CollisionCooker
 {
     static constexpr int MAX_HULL_VERTICES = 256;
+    static constexpr uint32_t MAX_MESH_TRIS = 16u * 1024;
     static constexpr float MIN_PRIMITIVE_SIZE = 0.001f;
 
     static bool build(const aiScene* p_scene, const CollisionSettings& p_settings, const glm::mat4& p_import, Collision& r_collision);
@@ -121,23 +124,15 @@ struct MeshCooker
     static constexpr float BUILD_END = 0.45f;
     static constexpr float SDF_END = 0.97f;
     static constexpr float SDF_MIN_RADIUS = 0.3f;
-    static constexpr uint32_t MIN_CLUSTER_VERTS = 3;
-    static constexpr uint32_t MIN_CLUSTER_TRIS = 1;
-    static constexpr uint32_t MIN_GROUP_SIZE = 2;
-    static constexpr uint32_t MAX_LOD_LEVELS = 16;
+    static constexpr uint32_t MESHLET_VERTS = 64;
+    static constexpr uint32_t MESHLET_TRIS = 64;
 
     struct CookSettings {
-        MeshDagLevel dag_level = MeshDagLevel::CLUSTERED_DAG;
         vec3 translation = vec3(0.0f);
         vec3 rotation = vec3(0.0f);
         float scale = 1.0f;
-        bool load_skeleton = true;
         bool generate_materials = true;
         CollisionSettings collision;
-        uint32_t max_verts = 64;
-        uint32_t max_tris = 64;
-        uint32_t group_size = 8;
-        uint32_t max_levels = 10;
     };
 
     struct Job {

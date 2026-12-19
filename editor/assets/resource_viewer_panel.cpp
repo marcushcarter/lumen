@@ -447,7 +447,7 @@ static uint32_t _debug_view_index(DebugViewOp p_op)
 
 void ResourceViewerPanel::_draw_mesh_view(ToolbarRow& r_bar)
 {
-    const uint32_t views[] = { 0, _debug_view_index(DebugViewOp::TRIANGLES), _debug_view_index(DebugViewOp::CLUSTERS) };
+    const uint32_t views[] = { 0, _debug_view_index(DebugViewOp::TRIANGLES), _debug_view_index(DebugViewOp::MESHLETS) };
     if (mesh_view >= (uint32_t)DEBUG_VIEW_COUNT) mesh_view = 0;
     if (!r_bar.dropdown("##mesh_view", DEBUG_VIEWS[mesh_view].name)) return;
     for (uint32_t v : views) {

@@ -35,6 +35,7 @@ Error Renderer::_view_create_buffers(RenderView& r_view)
     r_view.direct_light_buffers.resize(frame_count);
     r_view.skin_buffers.resize(frame_count);
     r_view.joint_buffers.resize(frame_count);
+    r_view.skin_cache_headers.resize(frame_count);
 
     for (uint32_t i = 0; i < frame_count; i++) {
         r_view.instance_buffers[i] = dd->buffer_create({.size = (VkDeviceSize)MAX_INSTANCES * sizeof(Instance),.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,.device_local = false,.host_visible = true,.pool = dd->bar_pool(),.name = "instances"});
@@ -44,6 +45,7 @@ Error Renderer::_view_create_buffers(RenderView& r_view)
         r_view.direct_light_buffers[i] = dd->buffer_create({.size = sizeof(DirectLight),.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,.device_local = false,.host_visible = true,.pool = dd->bar_pool(),.name = "direct_light"});
         r_view.skin_buffers[i] = dd->buffer_create({.size = (VkDeviceSize)MAX_SKINNED_INSTANCES * sizeof(SkinInstance),.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,.device_local = false,.host_visible = true,.pool = dd->bar_pool(),.name = "skins"});
         r_view.joint_buffers[i] = dd->buffer_create({.size = (VkDeviceSize)MAX_SKIN_JOINTS * sizeof(JointMatrices),.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,.device_local = false,.host_visible = true,.pool = dd->bar_pool(),.name = "joints"});
+        r_view.skin_cache_headers[i] = dd->buffer_create({.size = sizeof(SkinCacheHeader),.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,.device_local = false,.host_visible = true,.pool = dd->bar_pool(),.name = "skin_cache_header"});
     }
 
     return OK;
@@ -59,7 +61,11 @@ void Renderer::_view_destroy_buffers(RenderView& r_view)
         dd->buffer_free(r_view.direct_light_buffers[i]);
         dd->buffer_free(r_view.skin_buffers[i]);
         dd->buffer_free(r_view.joint_buffers[i]);
+        dd->buffer_free(r_view.skin_cache_headers[i]);
     }
+    dd->buffer_free(r_view.skin_verts);
+    r_view.frame.skin_verts = nullptr;
+    r_view.skin_cache_headers.clear();
     r_view.instance_buffers.clear();
     r_view.candidate_buffers.clear();
     r_view.transform_buffers.clear();
@@ -353,7 +359,7 @@ static void _extract_frustum_planes(const glm::mat4& vp, glm::vec4 out[6])
 
 static uint32_t _ref_capacity_add(uint32_t p_a, uint32_t p_b)
 {
-    return (uint32_t)std::min<uint64_t>((uint64_t)p_a + p_b, MAX_CLUSTER_REFS);
+    return (uint32_t)std::min<uint64_t>((uint64_t)p_a + p_b, MAX_MESHLET_REFS);
 }
 
 static void _box_transform(const vec3& p_min, const vec3& p_extent, const mat4& p_model, vec3& r_min, vec3& r_max)
@@ -616,7 +622,7 @@ static void _sun_cascade_fit(FrameData& r_frame, const Camera& p_camera, const S
         light.cascade_plane_count[c] = 0;
         r_frame.sun_cascade_sphere[c] = vec4(0.0f);
     }
-    r_frame.sun_contact = p_settings.contact_shadows && !r_frame.dev;
+    r_frame.sun_contact = false;
     if (!std::isfinite(p_camera.position.x + p_camera.position.y + p_camera.position.z)) return;
 
     if (enabled[SUN_NEAR_FIELD]) {
@@ -660,15 +666,16 @@ static void _player_lod_fit(FrameData& r_frame)
     r_frame.player_lod_density = scale * std::exp2(std::ceil(std::log2(density) * PLAYER_LOD_STEPS) / PLAYER_LOD_STEPS);
 }
 
-static void _static_add(StaticInstances& r_static, const Mesh& p_mesh, uint32_t p_mesh_index, uint32_t p_entity, uint32_t p_slot_base, const mat4& p_model, const vec4& p_tint)
+static void _static_add(StaticInstances& r_static, const Mesh& p_mesh, uint32_t p_mesh_index, uint32_t p_entity, uint32_t p_slot_base, const mat4& p_model, const vec4& p_tint, uint32_t p_flags)
 {
     vec3 lo, hi;
     _world_box(p_mesh, p_model, lo, hi);
     Instance instance{ p_mesh_index, (uint32_t)r_static.transforms.size(), p_entity, p_slot_base };
     instance.tint = instance_tint(p_tint);
+    instance.flags = p_flags;
     r_static.instances.push_back(instance);
     r_static.transforms.push_back(Transform{ p_model, p_model });
-    r_static.cluster_counts.push_back(p_mesh.cluster_count);
+    r_static.meshlet_counts.push_back(p_mesh.meshlet_count);
     r_static.bounds_min.push_back(lo);
     r_static.bounds_max.push_back(hi);
 }
@@ -685,7 +692,7 @@ static vec4 _matrix_row(const mat4& p_m, int p_row)
     return vec4(p_m[0][p_row], p_m[1][p_row], p_m[2][p_row], p_m[3][p_row]);
 }
 
-static uint32_t _skin_reserve(FrameData& r_frame, FrameData::EntityCache& r_cache, uint32_t p_entity_index, bool p_continuous, const PoseComponent& p_pose, uint32_t p_mesh_index)
+static uint32_t _skin_reserve(FrameData& r_frame, FrameData::EntityCache& r_cache, uint32_t p_entity_index, uint32_t p_instance_id, bool p_continuous, const PoseComponent& p_pose, uint32_t p_mesh_index, const GeometryPool& p_geometry)
 {
     const uint32_t joint_count = std::min<uint32_t>((uint32_t)p_pose.skin.size(), MESH_MAX_JOINTS);
     if (joint_count == 0 || r_frame.skins_scratch.size() >= MAX_SKINNED_INSTANCES) return SKIN_NONE;
@@ -698,8 +705,18 @@ static uint32_t _skin_reserve(FrameData& r_frame, FrameData::EntityCache& r_cach
         r_cache.joint_base = base;
         r_cache.joint_size = needed;
     }
+    const uint32_t vertices = p_geometry.skin_vertices(p_mesh_index);
+    const bool moved = vertices > 0 && r_frame.skin_vertex_alloc(r_cache, vertices);
+    const bool ranged = vertices > 0 && r_cache.skin_slot != UINT32_MAX && r_cache.skin_vertex_base != UINT32_MAX;
+    if (ranged) {
+        if (const Mesh* mesh = p_geometry.get(p_mesh_index)) r_frame.skin_work_capacity += mesh->meshlet_count;
+    }
+    uint32_t flags = split ? SKIN_VIEW_SPLIT : 0u;
+    if (!p_continuous || moved) flags |= SKIN_DISCONTINUOUS;
+
     const uint32_t skin_id = (uint32_t)r_frame.skins_scratch.size();
-    r_frame.skins_scratch.push_back(SkinInstance{ vec3(0.0f), r_cache.joint_base, vec3(0.0f), split ? joint_count | SKIN_VIEW_SPLIT : joint_count });
+    r_frame.skins_scratch.push_back(SkinInstance{ vec3(0.0f), r_cache.joint_base, vec3(0.0f), joint_count | flags, p_instance_id,
+        ranged ? r_cache.skin_vertex_base : 0u, ranged ? r_cache.skin_vertex_size : 0u, ranged ? r_cache.skin_slot : SKIN_SLOT_NONE });
     r_frame.skin_jobs.push_back({ p_entity_index, skin_id, &p_pose, p_mesh_index, p_continuous });
     return skin_id;
 }
@@ -722,7 +739,7 @@ static void _skin_write(FrameData& r_frame, const FrameData::SkinJob& p_job, con
     FrameData::EntityCache& cache = r_frame.entity_cache[p_job.entity_index];
     const PoseComponent& pose = *p_job.pose;
     SkinInstance& skin = r_frame.skins_scratch[p_job.skin_id];
-    const uint32_t joint_count = skin.joint_count & ~SKIN_VIEW_SPLIT;
+    const uint32_t joint_count = skin.joint_count & ~(SKIN_VIEW_SPLIT | SKIN_DISCONTINUOUS);
     const bool split = (skin.joint_count & SKIN_VIEW_SPLIT) != 0;
     const uint64_t revision = pose.skin_revision;
     const bool has_prev = p_job.continuous && cache.prev_skin.size() == joint_count;
@@ -778,7 +795,8 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
     StaticInstances& static_insts = frame.static_insts;
     if (static_insts.world_version != p_world.static_version || static_insts.geometry_version != geometry.version || static_insts.model_version != mesh_slots.version) {
         static_insts.clear();
-        p_world.view<TransformComponent, MeshComponent, StaticTag>(Exclude<DisabledTag>{}, [&](Entity p_entity, const TransformComponent&, const MeshComponent& p_model, const StaticTag&) {
+        p_world.view<TransformComponent, MeshInstanceComponent>(Exclude<DisabledTag>{}, [&](Entity p_entity, const TransformComponent&, const MeshInstanceComponent& p_model) {
+            if (!p_model.is_static) return;
             if (static_insts.instances.size() >= MAX_INSTANCES) return;
             uint32_t mesh_index, slot_base;
             mesh_slots.lookup(p_model.mesh, mesh_index, slot_base);
@@ -786,7 +804,7 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
             if (!mesh) return;
             const mat4 model = p_world.world_matrix(p_entity);
             if (!_model_sane(model)) return;
-            _static_add(static_insts, *mesh, mesh_index, p_entity.index, slot_base, model, p_model.tint);
+            _static_add(static_insts, *mesh, mesh_index, p_entity.index, slot_base, model, p_model.tint, p_model.terrain_mesh ? INSTANCE_FLAG_TERRAIN_MESH : 0u);
         });
         static_insts.bvh.build(static_insts.bounds_min, static_insts.bounds_max);
         static_insts.world_version = p_world.static_version;
@@ -802,7 +820,8 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
     mat4 player_model(1.0f);
 
     const uint32_t base = static_insts.count();
-    p_world.view<TransformComponent, MeshComponent>(Exclude<StaticTag, DisabledTag>{}, [&](Entity p_entity, const TransformComponent&, const MeshComponent& p_model) {
+    p_world.view<TransformComponent, MeshInstanceComponent>(Exclude<DisabledTag>{}, [&](Entity p_entity, const TransformComponent&, const MeshInstanceComponent& p_model) {
+        if (p_model.is_static) return;
         if (base + frame.instances_scratch.size() >= MAX_INSTANCES) return;
         if (p_entity.index >= frame.entity_cache.size()) frame.entity_cache.resize(p_entity.index + 1);
         FrameData::EntityCache& cache = frame.entity_cache[p_entity.index];
@@ -825,8 +844,9 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
         cache.frame = frame_number;
         Instance instance{ cache.mesh_index, base + (uint32_t)frame.transforms_scratch.size(), p_entity.index, cache.slot_base };
         instance.tint = instance_tint(p_model.tint);
+        if (p_model.terrain_mesh) instance.flags |= INSTANCE_FLAG_TERRAIN_MESH;
         const PoseComponent* pose = p_world.try_get<PoseComponent>(p_entity);
-        if (pose && frame.joint_target && geometry.joint_boxes(cache.mesh_index)) instance.skin_id = _skin_reserve(frame, cache, p_entity.index, continuous, *pose, cache.mesh_index);
+        if (pose && frame.joint_target && geometry.joint_boxes(cache.mesh_index)) instance.skin_id = _skin_reserve(frame, cache, p_entity.index, base + (uint32_t)frame.instances_scratch.size(), continuous, *pose, cache.mesh_index, geometry);
         if (character_is_player(p_world, p_entity)) {
             instance.flags |= INSTANCE_FLAG_PLAYER;
             if (frame.player_instance == UINT32_MAX) {
@@ -839,7 +859,7 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
         }
         frame.instances_scratch.push_back(instance);
         frame.transforms_scratch.push_back(Transform{ prev_mtx, model });
-        frame.cluster_ref_capacity = _ref_capacity_add(frame.cluster_ref_capacity, mesh->cluster_count);
+        frame.meshlet_ref_capacity = _ref_capacity_add(frame.meshlet_ref_capacity, mesh->meshlet_count);
     });
 
     for (FrameData::EntityCache& cache : frame.entity_cache) {
@@ -897,7 +917,7 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
     }
 
     static_insts.bvh.cull(frame.camera.frustum_planes, frame.candidates);
-    for (uint32_t i : frame.candidates) frame.cluster_ref_capacity = _ref_capacity_add(frame.cluster_ref_capacity, static_insts.cluster_counts[i]);
+    for (uint32_t i : frame.candidates) frame.meshlet_ref_capacity = _ref_capacity_add(frame.meshlet_ref_capacity, static_insts.meshlet_counts[i]);
     for (uint32_t i = base; i < frame.instance_count; i++) frame.candidates.push_back(i);
     frame.candidate_count = (uint32_t)frame.candidates.size();
 
@@ -939,10 +959,6 @@ void Renderer::_frame_build(RenderView& r_view, const Scene& p_world)
     }
     _player_lod_fit(frame);
     _sun_cascade_fit(frame, camera, shadows);
-    if (&r_view == &main_view) {
-        terrain.update(p_world.terrain.terrain, frame.camera, frame_number, current_frame);
-        terrain.owner = &frame;
-    }
 
     r_view.camera_cut_pending = false;
     r_view.hiz_reset_pending = false;
@@ -995,6 +1011,24 @@ void Renderer::_frame_upload(RenderView& r_view)
     }
     frame.camera.skins = sb.device_address;
     frame.camera.joints = jb.device_address;
+
+    frame.skin_frame++;
+    if (!frame.skins_scratch.empty() && !r_view.skin_verts.buffer) {
+        r_view.skin_verts = dd->buffer_create({.size = SKIN_VERTS_BYTES,.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,.device_local = true,.name = "skin_verts"});
+        frame.skin_states_clear = true;
+    }
+    frame.skin_verts = &r_view.skin_verts;
+    drivers::DeviceDriverVulkan::Buffer& hb = r_view.skin_cache_headers[current_frame];
+    SkinCacheHeader header{};
+    header.frame = frame.skin_frame;
+    header.parity = frame.skin_frame & 1u;
+    header.vertex_capacity = MAX_SKIN_VERTICES;
+    header.positions = r_view.skin_verts.buffer ? r_view.skin_verts.device_address : 0;
+    header.normals = header.positions + SKIN_POSITIONS_BYTES;
+    header.states = header.normals + SKIN_NORMALS_BYTES;
+    dd->buffer_update(hb, &header, sizeof(header));
+    dd->buffer_flush(hb, 0, sizeof(header));
+    frame.camera.skin_cache = r_view.skin_verts.buffer ? hb.device_address : 0;
 
     drivers::DeviceDriverVulkan::Buffer& cb = r_view.camera_buffers[current_frame];
     dd->buffer_update(cb, &frame.camera, sizeof(CameraUniform));

@@ -49,7 +49,8 @@ Error AnimationDocument::create(EditorContext& ctx)
     viewport.debug_lines = [this](DebugDraw& r_draw) { _draw_meta(r_draw); };
 
     _create_preview();
-    preview.remove<StaticTag>(_preview_entity);
+    if (MeshInstanceComponent* m = preview.try_get<MeshInstanceComponent>(_preview_entity)) m->is_static = false;
+    preview.static_version++;
     preview.add<PoseComponent>(_preview_entity);
 
     orbit.update();

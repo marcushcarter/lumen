@@ -21,21 +21,7 @@ struct GeometryFeature : Feature
     static constexpr uint32_t COMPACT_GRANULE_TRIS = 64u * 1024;
     static constexpr uint32_t COMPACT_SHRINK_FRAMES = 300;
     static constexpr uint64_t COMPACT_INDEX_LIMIT_TRIS = 0xFFFFFFFFull / 3ull;
-    static constexpr uint32_t MAX_TRAVERSE_LEVELS = 16;
-    static constexpr uint32_t SKIN_CACHE_VERTS = 1024u * 1024;
-    static constexpr uint32_t SKIN_LIST_HEADER_UINTS = 4u;
-    static constexpr VkDeviceSize SKIN_POSITION_BYTES = 2 * sizeof(uint32_t);
-    static constexpr uint32_t SKIN_REFS_ALIGN = 16;
-
-    struct SkinHeader {
-        uint32_t count;
-        uint32_t capacity;
-        uint32_t _pad[2];
-        VkDeviceAddress refs;
-        VkDeviceAddress positions;
-        VkDeviceAddress prev_positions;
-        VkDeviceAddress normals;
-    };
+    static constexpr VkDeviceSize SKIN_WORK_HEADER_BYTES = 4 * sizeof(uint32_t);
     static constexpr uint32_t REF_MIN = 64u * 1024;
     static constexpr uint32_t REF_GRANULE = 64u * 1024;
     static constexpr uint32_t REF_SHRINK_FRAMES = 300;
@@ -71,14 +57,12 @@ struct GeometryFeature : Feature
         VkDeviceAddress geometry_addr;
         VkDeviceAddress instances_addr;
         VkDeviceAddress transforms_addr;
-        VkDeviceAddress cluster_refs_addr;
+        VkDeviceAddress meshlet_refs_addr;
         VkDeviceAddress list_a_addr;
         VkDeviceAddress list_b_addr;
-        VkDeviceAddress skin_list_addr;
         uint32_t hiz_index;
         uint32_t hiz_mips;
         uint32_t hiz_enabled;
-        uint32_t skin_enabled;
         float screen_size[2];
     };
 
@@ -90,26 +74,23 @@ struct GeometryFeature : Feature
     bool wireframe = false;
     bool frozen = false;
     bool frozen_ready = false;
-    bool frozen_has_skin = false;
     uint32_t frozen_instance_count = 0;
     CameraUniform frozen_camera{};
     drivers::DeviceDriverVulkan::Buffer frozen_refs;
     drivers::DeviceDriverVulkan::Buffer frozen_visible;
     drivers::DeviceDriverVulkan::Buffer frozen_visible2;
     drivers::DeviceDriverVulkan::Buffer frozen_retest;
-    drivers::DeviceDriverVulkan::Buffer frozen_skin;
-    drivers::DeviceDriverVulkan::Buffer frozen_skin2;
     bool contribution_culling = true;
     bool mesh_shading = true;
     bool task_shading = true;
     bool compact_raster_frame = true;
     bool skin_frame = false;
+    uint32_t skin_work_capacity = 0;
     uint32_t ref_capacity = 1;
     uint32_t ref_target = 0;
     uint32_t ref_demand = 0;
     uint32_t ref_low_frames = 0;
     std::vector<drivers::DeviceDriverVulkan::Buffer> ref_feedback;
-    std::vector<drivers::DeviceDriverVulkan::Buffer> skin_headers;
     std::vector<uint8_t> ref_feedback_written;
     std::vector<uint32_t> ref_feedback_capacity;
 
@@ -144,17 +125,18 @@ struct GeometryFeature : Feature
 
     RenderGraph::Pass clear_visible_pass;
     RenderGraph::Pass instance_cull_pass;
-    RenderGraph::Pass node_seed_pass;
-    RenderGraph::Pass cluster_cull_args_pass;
-    RenderGraph::Pass cluster_cull_pass;
-    RenderGraph::Pass skin_pass;
-    RenderGraph::Pass skin_pass_2;
+    RenderGraph::Pass expand_args_pass;
+    RenderGraph::Pass expand_pass;
+    RenderGraph::Pass meshlet_cull_args_pass;
+    RenderGraph::Pass meshlet_cull_pass;
+    RenderGraph::Pass skin_select_pass;
+    RenderGraph::Pass skin_vertices_pass;
     RenderGraph::Pass hiz_build_pass;
     RenderGraph::Pass instance_cull_pass_2;
-    RenderGraph::Pass node_seed_pass_2;
-    RenderGraph::Pass node_traverse_passes[2][MAX_TRAVERSE_LEVELS];
-    RenderGraph::Pass cluster_retest_args_pass;
-    RenderGraph::Pass cluster_retest_pass;
+    RenderGraph::Pass expand_args_pass_2;
+    RenderGraph::Pass expand_pass_2;
+    RenderGraph::Pass meshlet_retest_args_pass;
+    RenderGraph::Pass meshlet_retest_pass;
     RenderGraph::Pass hiz_build_pass_2;
     RenderGraph::Pass draw_compact_pass;
     RenderGraph::Pass draw_compact_pass_2;
@@ -169,13 +151,13 @@ struct GeometryFeature : Feature
     bool terrain_frame = false;
 
     drivers::DeviceDriverVulkan::Pipeline instance_cull_pipe;
-    drivers::DeviceDriverVulkan::Pipeline node_seed_pipe;
-    drivers::DeviceDriverVulkan::Pipeline node_traverse_pipe;
-    drivers::DeviceDriverVulkan::Pipeline cluster_cull_args_pipe;
-    drivers::DeviceDriverVulkan::Pipeline cluster_cull_pipe;
+    drivers::DeviceDriverVulkan::Pipeline expand_args_pipe;
+    drivers::DeviceDriverVulkan::Pipeline expand_pipe;
+    drivers::DeviceDriverVulkan::Pipeline meshlet_cull_args_pipe;
+    drivers::DeviceDriverVulkan::Pipeline meshlet_cull_pipe;
     drivers::DeviceDriverVulkan::Pipeline hiz_build_pipe;
-    drivers::DeviceDriverVulkan::Pipeline cluster_retest_args_pipe;
-    drivers::DeviceDriverVulkan::Pipeline cluster_retest_pipe;
+    drivers::DeviceDriverVulkan::Pipeline meshlet_retest_args_pipe;
+    drivers::DeviceDriverVulkan::Pipeline meshlet_retest_pipe;
     drivers::DeviceDriverVulkan::Pipeline draw_compact_pipe;
     drivers::DeviceDriverVulkan::Pipeline visbuffer_compact_pipes[RASTER_BIN_COUNT];
     drivers::DeviceDriverVulkan::Pipeline visbuffer_spill_pipes[RASTER_BIN_COUNT];
@@ -183,7 +165,8 @@ struct GeometryFeature : Feature
     drivers::DeviceDriverVulkan::Pipeline visbuffer_spill_wire_pipes[RASTER_BIN_COUNT];
     drivers::DeviceDriverVulkan::Pipeline terrain_wire_pipe;
     drivers::DeviceDriverVulkan::Pipeline material_resolve_pipe;
-    drivers::DeviceDriverVulkan::Pipeline skin_clusters_pipe;
+    drivers::DeviceDriverVulkan::Pipeline skin_select_pipe;
+    drivers::DeviceDriverVulkan::Pipeline skin_vertices_pipe;
     drivers::DeviceDriverVulkan::Pipeline terrain_pipe;
 
     void _compact_update(bool p_feedback, const uint64_t* p_demand);
@@ -193,15 +176,15 @@ struct GeometryFeature : Feature
 
     void _create_clear_visible_pass();
     void _create_instance_cull_pass(RenderGraph::Pass& r_pass, bool p_late);
-    uint32_t _node_queue_capacity() const;
-    void _create_node_seed_pass(RenderGraph::Pass& r_pass, bool p_late);
-    void _create_node_traverse_pass(RenderGraph::Pass& r_pass, bool p_late, uint32_t p_level);
-    void _create_cluster_cull_args_pass();
-    void _create_cluster_cull_pass();
-    void _create_skin_pass(RenderGraph::Pass& r_pass, bool p_late);
+    void _create_expand_args_pass(RenderGraph::Pass& r_pass, bool p_late);
+    void _create_expand_pass(RenderGraph::Pass& r_pass, bool p_late);
+    void _create_meshlet_cull_args_pass();
+    void _create_meshlet_cull_pass();
+    void _create_skin_select_pass();
+    void _create_skin_vertices_pass();
     void _create_hiz_pass(RenderGraph::Pass& r_build, const char* p_build_name, const char* p_args);
-    void _create_cluster_retest_args_pass();
-    void _create_cluster_retest_pass();
+    void _create_meshlet_retest_args_pass();
+    void _create_meshlet_retest_pass();
     void _create_draw_compact_pass(RenderGraph::Pass& r_pass, bool p_late);
     void _create_terrain_upload_pass();
     void _create_visbuffer_compact_pass(RenderGraph::Pass& r_pass, bool p_late);
@@ -214,7 +197,6 @@ struct GeometryFeature : Feature
     void _frozen_release();
     void _frozen_import(RenderGraph& g, bool p_capture);
     void _ref_update(uint32_t p_slot);
-    VkDeviceSize _skin_refs_bytes() const { return ((VkDeviceSize)std::max(1u, ref_capacity) * sizeof(uint32_t) + SKIN_REFS_ALIGN - 1) / SKIN_REFS_ALIGN * SKIN_REFS_ALIGN; }
 
     Error create_resources() override;
     Error create_pipelines() override;

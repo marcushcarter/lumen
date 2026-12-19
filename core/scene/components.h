@@ -25,10 +25,12 @@ struct TransformComponent
     vec3 scale = vec3(1.0f);
 };
 
-struct MeshComponent
+struct MeshInstanceComponent
 {
     Guid mesh;
     vec4 tint = vec4(1.0f);
+    bool is_static = false;
+    bool terrain_mesh = false;
 };
 
 struct PoseComponent
@@ -225,7 +227,6 @@ struct TemplatePartComponent
     Guid source;
 };
 
-struct StaticTag {};
 struct DisabledTag {};
 struct EditorExpandedTag {};
 

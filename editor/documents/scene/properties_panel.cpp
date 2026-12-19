@@ -89,7 +89,7 @@ static constexpr double MESH_STATUS_POLL_S = 1.0;
 
 static const char* _mesh_collision_status(EditorContext& ctx, const Scene& p_world, Entity p_entity)
 {
-    const MeshComponent* model = p_world.try_get<MeshComponent>(p_entity);
+    const MeshInstanceComponent* model = p_world.try_get<MeshInstanceComponent>(p_entity);
     if (!model || !ctx.renderer || !ctx.assets) return nullptr;
     const uint32_t mesh_index = ctx.renderer->mesh_slots.mesh_index(model->mesh);
     if (!ctx.renderer->geometry.get(mesh_index)) return nullptr;
@@ -277,12 +277,10 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
     const uint32_t model_index = component("mesh");
     const uint32_t collision_index = component("collision");
     const uint32_t movement_index = component("movement");
-    const uint32_t static_index = component("static");
     const uint32_t disabled_index = component("disabled");
 
     bool revert_transform = false;
     bool revert_model = false;
-    bool revert_static = false;
     bool revert_visible = false;
     bool revert_entity = false;
     bool revert_movement = false;
@@ -306,22 +304,8 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
         _live("-");
     }
 
-    const bool general_overridden = overridden(transform_index) || overridden(static_index) || overridden(disabled_index);
+    const bool general_overridden = overridden(transform_index) || overridden(disabled_index);
     if (_section("General", nullptr, general_overridden ? &revert_transform : nullptr)) {
-        bool is_static = world.has<StaticTag>(e);
-        _name("Static");
-        if (_check("##static", &is_static)) {
-            if (is_static) world.deferred_add<StaticTag>(e);
-            else world.deferred_remove<StaticTag>(e);
-        }
-        if (tmpl && overridden(static_index)) {
-            ImGui::SameLine();
-            revert_static = ImGui::SmallButton(ICON_FA_ROTATE_LEFT "##revert_static");
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Revert to the template's value");
-        }
-        if (has_live) _live("%s", live->has<StaticTag>(le) ? "True" : "False");
-        else _live("-");
-
         if (TransformComponent* xf = world.try_get<TransformComponent>(e)) {
             const TransformComponent* lxf = has_live ? live->try_get<TransformComponent>(le) : nullptr;
             bool changed = false;
@@ -428,12 +412,12 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
         }
     }
 
-    if (MeshComponent* model = world.try_get<MeshComponent>(e)) {
+    if (MeshInstanceComponent* model = world.try_get<MeshInstanceComponent>(e)) {
         bool remove = false;
-        if (_section("Mesh", &remove, overridden(model_index) ? &revert_model : nullptr)) {
+        if (_section("Mesh Instance", &remove, overridden(model_index) ? &revert_model : nullptr)) {
             _name("Mesh");
             if (asset_field(ctx, "", "###model_field", model->mesh, AssetType::MESH)) world.touch(e);
-            const MeshComponent* lm = has_live ? live->try_get<MeshComponent>(le) : nullptr;
+            const MeshInstanceComponent* lm = has_live ? live->try_get<MeshInstanceComponent>(le) : nullptr;
             const AssetRegistry::Entry* entry = lm && ctx.assets ? ctx.assets->find(lm->mesh) : nullptr;
             if (entry) _live("%s", entry->name.c_str());
             else _live("-");
@@ -442,8 +426,19 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Multiplies the material colour. White leaves it unchanged.");
             if (lm) _live("%.2f, %.2f, %.2f", lm->tint.x, lm->tint.y, lm->tint.z);
             else _live("-");
+            _name("Static");
+            if (_check("##model_static", &model->is_static)) {
+                world.touch(e);
+                world.static_version++;
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Drawn from the cached static instance set. Only affects mesh drawing.");
+            _live("%s", lm ? (lm->is_static ? "True" : "False") : "-");
+            _name("Terrain Mesh");
+            if (_check("##model_terrain", &model->terrain_mesh)) world.touch(e);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Marks the instance as terrain (INSTANCE_FLAG_TERRAIN_MESH).");
+            _live("%s", lm ? (lm->terrain_mesh ? "True" : "False") : "-");
         }
-        if (remove) world.deferred_remove<MeshComponent>(e);
+        if (remove) world.deferred_remove<MeshInstanceComponent>(e);
     }
 
     if (MovementComponent* move = world.try_get<MovementComponent>(e)) {
@@ -728,7 +723,7 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
                 _name("Mesh Collision");
                 const char* status = _mesh_collision_status(ctx, world, e);
                 if (status) ImGui::TextDisabled("%s", status);
-                else ImGui::TextColored(ui_vec4(ui.color.danger), "%s", world.has<MeshComponent>(e) ? "Mesh has no collision" : "Needs a Mesh component");
+                else ImGui::TextColored(ui_vec4(ui.color.danger), "%s", world.has<MeshInstanceComponent>(e) ? "Mesh has no collision" : "Needs a Mesh component");
                 _live("-");
             }
             static const char* MOTIONS[] = { "Static", "Kinematic", "Dynamic" };
@@ -863,11 +858,9 @@ void PropertiesPanel::draw_contents(EditorContext& ctx)
 
     if (tmpl && revert_transform) {
         template_revert_component(world, e, *tmpl, transform_index);
-        template_revert_component(world, e, *tmpl, static_index);
         template_revert_component(world, e, *tmpl, disabled_index);
     }
     if (tmpl && revert_visible) template_revert_component(world, e, *tmpl, disabled_index);
-    if (tmpl && revert_static) template_revert_component(world, e, *tmpl, static_index);
     if (tmpl && revert_model) template_revert_component(world, e, *tmpl, model_index);
     if (tmpl && revert_collision) template_revert_component(world, e, *tmpl, collision_index);
     if (tmpl && revert_movement) template_revert_component(world, e, *tmpl, movement_index);

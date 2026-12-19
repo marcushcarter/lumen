@@ -1,0 +1,132 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+
+#include "common/geometry.glsl"
+#include "common/camera.glsl"
+#include "common/instances.glsl"
+#include "common/lod.glsl"
+#include "common/skinning.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, scalar) readonly buffer VisibleInstanceBuffer { uint count; uint data[]; };
+layout(buffer_reference, scalar) buffer MeshletRefsBuffer { uint count; uint _pad; uvec2 data[]; };
+layout(buffer_reference, scalar) buffer MeshletRetestBuffer { uint count; uint data[]; };
+
+layout(push_constant) uniform Push {
+    CameraBuffer camera;
+    GeometryBuffer geometry;
+    InstanceBuffer instances;
+    TransformBuffer transforms;
+    VisibleInstanceBuffer visible_instances;
+    MeshletRefsBuffer meshlet_refs;
+    MeshletRetestBuffer meshlet_retest;
+    float px_per_unit;
+    uint late;
+    uint ref_capacity;
+    float player_lod_density;
+} pc;
+
+shared uint s_absent;
+
+void request_page(uint p_page, float p_priority) {
+    const uint residency = pc.geometry.page_resident.data[p_page];
+    if (residency == PAGE_PERMANENT) return;
+    const uint frame = pc.geometry.stream_frame;
+    if (pc.geometry.page_stamp.data[p_page] == frame || atomicExchange(pc.geometry.page_stamp.data[p_page], frame) == frame) return;
+    const uint slot = atomicAdd(pc.geometry.stream_requests.count, 1u);
+    if (slot >= pc.geometry.stream_request_capacity) return;
+    const uint key = p_page | (residency == PAGE_ABSENT ? 0u : STREAM_REQUEST_RESIDENT_BIT);
+    pc.geometry.stream_requests.data[slot] = uvec2(key, floatBitsToUint(min(p_priority, 3.0e38)));
+}
+
+void main() {
+    const uint visible_index = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+    if (visible_index >= pc.visible_instances.count) return;
+    const uint lid = gl_LocalInvocationID.x;
+
+    const uint instance_id = pc.visible_instances.data[visible_index];
+    const Instance instance = pc.instances.data[instance_id];
+    const Mesh mesh = pc.geometry.meshes.data[instance.mesh_id];
+    if (mesh.lod_count == 0u) return;
+    const mat4 model = pc.transforms.data[instance.transform_id].curr_mtx;
+    const float scale = transform_max_scale(model);
+    const bool skinned = instance.skin_id != SKIN_NONE;
+    const bool streamed = (mesh.flags & MESH_FLAG_STREAMED) != 0u;
+    const float density = (instance.flags & INSTANCE_FLAG_PLAYER) != 0u && pc.player_lod_density > 0.0 ? pc.player_lod_density : 0.0;
+    const vec3 cam = pc.camera.position.xyz;
+
+    const uint need = lod_pick(pc.geometry, mesh, model, scale, cam, pc.px_per_unit, density, LOD_THRESHOLD_PX);
+    uint draw = need;
+    SkinCacheBuffer skin_cache = pc.camera.skin_cache;
+    const uint skinned_lod = skinned ? skin_cached_lod(skin_cache, pc.camera.skins.data[instance.skin_id]) : SKIN_SLOT_NONE;
+    if (streamed) {
+        const uint want = lod_pick(pc.geometry, mesh, model, scale, cam, pc.px_per_unit, density, LOD_PREFETCH_PX);
+        const vec3 center = (model * vec4(mesh.bounds_sphere.xyz, 1.0)).xyz;
+        const float priority = mesh.bounds_sphere.w * scale * pc.px_per_unit / max(length(center - cam), 1e-3);
+        const MeshLod want_lod = pc.geometry.lods.data[mesh.lod_base + want];
+        for (uint p = lid; p < want_lod.page_count; p += gl_WorkGroupSize.x) request_page(mesh.page_base + want_lod.page_first + p, priority);
+
+        draw = mesh.lod_count - 1u;
+        for (uint l = need; l < mesh.lod_count; l++) {
+            barrier();
+            if (lid == 0u) s_absent = 0u;
+            barrier();
+            const MeshLod lod = pc.geometry.lods.data[mesh.lod_base + l];
+            for (uint p = lid; p < lod.page_count; p += gl_WorkGroupSize.x) {
+                if (pc.geometry.page_resident.data[mesh.page_base + lod.page_first + p] == PAGE_ABSENT) s_absent = 1u;
+            }
+            barrier();
+            if (s_absent == 0u) {
+                draw = l;
+                break;
+            }
+        }
+        if (draw != want) {
+            const MeshLod draw_lod = pc.geometry.lods.data[mesh.lod_base + draw];
+            for (uint p = lid; p < draw_lod.page_count; p += gl_WorkGroupSize.x) request_page(mesh.page_base + draw_lod.page_first + p, priority);
+        }
+    }
+
+    if (skinned_lod != SKIN_SLOT_NONE) draw = skinned_lod;
+    const MeshLod lod = pc.geometry.lods.data[mesh.lod_base + draw];
+    for (uint p = 0u; p < lod.page_count; p++) {
+        const uvec2 page = pc.geometry.page_meshlets.data[mesh.page_base + lod.page_first + p];
+        for (uint base = 0u; base < page.y; base += gl_WorkGroupSize.x) {
+            const uint k = base + lid;
+            const uint meshlet_id = page.x + k;
+            bool keep = k < page.y;
+            if (keep && !skinned) {
+                const Meshlet c = pc.geometry.meshlets.data[meshlet_id];
+                keep = !frustum_cull_sphere(pc.camera, (model * vec4(c.cull_sphere.xyz, 1.0)).xyz, c.cull_sphere.w * scale);
+            }
+
+            const uvec4 ballot = subgroupBallot(keep);
+            const uint cnt = subgroupBallotBitCount(ballot);
+            const uint my = subgroupBallotExclusiveBitCount(ballot);
+            uint at = 0u;
+            if (cnt > 0u) {
+                if (subgroupElect()) at = atomicAdd(pc.meshlet_refs.count, cnt);
+                at = subgroupBroadcastFirst(at);
+            }
+            const bool written = keep && at + my < pc.ref_capacity;
+            if (written) pc.meshlet_refs.data[at + my] = uvec2(instance_id, meshlet_id);
+
+            if (pc.late != 0u) {
+                const uvec4 wb = subgroupBallot(written);
+                const uint wn = subgroupBallotBitCount(wb);
+                uint rbase = 0u;
+                if (wn > 0u) {
+                    if (subgroupElect()) rbase = atomicAdd(pc.meshlet_retest.count, wn);
+                    rbase = subgroupBroadcastFirst(rbase);
+                }
+                if (written) pc.meshlet_retest.data[rbase + subgroupBallotExclusiveBitCount(wb)] = at + my;
+            }
+        }
+    }
+}

@@ -38,8 +38,7 @@ void AssetDocument::_create_preview()
     _preview_model = Guid::generate();
     _preview_entity = preview.create();
     preview.add<TransformComponent>(_preview_entity);
-    preview.add<MeshComponent>(_preview_entity, { _preview_model });
-    preview.add<StaticTag>(_preview_entity);
+    preview.add<MeshInstanceComponent>(_preview_entity, { _preview_model, vec4(1.0f), true });
 }
 
 void AssetDocument::_update_orbit()

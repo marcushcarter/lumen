@@ -31,16 +31,15 @@ layout(set = 0, binding = 1, rg16f) uniform writeonly image2D u_storage_rg16f[];
 layout(set = 0, binding = 1, rgba8) uniform writeonly image2D u_storage_rgba8[];
 layout(set = 0, binding = 1, r32ui) uniform writeonly uimage2D u_storage_r32ui[];
 
-layout(buffer_reference, scalar) readonly buffer ClusterRefsBuffer { uint count; uint _pad; uvec2 data[]; };
+layout(buffer_reference, scalar) readonly buffer MeshletRefsBuffer { uint count; uint _pad; uvec2 data[]; };
 
 layout(push_constant) uniform Push {
     CameraBuffer camera;
     GeometryBuffer geometry;
     InstanceBuffer instances;
     TransformBuffer transforms;
-    ClusterRefsBuffer cluster_refs;
+    MeshletRefsBuffer meshlet_refs;
     ShadingTileBuffer shading_tiles;
-    SkinCacheBuffer skin_cache;
     TerrainBuffer terrain;
     uint vis_index;
     uint depth_index;
@@ -165,8 +164,8 @@ Object load_object(uint p_inst) {
     return o;
 }
 
-uvec3 load_triangle_locals(uint p_cluster, uint p_tri, out uint r_slot) {
-    const uint tri_index = pc.geometry.clusters.data[p_cluster].index_base / 3u + p_tri;
+uvec3 load_triangle_locals(uint p_meshlet, uint p_tri, out uint r_slot) {
+    const uint tri_index = pc.geometry.meshlets.data[p_meshlet].index_base / 3u + p_tri;
     const uint lt = pc.geometry.local_triangles.data[tri_index];
     r_slot = lt >> 24u;
     if (r_slot == LOCAL_TRI_SLOT_OVERFLOW) r_slot = pc.geometry.tri_slots.data[tri_index];
@@ -175,10 +174,6 @@ uvec3 load_triangle_locals(uint p_cluster, uint p_tri, out uint r_slot) {
 
 vec3 object_to_world_rel(Object p_o, vec3 p_cam, vec3 p_local) {
     return p_o.m0 * p_local.x + p_o.m1 * p_local.y + p_o.m2 * p_local.z + (p_o.m3 - p_cam);
-}
-
-vec3 cached_normal(uint p_index) {
-    return oct_decode_unnormalized(unpackSnorm2x16(pc.skin_cache.normals.data[p_index]));
 }
 
 bool resolve_terrain(uint p_vis, ivec2 p_coord, vec2 p_ndc, bool p_motion, out Surface r_s) {
@@ -199,30 +194,30 @@ bool resolve_terrain(uint p_vis, ivec2 p_coord, vec2 p_ndc, bool p_motion, out S
 bool resolve_surface(uint p_vis, vec2 p_ndc, vec3 p_dir, vec3 p_dir_dx, vec3 p_dir_dy, bool p_motion, out Surface r_s) {
     surface_defaults(r_s, DEFAULT_ROUGHNESS);
 
-    const uint ref_index = vis_cluster_ref(p_vis);
-    const uvec2 ref = pc.cluster_refs.data[ref_index];
+    const uint ref_index = vis_meshlet_ref(p_vis);
+    const uvec2 ref = pc.meshlet_refs.data[ref_index];
     r_s.albedo = srgb_to_linear(unpackUnorm4x8(pc.instances.data[ref.x].tint).rgb);
     const Object o = load_object(ref.x);
     Triangle tri;
     const uvec3 lv = load_triangle_locals(ref.y, vis_triangle(p_vis), tri.slot);
-    const ClusterStreams streams = cluster_streams(pc.geometry, ref.y);
+    const MeshletStreams streams = meshlet_streams(pc.geometry, ref.y);
     vec3 prev0, prev1, prev2;
-    const uint cached = o.skin_id != SKIN_NONE ? skin_cache_base(pc.skin_cache, ref_index) : SKIN_CACHE_NONE;
-    if (cached != SKIN_CACHE_NONE) {
-        const SkinQuant quant = skin_quant(pc.camera.skins.data[o.skin_id]);
-        tri.l0 = skin_cache_position(pc.skin_cache, quant, cached + lv.x);
-        tri.l1 = skin_cache_position(pc.skin_cache, quant, cached + lv.y);
-        tri.l2 = skin_cache_position(pc.skin_cache, quant, cached + lv.z);
-        tri.n0 = cached_normal(cached + lv.x);
-        tri.n1 = cached_normal(cached + lv.y);
-        tri.n2 = cached_normal(cached + lv.z);
+    SkinCacheBuffer cache = pc.camera.skin_cache;
+    SkinRead read;
+    if (o.skin_id != SKIN_NONE && skin_cache_lookup(cache, pc.camera.skins.data[o.skin_id], pc.geometry.meshlets.data[ref.y], read)) {
+        tri.l0 = skin_cache_position(cache, read, lv.x);
+        tri.l1 = skin_cache_position(cache, read, lv.y);
+        tri.l2 = skin_cache_position(cache, read, lv.z);
+        tri.n0 = skin_cache_normal(cache, read, lv.x);
+        tri.n1 = skin_cache_normal(cache, read, lv.y);
+        tri.n2 = skin_cache_normal(cache, read, lv.z);
         prev0 = tri.l0;
         prev1 = tri.l1;
         prev2 = tri.l2;
         if (p_motion) {
-            prev0 = skin_cache_prev_position(pc.skin_cache, quant, cached + lv.x);
-            prev1 = skin_cache_prev_position(pc.skin_cache, quant, cached + lv.y);
-            prev2 = skin_cache_prev_position(pc.skin_cache, quant, cached + lv.z);
+            prev0 = skin_cache_prev_position(cache, read, lv.x);
+            prev1 = skin_cache_prev_position(cache, read, lv.y);
+            prev2 = skin_cache_prev_position(cache, read, lv.z);
         }
     } else {
         tri.l0 = stream_position(pc.geometry, streams, lv.x, o.pos_min, o.pos_extent);
@@ -273,72 +268,15 @@ bool resolve_surface(uint p_vis, vec2 p_ndc, vec3 p_dir, vec3 p_dir_dx, vec3 p_d
 
     const uint material_index = (o.slot_base == 0u || tri.slot >= o.slot_count) ? MATERIAL_DEFAULT : slot_material(pc.geometry.slot_table.data[o.slot_base + tri.slot]);
     const Material m = pc.geometry.materials.data[material_index];
-    r_s.roughness = material_roughness(m);
-    r_s.metallic = material_metallic(m);
     bool flip = false;
     if (material_two_sided(m)) {
         const vec3 ng = cross(p1 - p0, p2 - p0);
         flip = dot(ng, p_dir) * dot(ng, n) > 0.0;
     }
 
-    if ((pc.flags & RESOLVE_PLAIN) != 0u) {
-        r_s.albedo = vec3(1.0);
-        r_s.roughness = DEFAULT_ROUGHNESS;
-        r_s.metallic = 0.0;
-        r_s.normal = flip ? -n : n;
-        return true;
-    }
-
     r_s.albedo *= srgb_to_linear(unpackUnorm4x8(m.color).rgb);
-    const vec3 vertex_n = flip ? -n : n;
-    vec3 side_n = vertex_n;
-    vec3 bx, by;
-    const bool has_dx = ray_barycentrics(p_dir_dx, p0, p1, p2, bx);
-    const bool has_dy = ray_barycentrics(p_dir_dy, p0, p1, p2, by);
-    if (material_has(m, MATERIAL_FLAG_EMISSIVE)) r_s.emissive = srgb_to_linear(unpackUnorm4x8(m.emissive_color).rgb) * m.emissive_intensity;
-
-    if (material_has(m, MATERIAL_FLAG_UV)) {
-        const vec2 uv0 = stream_uv(pc.geometry, streams, lv.x, o.uv_min, o.uv_extent);
-        const vec2 uv1 = stream_uv(pc.geometry, streams, lv.y, o.uv_min, o.uv_extent);
-        const vec2 uv2 = stream_uv(pc.geometry, streams, lv.z, o.uv_min, o.uv_extent);
-        const vec2 uv = uv0 * b.x + uv1 * b.y + uv2 * b.z;
-        vec2 uv_dx = vec2(0.0);
-        vec2 uv_dy = vec2(0.0);
-        if (has_dx) uv_dx = uv0 * bx.x + uv1 * bx.y + uv2 * bx.z - uv;
-        if (has_dy) uv_dy = uv0 * by.x + uv1 * by.y + uv2 * by.z - uv;
-
-        if (m.base_tex != TEXTURE_NONE) r_s.albedo *= sample_grad(m.base_tex, uv, uv_dx, uv_dy).rgb;
-
-        uint cached_tex = TEXTURE_NONE;
-        vec4 cached = vec4(1.0);
-        if (m.roughness_tex != TEXTURE_NONE) r_s.roughness *= sample_channel(m.roughness_tex, material_roughness_channel(m), uv, uv_dx, uv_dy, cached_tex, cached);
-        if (m.metallic_tex != TEXTURE_NONE) r_s.metallic *= sample_channel(m.metallic_tex, material_metallic_channel(m), uv, uv_dx, uv_dy, cached_tex, cached);
-        if (m.ao_tex != TEXTURE_NONE) r_s.ao = mix(1.0, sample_channel(m.ao_tex, material_ao_channel(m), uv, uv_dx, uv_dy, cached_tex, cached), material_ao_strength(m));
-        if (m.emissive_tex != TEXTURE_NONE) r_s.emissive *= sample_grad(m.emissive_tex, uv, uv_dx, uv_dy).rgb;
-
-        if (m.normal_tex != TEXTURE_NONE) {
-            const vec3 e1 = p1 - p0;
-            const vec3 e2 = p2 - p0;
-            const vec2 d1 = uv1 - uv0;
-            const vec2 d2 = uv2 - uv0;
-            const float det = d1.x * d2.y - d2.x * d1.y;
-            if (abs(det) > 1e-12) {
-                const float r = 1.0 / det;
-                vec3 t = (e1 * d2.y - e2 * d1.y) * r;
-                const vec3 up = (e1 * d2.x - e2 * d1.x) * r;
-                t -= n * dot(n, t);
-                const float tl = dot(t, t);
-                if (tl > 1e-20) {
-                    t *= inversesqrt(tl);
-                    const vec3 c = cross(n, t);
-                    const vec3 bt = dot(c, up) < 0.0 ? -c : c;
-                    side_n = apply_normal_map(m.normal_tex, m.normal_scale, uv, uv_dx, uv_dy, t, bt, vertex_n);
-                }
-            }
-        }
-    }
+    const vec3 side_n = flip ? -n : n;
     r_s.normal = side_n;
-    if (material_model(m) == MODEL_UNLIT) r_s.bits = GB_MODEL_UNLIT;
     if (max(r_s.emissive.r, max(r_s.emissive.g, r_s.emissive.b)) > 0.0) r_s.bits |= GB_FLAG_EMISSIVE;
     if (o.skin_id != SKIN_NONE) r_s.bits |= GB_FLAG_SKINNED;
     return true;

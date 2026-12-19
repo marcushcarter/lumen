@@ -92,6 +92,9 @@ static void _read_entity(Scene& r_world, Entity p_entity, const toml::table& p_t
             info.add_default(r_world, p_entity);
         }
     }
+    if (_tagged(tags, "static")) {
+        if (MeshInstanceComponent* m = r_world.try_get<MeshInstanceComponent>(p_entity)) m->is_static = true;
+    }
 }
 
 static void _hash_entity(Scene& r_world, Entity p_entity, HashWriter& r_writer)

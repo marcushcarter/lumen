@@ -42,7 +42,7 @@ Error GeometryPool::initialize(drivers::DeviceDriverVulkan& r_dd, uint32_t p_fra
     _arena_setup(ArenaKind::POSITIONS, sizeof(uint32_t), 1u << 20, MAX_POSITION_WORDS, 0, "geo_positions");
     _arena_setup(ArenaKind::ATTRIBUTES, sizeof(uint32_t), 1u << 20, MAX_ATTRIBUTE_WORDS, 0, "geo_attributes");
     _arena_setup(ArenaKind::MESHLET_SLOTS, sizeof(uint32_t), 64u << 10, MAX_MESHLETS, 0, "geo_meshlet_slots");
-    _arena_setup(ArenaKind::MESHLET_BOUNDS, 3 * sizeof(uint32_t), 64u << 10, MAX_MESHLETS, 0, "geo_meshlet_bounds");
+    _arena_setup(ArenaKind::MESHLET_BOUNDS, MESH_MESHLET_BOUNDS_WORDS * sizeof(uint32_t), 64u << 10, MAX_MESHLETS, 0, "geo_meshlet_bounds");
     _arena_setup(ArenaKind::MESHLET_CONES, sizeof(uint32_t), 64u << 10, MAX_MESHLETS, 0, "geo_meshlet_cones");
     _arena_setup(ArenaKind::PAGE_MESHLETS, 2 * sizeof(uint32_t), 16u << 10, MAX_PAGES, 0, "geo_page_meshlets");
     _arena_setup(ArenaKind::PAGE_RESIDENT, sizeof(uint32_t), 16u << 10, MAX_PAGES, 0, "geo_page_resident");
@@ -636,14 +636,14 @@ uint32_t GeometryPool::_load_resident(Guid p_guid, const std::string& p_name, Me
 
     std::vector<Meshlet> meshlets(h.meshlet_count);
     std::vector<uint32_t> meshlet_slots(h.meshlet_count);
-    std::vector<uint32_t> meshlet_bounds((size_t)h.meshlet_count * 3);
+    std::vector<uint32_t> meshlet_bounds((size_t)h.meshlet_count * MESH_MESHLET_BOUNDS_WORDS);
     uint32_t mesh_max_tris = 0;
     for (const MeshPage& page : r_data.pages) {
         for (uint32_t ci = page.meshlet_first; ci < page.meshlet_first + page.meshlet_count; ci++) {
             const MeshMeshlet& c = r_data.meshlets[ci];
             meshlets[ci] = Meshlet{ (r.tri + page.tri_first + c.tri_offset) * 3u, c.tri_count * 3u, c.cull_sphere, c.lod, mesh_lod_vertex_offset(r_data, page, c) };
             meshlet_slots[ci] = c.slot;
-            std::memcpy(&meshlet_bounds[(size_t)ci * 3], c.bounds, sizeof(c.bounds));
+            std::memcpy(&meshlet_bounds[(size_t)ci * MESH_MESHLET_BOUNDS_WORDS], c.bounds, sizeof(c.bounds));
             mesh_max_tris = std::max(mesh_max_tris, c.tri_count);
         }
     }
@@ -956,12 +956,12 @@ void GeometryPool::_page_meshlets(const MeshData& p_tables, uint32_t p_page, uin
     const MeshPage& info = p_tables.pages[p_page];
     r_meshlets.resize(info.meshlet_count);
     r_slots.resize(info.meshlet_count);
-    r_bounds.resize((size_t)info.meshlet_count * 3);
+    r_bounds.resize((size_t)info.meshlet_count * MESH_MESHLET_BOUNDS_WORDS);
     for (uint32_t i = 0; i < info.meshlet_count; i++) {
         const MeshMeshlet& c = p_tables.meshlets[info.meshlet_first + i];
         r_meshlets[i] = Meshlet{ (p_tri + c.tri_offset) * 3u, c.tri_count * 3u, c.cull_sphere, c.lod, mesh_lod_vertex_offset(p_tables, info, c) };
         r_slots[i] = c.slot;
-        std::memcpy(&r_bounds[(size_t)i * 3], c.bounds, sizeof(c.bounds));
+        std::memcpy(&r_bounds[(size_t)i * MESH_MESHLET_BOUNDS_WORDS], c.bounds, sizeof(c.bounds));
     }
 }
 

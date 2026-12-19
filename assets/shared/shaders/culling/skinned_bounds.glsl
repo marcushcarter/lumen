@@ -58,10 +58,11 @@ bool skinned_meshlet_boxes(CameraBuffer p_camera, GeometryBuffer p_geometry, Mes
     r_prev_valid = false;
     if (range.x >= last || last - range.x > SKINNED_BOUNDS_MAX_JOINTS) return false;
 
-    vec3 bind_min, bind_extent;
-    meshlet_box(p_geometry, p_mesh, p_meshlet, bind_min, bind_extent);
-    const vec4 center = vec4(bind_min + bind_extent * 0.5, 1.0);
-    const float radius = length(bind_extent) * 0.5;
+    vec3 bind_center;
+    mat3 bind_axes;
+    meshlet_obb(p_geometry, p_mesh, p_meshlet, bind_center, bind_axes);
+    const vec4 center = vec4(bind_center, 1.0);
+    const float radius = sqrt(dot(bind_axes[0], bind_axes[0]) + dot(bind_axes[1], bind_axes[1]) + dot(bind_axes[2], bind_axes[2]));
 
     vec3 lo = vec3(3.402823e38);
     vec3 hi = vec3(-3.402823e38);

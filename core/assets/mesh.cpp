@@ -14,6 +14,8 @@
 #include <vector>
 #include <core/base/hash.h>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/constants.hpp>
 
 namespace hh {
 
@@ -31,6 +33,149 @@ static uint32_t _morton(vec3 p_point, vec3 p_min, vec3 p_extent)
 {
     const vec3 n = clamp((p_point - p_min) / glm::max(p_extent, vec3(1e-6f)), 0.0f, 1.0f) * 1023.0f;
     return _expand_bits10((uint32_t)n.x) | (_expand_bits10((uint32_t)n.y) << 1) | (_expand_bits10((uint32_t)n.z) << 2);
+}
+
+static constexpr uint32_t OBB_SPIN_STEPS = 8;
+static constexpr uint32_t OBB_EXTENT_MARGIN = 2;
+
+static mat3 _obb_quat_axes(vec4 p_q)
+{
+    const vec4 q = normalize(p_q);
+    const float x = q.x, y = q.y, z = q.z, w = q.w;
+    return mat3(
+        vec3(1.0f - 2.0f * (y * y + z * z), 2.0f * (x * y + w * z), 2.0f * (x * z - w * y)),
+        vec3(2.0f * (x * y - w * z), 1.0f - 2.0f * (x * x + z * z), 2.0f * (y * z + w * x)),
+        vec3(2.0f * (x * z + w * y), 2.0f * (y * z - w * x), 1.0f - 2.0f * (x * x + y * y)));
+}
+
+static uint32_t _obb_quantize_rotation(const mat3& p_axes, mat3& r_axes)
+{
+    glm::quat q = glm::normalize(glm::quat_cast(p_axes));
+    if (q.w < 0.0f) q = -q;
+    int8_t b[4];
+    const float c[4] = { q.x, q.y, q.z, q.w };
+    for (uint32_t i = 0; i < 4; i++) b[i] = (int8_t)glm::clamp((int)std::lround(c[i] * 127.0f), -127, 127);
+    if (b[0] == 0 && b[1] == 0 && b[2] == 0 && b[3] == 0) b[3] = 127;
+    r_axes = _obb_quat_axes(vec4(b[0], b[1], b[2], b[3]));
+    return (uint32_t)(uint8_t)b[0] | ((uint32_t)(uint8_t)b[1] << 8) | ((uint32_t)(uint8_t)b[2] << 16) | ((uint32_t)(uint8_t)b[3] << 24);
+}
+
+static mat3 _obb_pca(const std::vector<vec3>& p_points)
+{
+    vec3 mean(0.0f);
+    for (const vec3& p : p_points) mean += p;
+    mean /= (float)p_points.size();
+    mat3 a(0.0f);
+    for (const vec3& p : p_points) {
+        const vec3 d = p - mean;
+        a += glm::outerProduct(d, d);
+    }
+    mat3 v(1.0f);
+    for (uint32_t sweep = 0; sweep < 32; sweep++) {
+        const float off = a[1][0] * a[1][0] + a[2][0] * a[2][0] + a[2][1] * a[2][1];
+        if (off < 1e-20f) break;
+        static const int PAIRS[3][2] = { { 0, 1 }, { 0, 2 }, { 1, 2 } };
+        for (const auto& pq : PAIRS) {
+            const int p = pq[0], q = pq[1];
+            if (std::fabs(a[q][p]) < 1e-30f) continue;
+            const float theta = (a[q][q] - a[p][p]) / (2.0f * a[q][p]);
+            const float t = (theta >= 0.0f ? 1.0f : -1.0f) / (std::fabs(theta) + std::sqrt(theta * theta + 1.0f));
+            const float c = 1.0f / std::sqrt(t * t + 1.0f);
+            const float s = t * c;
+            mat3 j(1.0f);
+            j[p][p] = c;
+            j[q][q] = c;
+            j[q][p] = s;
+            j[p][q] = -s;
+            a = glm::transpose(j) * a * j;
+            v = v * j;
+        }
+    }
+    const vec3 eig(a[0][0], a[1][1], a[2][2]);
+    int order[3] = { 0, 1, 2 };
+    std::sort(order, order + 3, [&](int l, int r) { return eig[l] > eig[r]; });
+    mat3 axes(normalize(v[order[0]]), normalize(v[order[1]]), vec3(0.0f));
+    axes[2] = normalize(glm::cross(axes[0], axes[1]));
+    axes[1] = glm::cross(axes[2], axes[0]);
+    return axes;
+}
+
+static void _obb_extent(const std::vector<vec3>& p_points, const mat3& p_axes, vec3& r_min, vec3& r_max)
+{
+    r_min = vec3(FLT_MAX);
+    r_max = vec3(-FLT_MAX);
+    const mat3 t = glm::transpose(p_axes);
+    for (const vec3& p : p_points) {
+        const vec3 l = t * p;
+        r_min = glm::min(r_min, l);
+        r_max = glm::max(r_max, l);
+    }
+}
+
+static void _meshlet_obb(const std::vector<vec3>& p_points, vec3 p_pos_min, vec3 p_pos_extent, uint32_t r_bounds[MESH_MESHLET_BOUNDS_WORDS])
+{
+    std::memset(r_bounds, 0, sizeof(uint32_t) * MESH_MESHLET_BOUNDS_WORDS);
+    if (p_points.empty()) {
+        r_bounds[3] = 127u << 24;
+        return;
+    }
+
+    std::vector<mat3> candidates;
+    candidates.push_back(mat3(1.0f));
+    if (p_points.size() >= 3) {
+        const mat3 pca = _obb_pca(p_points);
+        for (uint32_t k = 0; k < OBB_SPIN_STEPS; k++) {
+            const float angle = glm::half_pi<float>() * (float)k / (float)OBB_SPIN_STEPS;
+            const mat3 spin = mat3(glm::rotate(mat4(1.0f), angle, pca[0]));
+            candidates.push_back(spin * pca);
+        }
+    }
+
+    float best_area = FLT_MAX;
+    uint32_t best_rot = 0;
+    mat3 best_axes(1.0f);
+    for (const mat3& c : candidates) {
+        mat3 axes;
+        const uint32_t rot = _obb_quantize_rotation(c, axes);
+        vec3 lo, hi;
+        _obb_extent(p_points, axes, lo, hi);
+        const vec3 e = hi - lo;
+        const float area = e.x * e.y + e.y * e.z + e.z * e.x;
+        if (area < best_area) {
+            best_area = area;
+            best_rot = rot;
+            best_axes = axes;
+        }
+    }
+
+    vec3 lo, hi;
+    _obb_extent(p_points, best_axes, lo, hi);
+    const vec3 center = best_axes * ((lo + hi) * 0.5f);
+    u16vec3 cq(0);
+    vec3 qcenter = p_pos_min;
+    for (int i = 0; i < 3; i++) {
+        if (p_pos_extent[i] <= 0.0f) continue;
+        const float n = glm::clamp((center[i] - p_pos_min[i]) / p_pos_extent[i], 0.0f, 1.0f);
+        cq[i] = (uint16_t)std::lround(n * 65535.0f);
+        qcenter[i] = p_pos_min[i] + (float)cq[i] / 65535.0f * p_pos_extent[i];
+    }
+
+    vec3 half(0.0f);
+    const mat3 t = glm::transpose(best_axes);
+    for (const vec3& p : p_points) half = glm::max(half, glm::abs(t * (p - qcenter)));
+    const float scale = length(p_pos_extent);
+    u16vec3 hq(0);
+    if (scale > 0.0f) {
+        for (int i = 0; i < 3; i++) {
+            const double q = std::ceil((double)half[i] / (double)scale * 65535.0) + OBB_EXTENT_MARGIN;
+            hq[i] = (uint16_t)std::min(q, 65535.0);
+        }
+    }
+
+    r_bounds[0] = (uint32_t)cq.x | ((uint32_t)cq.y << 16);
+    r_bounds[1] = (uint32_t)cq.z | ((uint32_t)hq.x << 16);
+    r_bounds[2] = (uint32_t)hq.y | ((uint32_t)hq.z << 16);
+    r_bounds[3] = best_rot;
 }
 
 static const char* _split_meshlets(const std::vector<Meshlet>& p_in, const std::vector<uint32_t>& p_indices, uint32_t p_vertex_count, std::vector<Meshlet>& r_out)
@@ -140,7 +285,7 @@ const char* mesh_build(const MeshSource& p_src, MeshData& r_data)
         uint32_t vertex_first, vertex_count;
         uint32_t tri_first, tri_count;
         uint32_t slot;
-        uint32_t bounds[3];
+        uint32_t bounds[MESH_MESHLET_BOUNDS_WORDS];
     };
     std::vector<Local> local(meshlet_count);
     std::vector<uint32_t> local_vertices;
@@ -149,6 +294,8 @@ const char* mesh_build(const MeshSource& p_src, MeshData& r_data)
     local_vertices.reserve(p_src.indices.size() / 2);
     local_tris.reserve(p_src.indices.size() / 3);
     {
+        std::vector<vec3> obb_points;
+        obb_points.reserve(MESH_MESHLET_MAX_VERTS);
         std::vector<uint32_t> stamp(vertex_count, UINT32_MAX);
         std::vector<uint8_t> local_of(vertex_count, 0);
         for (uint32_t ci = 0; ci < meshlet_count; ci++) {
@@ -180,16 +327,12 @@ const char* mesh_build(const MeshSource& p_src, MeshData& r_data)
             l.vertex_count = (uint32_t)local_vertices.size() - l.vertex_first;
             l.slot = uniform < MESH_LOCAL_SLOT_OVERFLOW ? uniform : MESH_MESHLET_SLOT_MIXED;
 
-            u16vec3 lo(UINT16_MAX), hi(0);
+            obb_points.clear();
             for (uint32_t i = 0; i < l.vertex_count; i++) {
-                const u16vec3 q = p_src.positions[local_vertices[l.vertex_first + i]].position;
-                lo = glm::min(lo, q);
-                hi = glm::max(hi, q);
+                const vec3 q = vec3(p_src.positions[local_vertices[l.vertex_first + i]].position);
+                obb_points.push_back(p_src.pos_min + q / 65535.0f * p_src.pos_extent);
             }
-            if (l.vertex_count == 0) lo = hi = u16vec3(0);
-            l.bounds[0] = (uint32_t)lo.x | ((uint32_t)lo.y << 16);
-            l.bounds[1] = (uint32_t)lo.z | ((uint32_t)hi.x << 16);
-            l.bounds[2] = (uint32_t)hi.y | ((uint32_t)hi.z << 16);
+            _meshlet_obb(obb_points, p_src.pos_min, p_src.pos_extent, l.bounds);
         }
     }
 

@@ -63,8 +63,10 @@ struct GeometryFeature : Feature
         uint32_t hiz_index;
         uint32_t hiz_mips;
         uint32_t hiz_enabled;
+        uint32_t _pad;
         float screen_size[2];
     };
+    static_assert(offsetof(CullPush, screen_size) % 8 == 0, "CullPush screen_size must match the std430 vec2 offset");
 
     bool occlusion = true;
     bool occlusion_frame = true;

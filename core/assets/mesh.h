@@ -18,7 +18,8 @@ using namespace glm;
 enum class MeshFlags : uint32_t { NONE = 0, SKINNED = 1u << 0, WIDE_SLOTS = 1u << 1 };
 HH_ENUM_FLAGS(MeshFlags)
 
-static constexpr uint32_t MESH_VERSION = 17;
+static constexpr uint32_t MESH_VERSION = 18;
+static constexpr uint32_t MESH_MESHLET_BOUNDS_WORDS = 4;
 static constexpr uint32_t MESH_LOD_COUNT = 5;
 static constexpr uint32_t MESH_MAX_LODS = MESH_LOD_COUNT + 1;
 static constexpr uint32_t MESH_LOD_FLAG_PROXY = 1u << 0;
@@ -129,13 +130,12 @@ struct MeshMeshlet
 {
     vec4 cull_sphere;
     uint32_t lod;
-    uint32_t _pad;
     uint32_t tri_offset;
     uint32_t vertex_offset;
     uint32_t tri_count;
     uint32_t vertex_count;
     uint32_t slot;
-    uint32_t bounds[3];
+    uint32_t bounds[MESH_MESHLET_BOUNDS_WORDS];
 };
 
 static_assert(sizeof(MeshMeshlet) == 56, "MeshMeshlet layout changed");
